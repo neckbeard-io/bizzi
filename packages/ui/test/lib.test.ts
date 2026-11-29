@@ -121,3 +121,13 @@ test('keepAwakeSummary says why the machine is held awake', () => {
   assert.equal(keepAwakeSummary({ ...base, active: true, lingerUntil: '2026-11-27T00:00:00Z' }), 'Keeping awake a little longer after the last work ended');
   assert.equal(keepAwakeSummary({ ...base, turns: 1, pausedOnBattery: true }), 'Not keeping awake on battery (1 turn running)');
 });
+
+test('streaming markdown renders are not cached; finished ones are', async () => {
+  const { cachedMarkdown, renderMarkdownAsync } = await import('../src/lib/markdownClient.ts');
+  const partial = '# Streaming\n\n- one\n- tw';
+  assert.match(await renderMarkdownAsync(partial, { cache: false }), /<h1>Streaming<\/h1>/);
+  assert.equal(cachedMarkdown(partial), undefined);
+  const done = '# Streaming\n\n- one\n- two\n';
+  assert.match(await renderMarkdownAsync(done), /<li>two<\/li>/);
+  assert.match(cachedMarkdown(done) ?? '', /<li>two<\/li>/);
+});
