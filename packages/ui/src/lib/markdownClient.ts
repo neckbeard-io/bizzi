@@ -23,7 +23,7 @@ function remember(text: string, html: string): void {
 let worker: Worker | null = null;
 let workerFailed = false;
 let nextId = 0;
-const waiting = new Map<number, { text: string; resolve: (html: string) => void }>();
+const waiting = new Map<number, { text: string; cache: boolean; resolve: (html: string) => void }>();
 const inflight = new Map<string, Promise<string>>();
 
 function getWorker(): Worker | null {
@@ -34,7 +34,7 @@ function getWorker(): Worker | null {
       const w = waiting.get(e.data.id);
       if (!w) return;
       waiting.delete(e.data.id);
-      remember(w.text, e.data.html);
+      if (w.cache) remember(w.text, e.data.html);
       w.resolve(e.data.html);
     };
     worker.onerror = () => {
@@ -44,7 +44,7 @@ function getWorker(): Worker | null {
       // Re-run anything still waiting on the main thread.
       const pending = [...waiting.values()];
       waiting.clear();
-      for (const w of pending) void renderOnMain(w.text).then(w.resolve);
+      for (const w of pending) void renderOnMain(w.text, w.cache).then(w.resolve);
     };
   } catch {
     workerFailed = true;
@@ -53,27 +53,34 @@ function getWorker(): Worker | null {
   return worker;
 }
 
-async function renderOnMain(text: string): Promise<string> {
+async function renderOnMain(text: string, cache: boolean): Promise<string> {
   const { renderMarkdown } = await import('./markdown.ts');
   const html = renderMarkdown(text);
-  remember(text, html);
+  if (cache) remember(text, html);
   return html;
 }
 
-export function renderMarkdownAsync(text: string): Promise<string> {
+/**
+ * Render `text` to HTML. `cache: false` is for intermediate text of a message still streaming:
+ * each snapshot is seen once, so caching it would only push finished messages out of the LRU.
+ */
+export function renderMarkdownAsync(text: string, opts: { cache?: boolean } = {}): Promise<string> {
+  const cache = opts.cache ?? true;
   const hit = cachedMarkdown(text);
   if (hit !== undefined) return Promise.resolve(hit);
-  const existing = inflight.get(text);
+  const existing = cache ? inflight.get(text) : undefined;
   if (existing) return existing;
   const w = getWorker();
   const p = w
     ? new Promise<string>((resolve) => {
         const id = ++nextId;
-        waiting.set(id, { text, resolve });
+        waiting.set(id, { text, cache, resolve });
         w.postMessage({ id, text });
       })
-    : renderOnMain(text);
-  inflight.set(text, p);
-  void p.finally(() => inflight.delete(text));
+    : renderOnMain(text, cache);
+  if (cache) {
+    inflight.set(text, p);
+    void p.finally(() => inflight.delete(text));
+  }
   return p;
 }

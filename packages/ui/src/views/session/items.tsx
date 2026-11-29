@@ -208,16 +208,13 @@ function MessageRow(props: { item: MessageItem }): ReactNode {
   const m = props.item;
   if (m.role === 'user') return <UserBubble><UserText text={m.text} /></UserBubble>;
   if (m.role === 'system') return <div className="text-xs whitespace-pre-wrap text-muted">{m.text}</div>;
-  if (m.streaming) {
-    // While streaming: plain pre-wrapped text (no markdown parse per delta).
-    return (
-      <div className="leading-relaxed whitespace-pre-wrap">
-        {m.text}
-        <span className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 animate-pulse bg-accent" />
-      </div>
-    );
-  }
-  return <Markdown text={m.text} className="leading-relaxed" />;
+  // Same element tree streaming or not, so the rendered markdown carries over when the stream ends.
+  return (
+    <div>
+      <Markdown text={m.text} className="leading-relaxed" streaming={m.streaming} />
+      {m.streaming ? <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-accent" /> : null}
+    </div>
+  );
 }
 
 function ReasoningRow(props: { item: ReasoningItem }): ReactNode {
