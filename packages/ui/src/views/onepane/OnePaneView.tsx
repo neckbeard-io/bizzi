@@ -9,7 +9,7 @@ import { selectMachineList } from '@bizzi/client';
 import type { AgentKind, MachineInfo, RouteCandidate, RouteDecisionInput, RouteSuggestion, WorkspaceInfo } from '@bizzi/protocol';
 import { openAddWorkspace } from '../../app/addWorkspace.ts';
 import { useBizzi, useStore } from '../../app/context.tsx';
-import { navigate, useAction, useIsWide } from '../../app/hooks.ts';
+import { navigate, useAction, useFocusOnOpen, useIsWide } from '../../app/hooks.ts';
 import { Icon } from '../../components/icons.tsx';
 import { PageHeader } from '../../components/layout.tsx';
 import { Button, ErrorText, Input, Kbd, Modal, Spinner, cx } from '../../components/ui.tsx';
@@ -141,6 +141,7 @@ function RouteComposer(props: { sessionId?: string; onMakeRule: (workspaceId: st
   const [override, setOverride] = useState<RouteDecisionInput | null>(null);
   const [nudge, setNudge] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
+  useFocusOnOpen(ref, true);
   const pendingCaret = useRef<number | null>(null);
   const latest = useRef(text);
   latest.current = text;
