@@ -1,7 +1,7 @@
 // One bizzi structured session = one SDK query in streaming-input mode.
 
 import { randomUUID } from 'node:crypto';
-import { BizziError, newId } from '@bizzi/protocol';
+import { BizziError, newId, sameMcpServers } from '@bizzi/protocol';
 import type {
   AccountUsage,
   AdapterSession,
@@ -10,6 +10,7 @@ import type {
   EmitFn,
   InputBlock,
   Logger,
+  McpServerState,
   PlanItem,
   QuestionAnswers,
   QuestionItem,
@@ -51,6 +52,7 @@ import {
   unifiedDiff,
 } from './mapping.ts';
 import type { PatchHunk } from './mapping.ts';
+import { mcpFromSdk } from './mcp.ts';
 import { PushQueue } from './queue.ts';
 import type { ClaudeQuery } from './types.ts';
 import { claudeAccount, contextFromSdk, PlanUsage, readPlanUsage } from './usage.ts';
@@ -109,11 +111,16 @@ export interface SessionConfig {
   planQueryIntervalMs?: number;
   /** Minimum interval between mid-turn context refreshes. Default 1.5 s. */
   contextRefreshMs?: number;
+  /** How often to re-read MCP server status while one is still starting. Default 3 s. */
+  mcpPollMs?: number;
 }
 
 type AnyMsg = SDKMessage & Record<string, unknown>;
 
 const DROP_SYSTEM = new Set(['thinking_tokens', 'hook_progress']);
+
+/** Follow-up MCP status reads while a server is starting (with the default 3 s: one minute). */
+const MCP_POLLS = 20;
 
 export class ClaudeSession implements AdapterSession {
   readonly #emit: EmitFn;
@@ -157,6 +164,11 @@ export class ClaudeSession implements AdapterSession {
   #ctxKey: string | undefined;
   /** The main thread's latest API message id: a new one means the window grew. */
   #ctxMsgId: string | undefined;
+  /** The last `session.info.mcpServers` sent. */
+  #mcp: McpServerState[] | undefined;
+  #mcpTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Follow-up reads while a server is still starting (`pending`), at most MCP_POLLS. */
+  #mcpPolls = 0;
 
   constructor(emit: EmitFn, log: Logger, cfg: SessionConfig, ref: string | undefined) {
     this.#emit = emit;
@@ -277,6 +289,7 @@ export class ClaudeSession implements AdapterSession {
     }
     this.#state = 'stopping';
     this.#clearContextTimer();
+    this.#clearMcpTimer();
     this.#cancelPending('Session stopped.');
     this.#failAllTurns('interrupted');
     this.#input.end();
@@ -516,6 +529,7 @@ export class ClaudeSession implements AdapterSession {
   #die(reason: string): void {
     this.#state = 'dead';
     this.#clearContextTimer();
+    this.#clearMcpTimer();
     const tail = this.#stderr.slice(-5).join('\n');
     const message = tail && !reason.includes(tail) ? `${reason}\n${tail}` : reason;
     this.#log.log('error', 'claude process died', { reason: message });
@@ -587,6 +601,15 @@ export class ClaudeSession implements AdapterSession {
         }
         if (typeof m.effort === 'string' && m.effort !== this.#info.effort) info.data.effort = this.#info.effort = m.effort;
         if (Object.keys(info.data).length) this.#emit(info);
+        // Each turn's init lists the servers with their states: re-read the details when that changed.
+        if (Array.isArray(m.mcp_servers)) {
+          const seen = mcpFromSdk(m.mcp_servers as { name: string; status: string; source?: string }[], this.#cfg.injection?.mcpServers);
+          const states = (l: McpServerState[] | undefined): string => (l ?? []).map((x) => `${x.name}=${x.status}`).sort().join(',');
+          if (this.#mcp === undefined || states(seen) !== states(this.#mcp)) {
+            this.#mcpPolls = 0;
+            void this.#refreshMcp(seen);
+          }
+        }
         return;
       }
       case 'status': {
@@ -928,8 +951,49 @@ export class ClaudeSession implements AdapterSession {
       this.#log.log('debug', 'initializationResult failed', { error: String(e) });
     }
     if (this.#state !== 'running') return;
+    void this.#refreshMcp();
     void this.#refreshContext();
     await this.#loadAccount(q);
+  }
+
+  // ---------------------------------------------------------------- MCP servers
+
+  /**
+   * `mcpServerStatus()` → `session.info.mcpServers` (only when it changed). `fallback`: the init
+   * message's list, used when the CLI can't answer. Polls again while a server is still starting.
+   */
+  async #refreshMcp(fallback?: McpServerState[]): Promise<void> {
+    const q = this.#q;
+    if (!q || this.#state !== 'running') return;
+    this.#clearMcpTimer();
+    let next = fallback;
+    if (q.mcpServerStatus) {
+      try {
+        next = mcpFromSdk(await q.mcpServerStatus(), this.#cfg.injection?.mcpServers);
+      } catch (e) {
+        this.#log.log('debug', 'mcpServerStatus failed', { error: String(e) });
+      }
+    }
+    if (!next || this.#state !== 'running') return;
+    // An empty first list says nothing the UI doesn't already show (no servers), so it isn't sent.
+    const quietEmpty = this.#mcp === undefined && next.length === 0;
+    if (!sameMcpServers(this.#mcp, next)) {
+      this.#mcp = next;
+      if (!quietEmpty) this.#emit({ type: 'session.info', data: { mcpServers: next } });
+    }
+    if (next.some((m) => m.status === 'pending') && q.mcpServerStatus && this.#mcpPolls < MCP_POLLS) {
+      this.#mcpPolls++;
+      this.#mcpTimer = setTimeout(() => {
+        this.#mcpTimer = undefined;
+        void this.#refreshMcp();
+      }, this.#cfg.mcpPollMs ?? 3000);
+      this.#mcpTimer.unref?.();
+    }
+  }
+
+  #clearMcpTimer(): void {
+    if (this.#mcpTimer) clearTimeout(this.#mcpTimer);
+    this.#mcpTimer = undefined;
   }
 
   // ---------------------------------------------------------------- context + account usage

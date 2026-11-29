@@ -3757,6 +3757,48 @@
         }
       }
     },
+    "McpServerState": {
+      "description": "One MCP server a session's agent has loaded (`session.info.mcpServers`), as the agent reports it. Display only: bizzi doesn't configure these yet (spec §6.8). Servers come from the agent's own config plus the ones bizzi injects (`bizzi: true`).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "description": "`pending`: still starting. `needs-auth`: the server wants a login (OAuth) before it can connect. `disabled`: configured but switched off.",
+          "type": "string",
+          "enum": [
+            "connected",
+            "pending",
+            "failed",
+            "needs-auth",
+            "disabled"
+          ]
+        },
+        "source": {
+          "description": "Where the agent got it from, in its own words (`user`, `project`, `local`, `plugin`, `claudeai`, …).",
+          "type": "string"
+        },
+        "bizzi": {
+          "description": "bizzi injected it into this session (bizzi-memory, bizzi-agents).",
+          "const": true
+        },
+        "tools": {
+          "description": "Tools it offers, when connected and the agent lists them.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "status"
+      ]
+    },
     "MethodName": {
       "type": "string",
       "enum": [
@@ -11988,6 +12030,13 @@
             "required": [
               "name"
             ]
+          }
+        },
+        "mcpServers": {
+          "description": "The MCP servers the agent has loaded, with their state (REPLACE semantics: the full list each time). Agents that can't report them never send it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/McpServerState"
           }
         }
       }

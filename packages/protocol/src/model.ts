@@ -375,6 +375,46 @@ export interface BackgroundTask {
 export const MAX_BACKGROUND_TASKS = 50;
 export const MAX_BACKGROUND_DESCRIPTION = 200;
 
+/**
+ * One MCP server a session's agent has loaded (`session.info.mcpServers`), as the agent reports it.
+ * Display only: bizzi doesn't configure these yet (spec §6.8). Servers come from the agent's own config
+ * plus the ones bizzi injects (`bizzi: true`).
+ */
+export interface McpServerState {
+  name: string;
+  /**
+   * `pending`: still starting. `needs-auth`: the server wants a login (OAuth) before it can connect.
+   * `disabled`: configured but switched off.
+   */
+  status: 'connected' | 'pending' | 'failed' | 'needs-auth' | 'disabled';
+  /** Where the agent got it from, in its own words (`user`, `project`, `local`, `plugin`, `claudeai`, …). */
+  source?: string;
+  /** bizzi injected it into this session (bizzi-memory, bizzi-agents). */
+  bizzi?: true;
+  /** Tools it offers, when connected and the agent lists them. */
+  tools?: string[];
+  error?: string;
+}
+
+export const MAX_MCP_SERVERS = 100;
+export const MAX_MCP_TOOLS = 200;
+
+/** Cap an adapter's MCP server list for the wire: at most MAX_MCP_SERVERS, MAX_MCP_TOOLS tool names each, short errors. */
+export function clampMcpServers(servers: readonly McpServerState[]): McpServerState[] {
+  return servers.slice(0, MAX_MCP_SERVERS).map((m) => ({
+    ...m,
+    ...(m.tools ? { tools: m.tools.slice(0, MAX_MCP_TOOLS) } : {}),
+    ...(m.error ? { error: m.error.slice(0, 500) } : {}),
+  }));
+}
+
+/** Same servers, states, sources and tools (order-insensitive), so an unchanged list isn't resent. */
+export function sameMcpServers(a: readonly McpServerState[] | undefined, b: readonly McpServerState[] | undefined): boolean {
+  const key = (l: readonly McpServerState[] | undefined): string =>
+    JSON.stringify([...(l ?? [])].sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0)));
+  return a !== undefined && b !== undefined && key(a) === key(b);
+}
+
 export interface SessionContext {
   used: number;
   window: number;

@@ -12,6 +12,7 @@ import type {
   ContextUsage,
   BackgroundTask,
   SessionInfo,
+  McpServerState,
   WidgetValue,
   SessionStatus,
   Usage,
@@ -66,6 +67,11 @@ export interface SessionEventMap {
     title?: string;
     /** Slash commands / skills the agent advertises. */
     commands?: { name: string; description?: string }[];
+    /**
+     * The MCP servers the agent has loaded, with their state (REPLACE semantics: the full list each time).
+     * Agents that can't report them never send it.
+     */
+    mcpServers?: McpServerState[];
   };
   /**
    * Emitted by the core when a turn starts; echoes the user input.

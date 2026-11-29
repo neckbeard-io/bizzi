@@ -281,7 +281,26 @@ export class MockCore implements MockHost {
     const s = 's_demo';
     let m = -28;
     const at = (): string => iso((m += 0.2));
-    this.emitS(s, { type: 'session.info', data: { model: 'opus', permissionMode: 'default', effort: 'high', commands: [{ name: '/review' }, { name: '/compact' }] } }, at());
+    this.emitS(
+      s,
+      {
+        type: 'session.info',
+        data: {
+          model: 'opus',
+          permissionMode: 'default',
+          effort: 'high',
+          commands: [{ name: '/review' }, { name: '/compact' }],
+          mcpServers: [
+            { name: 'bizzi-memory', status: 'connected', bizzi: true, tools: ['memory_search', 'memory_add', 'rule_add', 'knowledge_update', 'knowledge_forget'] },
+            { name: 'bizzi-agents', status: 'connected', bizzi: true, tools: ['session_start', 'session_wait', 'session_read', 'session_stop'] },
+            { name: 'playwright', status: 'connected', source: 'user', tools: ['browser_navigate', 'browser_click', 'browser_snapshot'] },
+            { name: 'linear', status: 'needs-auth', source: 'claudeai' },
+            { name: 'postgres', status: 'failed', source: 'project', error: 'spawn uvx ENOENT' },
+          ],
+        },
+      },
+      at(),
+    );
     this.emitS(s, { type: 'turn.started', data: { turnId: 't_seed1', input: [{ type: 'text', text: 'The checkout spec fails about 1 in 20 runs on CI. Can you find out why?' }] } }, at());
     this.emitS(s, { type: 'reasoning.completed', data: { messageId: 'rs_seed1', text: 'Intermittent failures in a spec that touches payments usually mean a timing race with a mock. I should read the spec and the mock first.' } }, at());
     this.emitS(s, { type: 'plan.updated', data: { items: [{ text: 'Reproduce the flake locally', status: 'in_progress' }, { text: 'Find the race', status: 'pending' }, { text: 'Fix and verify 100×', status: 'pending' }] } }, at());

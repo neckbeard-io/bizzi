@@ -289,6 +289,23 @@ Any agent or shell in a PTY under a small detached per-session supervisor (survi
 | MCP injection | launch | config override | config | `agy mcp add` | – |
 | AGENTS.md / `.agents/skills` | ✓ / via `.claude/skills` | ✓ / ✓ | ✓ / ✓ | ✓ / ✓ | injected |
 
+### 6.8 MCP servers: shown, not yet configured
+
+**Built (display).** Structured sessions report the MCP servers their agent has loaded in `session.info.mcpServers` (`McpServerState[]`, REPLACE semantics: the full list each time). Each entry has a name, a status (`connected`, `pending`, `needs-auth`, `failed`, `disabled`), where the agent's config defines it (`source`), `bizzi: true` for the servers bizzi injects (bizzi-memory, bizzi-agents), the tool names when connected, and the error. The session header shows an `MCP n` chip that leads with the worst state (✗ failed, ⚠ needs login, ◐ starting); clicking it lists every server with its tools.
+
+- **Claude:** `mcpServerStatus()` once the session starts, again whenever a turn's `init` message shows different states, and every 3 s (up to a minute) while a server is still starting.
+- **Codex:** `mcpServerStatus/list` at start, updated by `mcpServer/startupStatus/updated` notifications, and listed again (debounced) when a server comes up so its tools show.
+- **Not yet:** OpenCode (its server has an MCP status endpoint; not wired), agy and terminal sessions (nothing to read), API chat (no MCP). These never send the field, so no chip shows.
+- The list is what the agent last reported. After the agent process exits it stays as it was until the session resumes and reports again.
+
+**Not built: configuring MCP servers.** bizzi can't yet add, remove, enable, disable or log in to an MCP server. Servers come from each agent's own config (`claude mcp`, `~/.claude.json`, `.mcp.json`; Codex `config.toml`; OpenCode `opencode.json`) plus what bizzi injects at launch (§6 `mcpInjection`, §12.5). Open design questions for when it's built:
+
+1. **Where a server is defined.** Either bizzi keeps one list per scope (machine, project, workspace, like knowledge scopes) and injects it into every agent at launch, or bizzi writes each agent's own config files. Injection works the same across agents and leaves their files alone, but servers bizzi adds wouldn't exist outside bizzi. Writing config files is the opposite.
+2. **Secrets.** Env vars and headers (API tokens) belong in bizzi's secret store, never in the wire protocol or the event log.
+3. **OAuth logins** (`needs-auth`): Claude and Codex each run their own MCP OAuth flow (Codex: `mcpServer/oauthLogin`). A "Log in" button per server would start the agent's flow and show its URL like `login.prompt`.
+4. **Applying changes to a live session**: Claude can swap servers mid-session (`setMcpServers`); Codex and OpenCode need a restart or a runtime registration. The UI has to say which applies.
+5. **Per-session toggles** (switching a server off for one session to save context) versus persistent config.
+
 ## 7. ADE provisioning
 
 From any client: pick a machine → see each ADE's status → install / update / log in.

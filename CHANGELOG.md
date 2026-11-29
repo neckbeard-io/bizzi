@@ -7,6 +7,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 ## Unreleased
 
 ### Added
+- See which MCP servers a Claude or Codex session has loaded: an **MCP** chip in the session header counts them and flags any that failed, need a login or are still starting. Click it for each server's status, tools, error and where it's configured, with bizzi's own servers marked. Adding or changing servers from bizzi isn't supported yet.
 - The sidebar can list sessions by state instead of by workspace: **Needs you**, **Failed**, **Working**, **Done** and **Idle**, each with a count, sessions from every workspace and machine mixed in, and each row showing which workspace (and machine) it belongs to. Switch with the Workspaces / By state toggle at the top of the sidebar, ⌘G (Ctrl+G on Windows and Linux) or View › Toggle Sidebar by State. Fold any section; a long Idle starts folded.
 - Agents can search what earlier sessions in the same project were asked and answered, with any agent and including ended sessions, using bizzi-memory's `history_search`. `handoff_brief` sums up any one session: what it was asked, the files it changed, the PRs it mentioned, where it ended and anything still open.
 - Switch a session's model and effort right from the message box: both sit in a slim toolbar inside the box, next to the attach button, with token use and cost alongside, wherever the agent can change them mid-session.

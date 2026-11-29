@@ -1,6 +1,7 @@
 import type {
   AccountInfo,
   EffortLevel,
+  McpServerStatus,
   ModelInfo,
   Options,
   PermissionMode,
@@ -19,6 +20,7 @@ export interface ClaudeQuery extends AsyncIterable<SDKMessage> {
   initializationResult?(): Promise<SDKControlInitializeResponse>;
   getContextUsage?(opts?: { detail?: 'summary' | 'full' }): Promise<SDKControlGetContextUsageResponse>;
   accountInfo?(): Promise<AccountInfo>;
+  mcpServerStatus?(): Promise<McpServerStatus[]>;
   supportedModels?(): Promise<ModelInfo[]>;
   // The experimental usage query is reached through `readPlanUsage` (usage.ts), never typed here.
   close(): void;
