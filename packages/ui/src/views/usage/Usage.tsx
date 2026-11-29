@@ -12,7 +12,7 @@ import { Meter } from '../../components/marks.tsx';
 import { Badge, IconButton, Modal, cx } from '../../components/ui.tsx';
 import { WidgetChip, widgetsEqual } from '../../components/Widget.tsx';
 import { formatCost } from '../../lib/format.ts';
-import { AGENT_GLYPH, AGENT_TILE, BILLING_HINT, BILLING_LABEL, TONE_TEXT } from '../../lib/states.ts';
+import { AGENT_GLYPH, AGENT_TILE, BILLING_HINT, BILLING_LABEL } from '../../lib/states.ts';
 
 function accountsEqual(a: AccountUsage[], b: AccountUsage[]): boolean {
   return a.length === b.length && a.every((x, i) => x === b[i]);
@@ -63,7 +63,7 @@ export function UsageBar(): ReactNode {
   );
 }
 
-/** Bright fills and text for the bar, plus a symbol so near-limit and limited don't rest on hue alone. */
+/** Bright fills and text for the bar and panel, plus a symbol so near-limit and limited don't rest on hue alone. */
 const BAR_TEXT: Record<MeterTone, string> = { neutral: 'text-ok', warn: 'text-warn', err: 'text-err' };
 const BAR_MARK: Record<MeterTone, string> = { neutral: '', warn: '⚠', err: '✕' };
 
@@ -127,7 +127,7 @@ export function UsageChip(): ReactNode {
         {top ? (
           <>
             <span className="font-mono text-[10px] font-semibold text-muted">{AGENT_GLYPH[top.agent]}</span>
-            <span className={cx('tabular-nums', TONE_TEXT[tone])}>{main ? `${Math.round(main.usedPercent)}%` : top.spend ? formatCost(top.spend.usd) : '–'}</span>
+            <span className={cx('font-semibold tabular-nums', BAR_TEXT[tone])}>{BAR_MARK[tone]}{main ? `${Math.round(main.usedPercent)}%` : top.spend ? formatCost(top.spend.usd) : '–'}</span>
           </>
         ) : (
           <span className="text-muted">usage</span>
@@ -152,23 +152,35 @@ export function UsagePanel(props: { onClose: () => void }): ReactNode {
         {accounts.map((a) => (
           <section key={`${a.agent}:${a.accountId}`} className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center gap-2">
+              <span className={cx('flex h-6 min-w-6 items-center justify-center rounded px-1 font-mono text-xs font-bold ring-1', AGENT_TILE[a.agent])}>{AGENT_GLYPH[a.agent]}</span>
               <span className="font-medium">{a.label}</span>
-              <Badge title={BILLING_HINT[a.billing]}>{BILLING_LABEL[a.billing]}</Badge>
-              {a.status === 'limited' ? <Badge tone="err">limited</Badge> : a.status === 'warning' || accountConstraint(a) >= 80 ? <Badge tone="warn">near limit</Badge> : null}
+              <Badge tone="info" title={BILLING_HINT[a.billing]}>
+                {BILLING_LABEL[a.billing]}
+              </Badge>
+              {a.status === 'limited' ? <Badge tone="err">✕ limited</Badge> : a.status === 'warning' || accountConstraint(a) >= 80 ? <Badge tone="warn">⚠ near limit</Badge> : null}
               <span className="ml-auto text-xs text-muted">{formatAge(a.observedAt, now)}</span>
             </div>
             {(a.windows ?? []).map((w) => (
-              <div key={w.id} className="grid grid-cols-[7rem_1fr_3rem] items-center gap-2 text-sm sm:grid-cols-[8rem_1fr_3rem_9rem]">
+              <div key={w.id} className="grid grid-cols-[7rem_1fr_3.5rem] items-center gap-2 text-sm sm:grid-cols-[8rem_1fr_3.5rem_9rem]">
                 <span className="truncate text-muted">{w.label}</span>
-                <Meter value={w.usedPercent / 100} tone={windowTone(w)} className="w-full" />
-                <span className={cx('text-right tabular-nums', TONE_TEXT[windowTone(w)])}>{Math.round(w.usedPercent)}%</span>
-                <span className="col-span-3 text-xs text-muted sm:col-span-1">{w.resetsAt ? `resets in ${formatResetIn(w.resetsAt, now) || 'now'}` : ''}</span>
+                <Meter value={w.usedPercent / 100} tone={windowTone(w)} vivid className="h-2 w-full" />
+                <span className={cx('text-right font-semibold tabular-nums', BAR_TEXT[windowTone(w)])}>
+                  {BAR_MARK[windowTone(w)]}
+                  {Math.round(w.usedPercent)}%
+                </span>
+                <span className="col-span-3 text-xs text-muted sm:col-span-1">
+                  {w.resetsAt ? (
+                    <>
+                      ↻ resets in <span className="font-medium text-info">{formatResetIn(w.resetsAt, now) || 'now'}</span>
+                    </>
+                  ) : null}
+                </span>
               </div>
             ))}
             {a.spend ? (
               <div className="text-sm">
                 <span className="text-muted">Spend{a.spend.period ? ` (${a.spend.period})` : ''}: </span>
-                <span className="tabular-nums">{formatCost(a.spend.usd)}</span>
+                <span className={cx('font-semibold tabular-nums', BAR_TEXT[accountTone(a)])}>{formatCost(a.spend.usd)}</span>
                 {a.spend.capUsd ? <span className="text-muted"> of {formatCost(a.spend.capUsd)}</span> : null}
               </div>
             ) : null}
