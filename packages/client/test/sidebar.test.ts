@@ -19,6 +19,8 @@ import {
   selectWorkspaceBreakdown,
   selectWorkspaceRow,
   selectWorktreeUse,
+  selectWorkspaceSessionSections,
+  sessionSectionsEqual,
   sessionContext,
   sessionMarkState,
   stateSectionsEqual,
@@ -280,6 +282,12 @@ test('ended sessions: their own group, newest first, without nested helpers', ()
   assert.deepEqual(selectEndedSessions(st, 'w1').map((x) => x.id), ['new', 'old']);
   // The live list leaves them out.
   assert.deepEqual(selectWorkspaceBreakdown(st, 'w1').map((l) => l.sessionId), ['live']);
+  // The workspace page splits its trees: ended ones (with their helpers) go to their own section.
+  const sections = selectWorkspaceSessionSections(st, 'w1');
+  const ids = (rows: typeof sections.open) => rows.map((r) => `${r.session.id}@${r.depth}`);
+  assert.deepEqual(ids(sections.open), ['live@0']);
+  assert.deepEqual(ids(sections.ended), ['new@0', 'helper@1', 'old@0']);
+  assert.equal(sessionSectionsEqual(sections, selectWorkspaceSessionSections(st, 'w1')), true);
 });
 
 test('after closing a session: the next live one in its workspace, else the one before, else none', () => {
