@@ -9,7 +9,6 @@ import {
   machineTotalsLabel,
   selectMachineList,
   selectMachineSummary,
-  selectEndedSessions,
   selectMachineWorkspaces,
   selectWorkspaceBreakdown,
   selectWorkspaceRow,
@@ -19,12 +18,11 @@ import {
   workspaceTreeEqual,
 } from '@bizzi/client';
 import type { ContextView, SessionBreakdownLine, WorkspaceRowModel } from '@bizzi/client';
-import type { MachineInfo, SessionInfo } from '@bizzi/protocol';
+import type { MachineInfo } from '@bizzi/protocol';
 import { openAddWorkspace } from '../../app/addWorkspace.ts';
 import { contextMenuHandler, menuButtonHandler } from '../../app/contextMenu.ts';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { isMac, startDefaultSession } from '../../app/hotkeys.ts';
-import { reopenSessionFlow } from '../../app/sessionActions.ts';
 import { navigate, useAge, useLongPress, useMediaQuery } from '../../app/hooks.ts';
 import { Icon } from '../../components/icons.tsx';
 import { WorkspaceTile } from '../../components/labels.tsx';
@@ -56,8 +54,8 @@ const ROW_SELECTED = 'bg-row-selected text-fg shadow-[inset_2px_0_0_var(--foregr
 const ROW_HOVER = 'hover:bg-row-hover';
 
 /**
- * A file tree (spec §11.1): machines, their workspaces, and under each workspace its open sessions, a folded
- * "Ended (n)" group of closed sessions, and then, under a "Worktrees" heading, the worktrees with sessions you
+ * A file tree (spec §11.1): machines, their workspaces, and under each workspace its open sessions (ended ones
+ * are listed on the workspace's page), and then, under a "Worktrees" heading, the worktrees with sessions you
  * started there, with guide lines. Helpers sit under the session that started them, wherever they run (a
  * worktree shows as a branch chip on the helper's row), and fold away under it. Each session row shows its state, name and a
  * context bar. Machines and workspaces fold and remember it on this device; a folded workspace summarizes
@@ -272,7 +270,6 @@ function WorkspaceNode(props: {
   // Sessions started here, each followed by its helpers wherever they run (a helper in a worktree sits under
   // its parent, not under the worktree).
   const lines = useBizzi((s) => selectWorkspaceBreakdown(s, w.id), breakdownEqual);
-  const ended = useBizzi((s) => selectEndedSessions(s, w.id), shallowEqual);
   // Worktrees get a node only for sessions started there; ones only helpers use are shown on the helpers' rows,
   // and unused ones (leftovers) are summed up in one muted line.
   const uses = useBizzi((s) => group.worktrees.map((t) => selectWorktreeUse(s, t.id)), shallowEqual);
@@ -285,7 +282,7 @@ function WorkspaceNode(props: {
   const [sheet, setSheet] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ref = useRef<HTMLDivElement>(null);
-  const hasChildren = lines.length > 0 || ended.length > 0 || shownWorktrees.length > 0 || idleWorktrees.length > 0;
+  const hasChildren = lines.length > 0 || shownWorktrees.length > 0 || idleWorktrees.length > 0;
   const open = hasChildren && !folded[w.id];
   const longPress = useLongPress(() => {
     if (!open) setSheet(true);
@@ -321,8 +318,7 @@ function WorkspaceNode(props: {
   };
   const here = props.activeWorkspaceId === w.id;
   // The open session gets the highlight when its row is showing; otherwise its workspace does.
-  const activeEnded = ended.some((x) => x.id === props.activeSessionId);
-  const highlighted = here && !(open && (lines.some((l) => l.sessionId === props.activeSessionId) || activeEnded));
+  const highlighted = here && !(open && lines.some((l) => l.sessionId === props.activeSessionId));
   const newSession = HOTKEYS.find((h) => h.id === 'newSession')!;
 
   return (
@@ -437,7 +433,6 @@ function WorkspaceNode(props: {
               )}
             </div>
           ) : null}
-          {ended.length > 0 ? <EndedGroup sessions={ended} phone={phone} online={online} activeSessionId={props.activeSessionId} /> : null}
           {shownWorktrees.length > 0 || idleWorktrees.length > 0 ? (
             // A heading of its own, so worktrees don't read as children of the session row above them.
             <div data-fit-ignore className={cx('mt-2 flex items-center gap-1 pl-1.5 text-[10px] font-semibold tracking-wider text-muted uppercase', phone ? 'h-7' : 'h-5')}>
@@ -586,72 +581,6 @@ export function SessionLeaf(props: { line: SessionBreakdownLine; indent: number;
           </span>
         ) : null}
       </a>
-    </div>
-  );
-}
-
-/**
- * A workspace's ended sessions, folded to one muted "Ended (n)" line (opened while one of them is open).
- * Each row opens the session to read it; its button (or right-click › Reopen) lets it take messages again.
- */
-function EndedGroup(props: { sessions: SessionInfo[]; phone: boolean; online: boolean; activeSessionId: string | null }): ReactNode {
-  const { sessions, phone } = props;
-  const store = useStore();
-  const holdsActive = sessions.some((x) => x.id === props.activeSessionId);
-  const [shown, setShown] = useState(false);
-  const open = shown || holdsActive;
-  return (
-    <div data-fit-ignore className="flex flex-col">
-      <button
-        type="button"
-        onClick={() => setShown(!open)}
-        className={cx('flex items-center gap-1 rounded-md pr-2 pl-1.5 text-left text-[11px] text-muted hover:text-fg', phone ? 'min-h-11 active:bg-panel-2' : `h-6 ${ROW_HOVER}`)}
-        aria-expanded={open}
-        title={open ? 'Hide ended sessions' : 'Show ended sessions: read them, or reopen one to take messages again'}
-      >
-        <Icon name={open ? 'chevronDown' : 'chevronRight'} size={11} />
-        <span>Ended ({sessions.length})</span>
-      </button>
-      {open
-        ? sessions.map((x) => {
-            const title = x.title || 'Untitled session';
-            const active = props.activeSessionId === x.id;
-            return (
-              <div
-                key={x.id}
-                onContextMenu={contextMenuHandler(() => sessionMenu(store, x, props.online), title)}
-                className={cx(
-                  'group relative flex items-center rounded-md',
-                  active ? (phone ? 'bg-panel-2 text-fg' : ROW_SELECTED) : phone ? 'text-muted active:bg-panel-2' : `text-muted ${ROW_HOVER} hover:text-fg`,
-                )}
-              >
-                <a
-                  href={routeHref({ name: 'session', sessionId: x.id, tab: 'chat' })}
-                  className={cx('flex min-w-0 flex-1 items-center gap-1.5 pr-2 pl-[18px]', phone ? 'min-h-11 text-sm' : 'h-7 text-[13px]')}
-                  title={`${AGENT_LABEL[x.agent]} · ${title} · ended ${formatRelative(x.updatedAt)}`}
-                  aria-current={active ? 'page' : undefined}
-                >
-                  {x.mode === 'terminal' ? <Icon name="terminal" size={12} className="shrink-0" /> : null}
-                  <span className="min-w-0 flex-1 truncate">{title}</span>
-                  <span className="shrink-0 text-[10px] tabular-nums">{formatRelative(x.updatedAt)}</span>
-                </a>
-                <button
-                  type="button"
-                  className={cx(
-                    'flex shrink-0 items-center justify-center rounded text-muted hover:bg-sidebar hover:text-fg disabled:opacity-40',
-                    phone ? 'h-11 w-9' : cx('absolute top-1/2 right-1 hidden h-6 w-6 -translate-y-1/2 group-focus-within:flex group-hover:flex', active ? 'bg-row-selected' : 'bg-row-hover'),
-                  )}
-                  title={`Reopen ${title}: it takes messages again`}
-                  aria-label={`Reopen ${title}`}
-                  disabled={!props.online}
-                  onClick={() => void reopenSessionFlow(store, x, { open: true })}
-                >
-                  <Icon name="refresh" size={13} />
-                </button>
-              </div>
-            );
-          })
-        : null}
     </div>
   );
 }

@@ -404,7 +404,7 @@ export const SESSIONS: SessionInfo[] = [
     updatedAt: iso(-3),
     lastSeq: 0,
   },
-  // Closed: listed under the sidebar's "Ended (1)" in acme, and reopenable.
+  // Closed: left out of the sidebar, listed under "Ended (1)" on acme's page, and reopenable.
   {
     id: 's_old',
     machineId: MACHINE.id,

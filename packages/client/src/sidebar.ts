@@ -528,8 +528,8 @@ export function stateSectionsEqual(a: readonly StateSection[], b: readonly State
 }
 
 /**
- * How a worktree shows in the sidebar: `sessions` when it has rows of its own (sessions you started there, or
- * ended ones), `helpers` when only helpers nested under their parents work in it (so its own row would be
+ * How a worktree shows in the sidebar: `sessions` when it has sessions of its own (started there, or ended
+ * ones, which its page lists), `helpers` when only helpers nested under their parents work in it (so its own row would be
  * empty), `empty` when nothing uses it (a leftover).
  */
 export type WorktreeUse = 'sessions' | 'helpers' | 'empty';
@@ -571,6 +571,29 @@ export function selectNestedSessions(s: BizziState, workspaceId: string): Sessio
     out.push(...selectHelperTree(s, session.id));
   }
   return out;
+}
+
+/**
+ * The workspace page's session lists: `open` holds the trees (session + its helpers) whose top session is
+ * still open, `ended` the ones whose top session has ended, which the sidebar leaves out.
+ */
+export interface WorkspaceSessionSections {
+  open: SessionTreeRow[];
+  ended: SessionTreeRow[];
+}
+
+export function selectWorkspaceSessionSections(s: BizziState, workspaceId: string): WorkspaceSessionSections {
+  const out: WorkspaceSessionSections = { open: [], ended: [] };
+  let into = out.open;
+  for (const row of selectNestedSessions(s, workspaceId)) {
+    if (row.depth === 0) into = (selectSessionStatus(s, row.session.id) ?? row.session.status) === 'ended' ? out.ended : out.open;
+    into.push(row);
+  }
+  return out;
+}
+
+export function sessionSectionsEqual(a: WorkspaceSessionSections, b: WorkspaceSessionSections): boolean {
+  return treeRowsEqual(a.open, b.open) && treeRowsEqual(a.ended, b.ended);
 }
 
 /** A session's helpers as tree rows (depth 1 = direct helper). */
