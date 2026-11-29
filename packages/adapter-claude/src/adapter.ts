@@ -46,6 +46,8 @@ export interface ClaudeAdapterOptions {
   interruptGraceMs?: number;
   /** Minimum interval between context refreshes while a turn runs. Default 1.5 s. */
   contextRefreshMs?: number;
+  /** How often to re-read MCP server status while one is still starting (default 3 s). */
+  mcpPollMs?: number;
   /** Extra SDK options merged last (hooks, agents, thinking, sandbox, plugins, …). */
   sdkOptions?: Partial<Options>;
   /** Whether Claude Code has a transcript to resume (`undefined`: can't tell). Default: looks in its projects dir. */
@@ -226,6 +228,7 @@ export class ClaudeAdapter implements AgentAdapter {
         maxToolOutputChars: this.#opts.maxToolOutputChars ?? 8000,
         interruptGraceMs: this.#opts.interruptGraceMs ?? 10_000,
         ...(this.#opts.contextRefreshMs !== undefined ? { contextRefreshMs: this.#opts.contextRefreshMs } : {}),
+        ...(this.#opts.mcpPollMs !== undefined ? { mcpPollMs: this.#opts.mcpPollMs } : {}),
         allowBypassPermissions: allowBypass,
         resumed: !!resumeRef,
         injection: {

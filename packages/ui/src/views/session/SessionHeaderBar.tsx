@@ -9,12 +9,13 @@ import { useMachineOnline } from '../../app/machine.ts';
 import { Meter } from '../../components/marks.tsx';
 import { Badge, Button, ErrorText, Modal, cx } from '../../components/ui.tsx';
 import { WidgetRow } from '../../components/Widget.tsx';
+import { McpChip } from './McpChip.tsx';
 import { formatCost, formatTokens } from '../../lib/format.ts';
 import { routeHref } from '../../lib/router.ts';
 import { BILLING_HINT, BILLING_LABEL, TONE_TEXT } from '../../lib/states.ts';
 
 /**
- * The strip under a session's title: context bar, agent version (with restart when stale), billing and
+ * The strip under a session's title: context bar, agent version (with restart when stale), MCP servers, billing and
  * budget tags, the parent of a helper, and `session-header` widgets.
  */
 export function SessionHeaderBar(props: { session: SessionInfo }): ReactNode {
@@ -25,6 +26,7 @@ export function SessionHeaderBar(props: { session: SessionInfo }): ReactNode {
     <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-panel px-3 py-1.5 text-xs md:px-5">
       <ContextBar sessionId={s.id} />
       <VersionChip session={s} />
+      <McpChip sessionId={s.id} />
       {s.billing ? (
         <Badge tone={s.billing === 'budgetless' ? 'info' : 'neutral'} title={BILLING_HINT[s.billing]}>
           {BILLING_LABEL[s.billing]}

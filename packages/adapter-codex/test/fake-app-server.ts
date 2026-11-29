@@ -244,7 +244,9 @@ async function handle(m: Msg): Promise<void> {
         },
       });
     case 'thread/start':
-      return send({ id, result: threadResponse(THREAD, m.params) });
+      send({ id, result: threadResponse(THREAD, m.params) });
+      if (process.env.FAKE_MCP_STARTUP) notify('mcpServer/startupStatus/updated', { threadId: null, name: 'broken', status: 'failed', error: 'spawn ENOENT', failureReason: null });
+      return;
     case 'thread/resume':
       if (m.params?.threadId !== THREAD) {
         return send({ id, error: { code: -32600, message: `no rollout found for thread id ${m.params?.threadId}` } });
