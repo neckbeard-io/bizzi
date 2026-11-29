@@ -14,7 +14,7 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   return body ? (JSON.parse(body) as Record<string, unknown>) : {};
 }
 
-test('title model: only with an explicit utilityModel; key from the api agent secrets', async (t) => {
+test('api title model: only with an explicit utilityModel; key from the api agent secrets', async (t) => {
   const dir = mkdtempSync(join(os.tmpdir(), 'bizzi-titles-'));
   const posts: { auth: string | undefined; body: Record<string, unknown> }[] = [];
   const server = createServer(async (req, res) => {
@@ -40,7 +40,7 @@ test('title model: only with an explicit utilityModel; key from the api agent se
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
   const agentEnv = async (agent: string): Promise<Record<string, string>> => (agent === 'api' ? { LOCAL_KEY: 'secret-1' } : {});
 
-  const suggest = (await loadTitleSuggester(dir, nullLogger))!;
+  const suggest = (await loadTitleSuggester(dir, nullLogger, { claude: null }))!;
   assert.ok(suggest);
   // No api-providers.json: nothing is asked (presets alone never bill for titles).
   assert.equal(await suggest('the upload test is flaky', { agentEnv }), undefined);
@@ -58,4 +58,51 @@ test('title model: only with an explicit utilityModel; key from the api agent se
 
   process.env.BIZZI_AUTO_TITLE_MODEL = 'off';
   assert.equal(await loadTitleSuggester(dir, nullLogger), undefined);
+});
+
+test('without a utilityModel, titles come from Claude Code; failures rest it for a while', async (t) => {
+  const dir = mkdtempSync(join(os.tmpdir(), 'bizzi-titles-'));
+  const prev = process.env.BIZZI_AUTO_TITLE_MODEL;
+  delete process.env.BIZZI_AUTO_TITLE_MODEL;
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true });
+    if (prev === undefined) delete process.env.BIZZI_AUTO_TITLE_MODEL;
+    else process.env.BIZZI_AUTO_TITLE_MODEL = prev;
+  });
+  const agentEnv = async (): Promise<Record<string, string>> => ({});
+  const asked: { system: string; prompt: string }[] = [];
+  let fail = false;
+  const claude = async (req: { system: string; prompt: string }): Promise<string> => {
+    asked.push(req);
+    if (fail) throw new Error('not logged in');
+    return 'Short titles for sessions';
+  };
+  const suggest = (await loadTitleSuggester(dir, nullLogger, { claude, claudeBackoffMs: 60_000 }))!;
+  assert.equal(await suggest("I'd like shorter titles for auto-named sessions", { agentEnv }), 'Short titles for sessions');
+  assert.deepEqual(asked[0], { system: TITLE_SYSTEM_PROMPT, prompt: "I'd like shorter titles for auto-named sessions" });
+
+  fail = true;
+  assert.equal(await suggest('second', { agentEnv }), undefined);
+  // Resting after a failure: not asked again until the backoff passes.
+  assert.equal(await suggest('third', { agentEnv }), undefined);
+  assert.equal(asked.length, 2);
+});
+
+test('title requests run at most two at a time', async () => {
+  const dir = mkdtempSync(join(os.tmpdir(), 'bizzi-titles-'));
+  let running = 0;
+  let peak = 0;
+  const claude = async (): Promise<string> => {
+    running++;
+    peak = Math.max(peak, running);
+    await new Promise((r) => setTimeout(r, 10));
+    running--;
+    return 'A title';
+  };
+  const suggest = (await loadTitleSuggester(dir, nullLogger, { claude }))!;
+  const agentEnv = async (): Promise<Record<string, string>> => ({});
+  const all = await Promise.all(Array.from({ length: 5 }, (_, i) => suggest(`message ${i}`, { agentEnv })));
+  assert.deepEqual(all, Array(5).fill('A title'));
+  assert.equal(peak, 2);
+  rmSync(dir, { recursive: true, force: true });
 });
