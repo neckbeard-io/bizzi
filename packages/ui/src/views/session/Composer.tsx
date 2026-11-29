@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { selectMachineOnline } from '@bizzi/client';
 import { useBizzi, useStore } from '../../app/context.tsx';
-import { useAction, useIsWide } from '../../app/hooks.ts';
+import { useAction, useFocusOnOpen, useIsWide } from '../../app/hooks.ts';
 import { CompletionMenu } from '../../components/CompletionMenu.tsx';
 import { ModelPicker, effortsFor, useAgentModels } from '../../components/ModelPicker.tsx';
 import { Button, ChipSelect, ErrorText, Spinner, cx } from '../../components/ui.tsx';
@@ -51,6 +51,8 @@ export function Composer(props: { sessionId: string }): ReactNode {
   const closed = status === 'ended' || !online;
   const canSteer = busy && (caps?.steer ?? false);
   const canInterrupt = busy && (caps?.interrupt ?? false);
+  // Opening a session (new or switched to) puts the caret here; waits until the box takes input.
+  useFocusOnOpen(ref, !closed);
 
   const send = useAction(async () => {
     if (builtinCommand(text) === 'clear') {
