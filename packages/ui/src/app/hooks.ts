@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { RefObject } from 'react';
 import { parseHash, routeHref } from '../lib/router.ts';
 import type { Route } from '../lib/router.ts';
 import type { ModePref } from '../lib/theme/types.ts';
@@ -41,6 +42,26 @@ export function useMediaQuery(query: string): boolean {
 /** Desktop layout (multi-pane) vs. phone layout (single column + bottom nav). */
 export function useIsWide(): boolean {
   return useMediaQuery('(min-width: 768px)');
+}
+
+/**
+ * Puts the caret (at the end of any draft) in `ref` once, the first time `enabled` is true, so a freshly
+ * opened session is ready to type into. Wide screens only, since on phones focus pops up the keyboard. Leaves
+ * focus alone when you're already typing somewhere else or a dialog is open.
+ */
+export function useFocusOnOpen(ref: RefObject<HTMLTextAreaElement | HTMLInputElement | null>, enabled: boolean): void {
+  const wide = useIsWide();
+  const done = useRef(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (done.current || !enabled || !wide || !el || el.disabled) return;
+    done.current = true;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== el && (active.matches('input, textarea, select, [contenteditable]') || active.closest('[role="dialog"]'))) return;
+    el.focus({ preventScroll: true });
+    const end = el.value.length;
+    el.setSelectionRange(end, end);
+  }, [ref, enabled, wide]);
 }
 
 export type ThemePref = ModePref;
