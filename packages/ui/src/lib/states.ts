@@ -40,6 +40,9 @@ export const MARK_TEXT: Record<MarkState, string> = {
 };
 export const TONE_TEXT: Record<MeterTone, string> = { neutral: 'text-fg', warn: 'text-warn', err: 'text-err' };
 export const TONE_FILL: Record<MeterTone, string> = { neutral: 'bg-muted/70', warn: 'bg-warn', err: 'bg-err' };
+/** Bright text for vivid meters (bottom bar, context bar), plus a symbol so near-limit and limited don't rest on hue alone. */
+export const BAR_TEXT: Record<MeterTone, string> = { neutral: 'text-ok', warn: 'text-warn', err: 'text-err' };
+export const BAR_MARK: Record<MeterTone, string> = { neutral: '', warn: '⚠', err: '✕' };
 
 export const BILLING_LABEL: Record<BillingClass, string> = { metered: 'metered', plan: 'plan', budgetless: 'budgetless' };
 export const BILLING_HINT: Record<BillingClass, string> = {

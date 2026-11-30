@@ -1,7 +1,6 @@
 import { Fragment, useState } from 'react';
 import type { ReactNode } from 'react';
 import { accountConstraint, accountTone, formatAge, formatResetIn, meterStacks, primaryWindow, selectAccounts, selectWidgets, windowShortLabel, windowTone } from '@bizzi/client';
-import type { MeterTone } from '@bizzi/client';
 import type { AccountUsage } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { useAction, useMediaQuery, useNow } from '../../app/hooks.ts';
@@ -12,7 +11,7 @@ import { Meter } from '../../components/marks.tsx';
 import { Badge, IconButton, Modal, cx } from '../../components/ui.tsx';
 import { WidgetChip, widgetsEqual } from '../../components/Widget.tsx';
 import { formatCost } from '../../lib/format.ts';
-import { AGENT_GLYPH, AGENT_TILE, BILLING_HINT, BILLING_LABEL } from '../../lib/states.ts';
+import { AGENT_GLYPH, AGENT_TILE, BAR_MARK, BAR_TEXT, BILLING_HINT, BILLING_LABEL } from '../../lib/states.ts';
 
 function accountsEqual(a: AccountUsage[], b: AccountUsage[]): boolean {
   return a.length === b.length && a.every((x, i) => x === b[i]);
@@ -62,10 +61,6 @@ export function UsageBar(): ReactNode {
     </div>
   );
 }
-
-/** Bright fills and text for the bar and panel, plus a symbol so near-limit and limited don't rest on hue alone. */
-const BAR_TEXT: Record<MeterTone, string> = { neutral: 'text-ok', warn: 'text-warn', err: 'text-err' };
-const BAR_MARK: Record<MeterTone, string> = { neutral: '', warn: '⚠', err: '✕' };
 
 /**
  * `[C] max ┌5h ▓░░░ 12% ↻2h19` — one stack per quota pool, shortest window on top and longest below,
