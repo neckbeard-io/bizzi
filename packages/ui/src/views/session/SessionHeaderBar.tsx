@@ -12,7 +12,7 @@ import { WidgetRow } from '../../components/Widget.tsx';
 import { McpChip } from './McpChip.tsx';
 import { formatCost, formatTokens } from '../../lib/format.ts';
 import { routeHref } from '../../lib/router.ts';
-import { BILLING_HINT, BILLING_LABEL, TONE_TEXT } from '../../lib/states.ts';
+import { BAR_MARK, BAR_TEXT, BILLING_HINT, BILLING_LABEL, TONE_TEXT } from '../../lib/states.ts';
 
 /**
  * The strip under a session's title: context bar, agent version (with restart when stale), MCP servers, billing and
@@ -60,7 +60,7 @@ function BudgetTag(props: { budget: NonNullable<SessionInfo['budget']>; spent: n
   );
 }
 
-/** `used / usable` as a thin bar: neutral below 60%, amber from 80%, red near compaction; click for the breakdown. */
+/** `used / usable` as a meter styled like the bottom bar: green, amber from 80%, red near compaction; click for the breakdown. */
 export function ContextBar(props: { sessionId: string }): ReactNode {
   const ctx = useBizzi((s) => s.timelines[props.sessionId]?.context ?? null);
   const [open, setOpen] = useState(false);
@@ -73,12 +73,16 @@ export function ContextBar(props: { sessionId: string }): ReactNode {
         type="button"
         onClick={() => setOpen(true)}
         {...longPress}
-        className="inline-flex items-center gap-1.5 rounded px-1 py-0.5 hover:bg-panel-2"
+        className="inline-flex items-center gap-2 rounded px-1 py-0.5 hover:bg-panel-2"
         title={`${formatTokens(v.used)} / ${formatTokens(v.usable)} usable · ${formatTokens(v.window)} window. Click for the breakdown.`}
       >
         <span className="text-muted">context</span>
-        <Meter value={v.fill} tone={v.tone} className={cx('w-20 sm:w-28', v.level === 'elevated' && '[&>span:first-child]:bg-fg/60')} />
-        <span className={cx('tabular-nums', TONE_TEXT[v.tone] === 'text-fg' ? 'text-muted' : TONE_TEXT[v.tone])}>{v.label}</span>
+        <Meter value={v.fill} tone={v.tone} vivid className="h-2 w-20 sm:w-28" />
+        <span className={cx('font-semibold tabular-nums', BAR_TEXT[v.tone])}>
+          {BAR_MARK[v.tone]}
+          {Math.round(v.pct * 100)}%
+        </span>
+        {v.compactPct !== undefined ? <span className="text-muted tabular-nums">compacts at {Math.round(v.compactPct * 100)}%</span> : null}
       </button>
       {open ? <ContextBreakdownModal ctx={ctx} onClose={() => setOpen(false)} /> : null}
     </>
