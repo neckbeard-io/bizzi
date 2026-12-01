@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { codeWrapStore, useCodeWrap } from '../../app/codeWrap.ts';
+import { condensedStore, useCondensed } from '../../app/condensed.ts';
 import { useAction, useIsWide } from '../../app/hooks.ts';
 import { sidebarStore, useSidebarPref } from '../../app/sidebar.ts';
 import { deleteCustomTheme, saveCustomTheme, themeIdTaken, themeStore, useThemeState } from '../../app/theme.ts';
@@ -39,6 +40,7 @@ export function AppearanceSettings(): ReactNode {
   const wide = useIsWide();
   const sidebar = useSidebarPref();
   const codeWrap = useCodeWrap();
+  const condensed = useCondensed();
   const [importing, setImporting] = useState<{ result: ImportResult; fileName: string } | null>(null);
   const [creating, setCreating] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -106,6 +108,19 @@ export function AppearanceSettings(): ReactNode {
             items={[
               { value: 'wrap', label: 'Wrap' },
               { value: 'scroll', label: 'Scroll sideways' },
+            ]}
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="flex-1 text-sm">
+            Tool calls in sessions <span className="text-xs text-muted">· this device</span>
+          </span>
+          <Segmented<'full' | 'condensed'>
+            value={condensed ? 'condensed' : 'full'}
+            onChange={(v) => condensedStore.set(v === 'condensed')}
+            items={[
+              { value: 'full', label: 'Show each' },
+              { value: 'condensed', label: 'One line per run' },
             ]}
           />
         </div>
