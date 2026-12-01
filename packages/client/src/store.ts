@@ -1,6 +1,8 @@
 import { BizziError, GLOBAL_CHANNEL, parseChannel, sessionChannel } from '@bizzi/protocol';
 import type {
   AccountUsage,
+  MachinePermissionId,
+  MachinePermissions,
   AgentCapabilities,
   AgentKind,
   AgentListing,
@@ -1308,6 +1310,21 @@ export class BizziStore {
       : { jobId, machineId, agent, action, plan, stage: 'starting', done: false, log: [], startedAt: now, updatedAt: now };
     this.patch({ jobs: { ...this.state.jobs, [jobId]: job } });
     return job;
+  }
+
+  // ---------------------------------------------------------------- macOS permissions (spec §8.2)
+
+  /** The privacy permissions agents on a machine have and lack. Checking never shows a prompt. */
+  async getPermissions(machineId?: string | null): Promise<MachinePermissions> {
+    const { permissions } = await this.client.request('machine.permissions', this.target(machineId));
+    return permissions;
+  }
+
+  /** Ask macOS for one permission on that machine (a prompt, or its System Settings pane); returns the new state. */
+  async requestPermission(params: { machineId?: string | null; id: MachinePermissionId; action?: 'ask' | 'settings' }): Promise<MachinePermissions> {
+    const { machineId, ...rest } = params;
+    const { permissions } = await this.client.request('machine.permission.request', { ...this.target(machineId), ...rest }, { timeoutMs: 200_000 });
+    return permissions;
   }
 
   // ---------------------------------------------------------------- orchestration (spec §12.2)

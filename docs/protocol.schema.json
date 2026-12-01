@@ -55,6 +55,24 @@
         "$ref": "#/$defs/result:machine.set"
       }
     },
+    "machine.permissions": {
+      "description": "The macOS privacy permissions agents on this machine have, and which are missing (spec §8.2).",
+      "params": {
+        "$ref": "#/$defs/params:machine.permissions"
+      },
+      "result": {
+        "$ref": "#/$defs/result:machine.permissions"
+      }
+    },
+    "machine.permission.request": {
+      "description": "Get a permission: `ask` shows the macOS prompt where there is one (and waits for the answer, up to a few minutes) and opens System Settings where there isn't; `settings` opens its System Settings pane on the machine's screen (and shows the app in Finder to drag in, where the pane needs that).",
+      "params": {
+        "$ref": "#/$defs/params:machine.permission.request"
+      },
+      "result": {
+        "$ref": "#/$defs/result:machine.permission.request"
+      }
+    },
     "agents.list": {
       "params": {
         "$ref": "#/$defs/params:agents.list"
@@ -3807,6 +3825,101 @@
         "bizziVersion"
       ]
     },
+    "MachinePermission": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/MachinePermissionId"
+        },
+        "status": {
+          "$ref": "#/$defs/MachinePermissionStatus"
+        },
+        "canPrompt": {
+          "description": "Asking shows the macOS prompt now; otherwise the switch is only in System Settings.",
+          "type": "boolean"
+        },
+        "via": {
+          "description": "Granted through another permission (Full Disk Access covers the folders).",
+          "$ref": "#/$defs/MachinePermissionId"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "canPrompt"
+      ]
+    },
+    "MachinePermissionId": {
+      "description": "macOS privacy permissions (TCC) an agent run by this node commonly needs (spec §8.2). macOS grants them to the app that started the node (`MachinePermissions.grantee`), so one grant covers every agent.",
+      "type": "string",
+      "enum": [
+        "accessibility",
+        "screen_recording",
+        "full_disk_access",
+        "app_management",
+        "automation_system_events",
+        "automation_finder",
+        "folder_desktop",
+        "folder_documents",
+        "folder_downloads",
+        "local_network"
+      ]
+    },
+    "MachinePermissionStatus": {
+      "description": "`missing`: not granted (never asked, or turned down). `unknown`: macOS gives no way to check it.",
+      "type": "string",
+      "enum": [
+        "granted",
+        "missing",
+        "unknown"
+      ]
+    },
+    "MachinePermissions": {
+      "type": "object",
+      "properties": {
+        "supported": {
+          "description": "False off macOS, or on a node that can't check (then `reason`).",
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "grantee": {
+          "description": "What macOS grants these to: the app (or binary) that started the node.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "bundleId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "path"
+          ]
+        },
+        "gui": {
+          "description": "A logged-in GUI session exists, so prompts and System Settings can appear on the machine's screen.",
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MachinePermission"
+          }
+        }
+      },
+      "required": [
+        "supported",
+        "gui",
+        "items"
+      ]
+    },
     "MachineRole": {
       "type": "string",
       "enum": [
@@ -3873,6 +3986,8 @@
         "unsubscribe",
         "machines.list",
         "machine.set",
+        "machine.permissions",
+        "machine.permission.request",
         "agents.list",
         "agents.models",
         "workspaces.list",
@@ -4643,6 +4758,44 @@
             },
             "params": {
               "$ref": "#/$defs/params:machine.set"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "machine.permissions"
+            },
+            "params": {
+              "$ref": "#/$defs/params:machine.permissions"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "machine.permission.request"
+            },
+            "params": {
+              "$ref": "#/$defs/params:machine.permission.request"
             }
           }
         },
@@ -9778,6 +9931,34 @@
         }
       ]
     },
+    "params:machine.permission.request": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/MachineTarget"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/MachinePermissionId"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "ask",
+                "settings"
+              ]
+            }
+          },
+          "required": [
+            "id"
+          ]
+        }
+      ]
+    },
+    "params:machine.permissions": {
+      "$ref": "#/$defs/MachineTarget"
+    },
     "params:machine.set": {
       "allOf": [
         {
@@ -11281,6 +11462,28 @@
       },
       "required": [
         "item"
+      ]
+    },
+    "result:machine.permission.request": {
+      "type": "object",
+      "properties": {
+        "permissions": {
+          "$ref": "#/$defs/MachinePermissions"
+        }
+      },
+      "required": [
+        "permissions"
+      ]
+    },
+    "result:machine.permissions": {
+      "type": "object",
+      "properties": {
+        "permissions": {
+          "$ref": "#/$defs/MachinePermissions"
+        }
+      },
+      "required": [
+        "permissions"
       ]
     },
     "result:machine.set": {

@@ -20,6 +20,7 @@ import { agentActions, hasUpdate } from '../lib/provision.ts';
 import { AGENT_LABEL, BILLING_HINT, BILLING_LABEL, RESTART_POLICY_LABEL, UPDATE_POLICY_LABEL, pendingUpdatesLabel } from '../lib/states.ts';
 import { KeepAwakePanel } from './settings/KeepAwakePanel.tsx';
 import { OrchestrationPanel } from './settings/OrchestrationPanel.tsx';
+import { PermissionsPanel } from './settings/PermissionsPanel.tsx';
 import { JobProgress } from './provision/JobProgress.tsx';
 import { PlanModal } from './provision/PlanModal.tsx';
 import { SecretsPanel } from './provision/SecretsPanel.tsx';
@@ -117,6 +118,13 @@ export function MachineView(props: { machineId?: string }): ReactNode {
         <>
           <SectionTitle>Machine settings · keep awake</SectionTitle>
           <KeepAwakePanel machine={machine} online={online} />
+        </>
+      ) : null}
+
+      {machine?.os === 'darwin' ? (
+        <>
+          <SectionTitle>Machine settings · macOS permissions</SectionTitle>
+          <PermissionsPanel machine={machine} online={online} />
         </>
       ) : null}
 

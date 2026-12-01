@@ -110,6 +110,8 @@ export class MockCore implements MockHost {
   private autoplayed = false;
   // hub: devices, pairing codes, tokens
   readonly devices = new Map<string, DeviceInfo & { publicKey?: Ed25519PublicJwk }>();
+  /** macOS permissions granted in the demo (machine.permission.request). */
+  readonly grantedPermissions = new Set<string>();
   private readonly pairingCodes = new Map<string, { kind: DeviceKind; name?: string; expiresAt: number }>();
   private readonly nonces = new Map<string, string>();
   private readonly tokens = new Map<string, string>();
@@ -493,6 +495,27 @@ export class MockCore implements MockHost {
         return {};
       case 'machines.list':
         return { machines: this.machines().map((m) => ({ ...m })) };
+      // macOS permissions (spec §8.2): a demo Mac with a few missing; asking grants at once.
+      case 'machine.permissions':
+      case 'machine.permission.request': {
+        const m = this.requireOnline(p.machineId);
+        if (m.os !== 'darwin') return { permissions: { supported: false, reason: 'Linux has no per-app privacy permissions like macOS.', gui: false, items: [] } };
+        if (method === 'machine.permission.request' && typeof p.id === 'string') this.grantedPermissions.add(p.id);
+        const granted = (id: string, initially: boolean) => initially || this.grantedPermissions.has(id);
+        const items = [
+          { id: 'accessibility', status: granted('accessibility', false) ? 'granted' : 'missing', canPrompt: true },
+          { id: 'screen_recording', status: granted('screen_recording', true) ? 'granted' : 'missing', canPrompt: true },
+          { id: 'full_disk_access', status: granted('full_disk_access', false) ? 'granted' : 'missing', canPrompt: false },
+          { id: 'app_management', status: 'unknown', canPrompt: false },
+          { id: 'automation_system_events', status: 'granted', canPrompt: false },
+          { id: 'automation_finder', status: granted('automation_finder', false) ? 'granted' : 'missing', canPrompt: true },
+          ...(['folder_desktop', 'folder_documents', 'folder_downloads'] as const).map((id) =>
+            this.grantedPermissions.has('full_disk_access') ? { id, status: 'granted', canPrompt: false, via: 'full_disk_access' } : { id, status: this.grantedPermissions.has(id) ? 'granted' : 'unknown', canPrompt: true },
+          ),
+          { id: 'local_network', status: 'unknown', canPrompt: true },
+        ];
+        return { permissions: { supported: true, grantee: { name: 'bizzi', path: '/Applications/bizzi.app', bundleId: 'dev.bizzi.desktop' }, gui: m.headful, items } };
+      }
       case 'machine.set': {
         const m = this.requireOnline(p.machineId);
         const next: MachineInfo = { ...m };

@@ -58,6 +58,57 @@ export interface MachineInfo {
 }
 
 /**
+ * macOS privacy permissions (TCC) an agent run by this node commonly needs (spec §8.2). macOS grants
+ * them to the app that started the node (`MachinePermissions.grantee`), so one grant covers every agent.
+ */
+export type MachinePermissionId =
+  | 'accessibility'
+  | 'screen_recording'
+  | 'full_disk_access'
+  | 'app_management'
+  | 'automation_system_events'
+  | 'automation_finder'
+  | 'folder_desktop'
+  | 'folder_documents'
+  | 'folder_downloads'
+  | 'local_network';
+export const MACHINE_PERMISSION_IDS: readonly MachinePermissionId[] = [
+  'accessibility',
+  'screen_recording',
+  'full_disk_access',
+  'app_management',
+  'automation_system_events',
+  'automation_finder',
+  'folder_desktop',
+  'folder_documents',
+  'folder_downloads',
+  'local_network',
+];
+
+/** `missing`: not granted (never asked, or turned down). `unknown`: macOS gives no way to check it. */
+export type MachinePermissionStatus = 'granted' | 'missing' | 'unknown';
+
+export interface MachinePermission {
+  id: MachinePermissionId;
+  status: MachinePermissionStatus;
+  /** Asking shows the macOS prompt now; otherwise the switch is only in System Settings. */
+  canPrompt: boolean;
+  /** Granted through another permission (Full Disk Access covers the folders). */
+  via?: MachinePermissionId;
+}
+
+export interface MachinePermissions {
+  /** False off macOS, or on a node that can't check (then `reason`). */
+  supported: boolean;
+  reason?: string;
+  /** What macOS grants these to: the app (or binary) that started the node. */
+  grantee?: { name: string; path: string; bundleId?: string };
+  /** A logged-in GUI session exists, so prompts and System Settings can appear on the machine's screen. */
+  gui: boolean;
+  items: MachinePermission[];
+}
+
+/**
  * What keeps the machine awake: `off`; `turns`: a session is running a turn or a terminal session is busy;
  * `turns_and_background`: also while a session has background work the agent is watching (`background.updated`).
  */

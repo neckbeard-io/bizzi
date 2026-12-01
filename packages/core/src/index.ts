@@ -20,6 +20,16 @@ export {
   type PowerBackend,
   type PowerHold,
 } from './power.ts';
+export {
+  automationStatus,
+  buildPermissions,
+  macosPermissionsBackend,
+  parsePermissionId,
+  platformPermissionsBackend,
+  unsupportedPermissions,
+  type PermissionFacts,
+  type PermissionsBackend,
+} from './permissions.ts';
 export { startServer, CLOSE_UNAUTHORIZED, type BizziServer, type ServerOptions } from './server.ts';
 export { createJsonLogger, isLogLevel, nullLogger, type JsonLoggerOptions } from './logger.ts';
 export { EventBus, type EventBody, type EventListener } from './bus.ts';
