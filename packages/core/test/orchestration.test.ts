@@ -265,7 +265,8 @@ test('orchestration settings persist across restarts (machine + workspace overri
 
 test('permission clamping: never looser than the parent, across agents', () => {
   const claudeModes = ['default', 'acceptEdits', 'plan', 'bypassPermissions', 'dontAsk'];
-  const clamp = (parentAgent: 'claude' | 'codex' | 'opencode' | 'agy', parentMode: string | undefined, agent: 'claude' | 'codex' | 'opencode' | 'agy', requested?: string, available?: string[]) =>
+  type Kind = 'claude' | 'codex' | 'opencode' | 'agy' | 'shell';
+  const clamp = (parentAgent: Kind, parentMode: string | undefined, agent: Kind, requested?: string, available?: string[]) =>
     clampPermission({ parentAgent, parentMode, agent, requested, ...(available ? { available } : {}) });
   assert.deepEqual(clamp('claude', 'acceptEdits', 'claude', 'acceptEdits', claudeModes), { permissionMode: 'acceptEdits' });
   assert.deepEqual(clamp('claude', 'plan', 'claude', 'bypassPermissions', claudeModes), {
@@ -289,9 +290,14 @@ test('permission clamping: never looser than the parent, across agents', () => {
   assert.deepEqual(clamp('claude', 'acceptEdits', 'claude', 'someNewMode', claudeModes).permissionMode, 'acceptEdits');
   // Unknown parent mode counts as "asks".
   assert.equal(clamp('claude', 'weird', 'codex', 'full-access').permissionMode, 'untrusted');
+  // agy: its default asks; it has no read-only mode, so it is refused under a read-only parent.
+  assert.deepEqual(clamp('claude', 'default', 'agy'), { permissionMode: 'default' });
+  assert.deepEqual(clamp('claude', 'acceptEdits', 'agy', 'auto'), { permissionMode: 'auto' });
+  assert.equal(clamp('claude', 'default', 'agy', 'accept-edits').permissionMode, 'default');
+  assert.throws(() => clamp('claude', 'plan', 'agy'), /as strict as the parent/);
   // Agents without modes: run at their (asking) defaults, refused under a read-only parent.
-  assert.deepEqual(clamp('claude', 'default', 'agy'), {});
-  assert.throws(() => clamp('claude', 'plan', 'agy'), /read-only/);
+  assert.deepEqual(clamp('claude', 'default', 'shell'), {});
+  assert.throws(() => clamp('claude', 'plan', 'shell'), /read-only/);
   // Adapter restricts the choice.
   assert.equal(clamp('claude', 'bypassPermissions', 'claude', 'bypassPermissions', ['default', 'plan']).permissionMode, 'default');
 });

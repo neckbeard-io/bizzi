@@ -239,7 +239,18 @@ interface AgentCapabilities {
 | **Claude Code** | Claude Agent SDK (spawns the installed `claude`) or `claude -p --input-format stream-json --output-format stream-json` directly | streaming input, per-tool approvals with editable input, hooks, interrupt, set model/permission mode, resume/fork, MCP injection, subagents, todos, cost. Reads `AGENTS.md` when there's no `CLAUDE.md` (≥ 2.1.277). |
 | **Codex** | `codex app-server` (stdio JSON-RPC; what the Codex IDE client uses) | thread/turn/item model, `turn/steer`, `turn/interrupt`, fork/resume, server→client approvals, token usage. Generate types per pinned version; buffer notifications that arrive before the `turn/start` response. |
 | **OpenCode** | v2 `opencode serve` (HTTP + SSE); v1 only through terminal mode (tech-choices D12). Later: attach to OpenCode's shared background service. Or `opencode acp` | also the multi-provider harness for raw APIs (§6.5) |
-| **agy** | none yet → **terminal mode** | `--print` reportedly silent without a TTY; interactive Google sign-in; Google's FAQ reportedly treats third-party access tools as a ToS violation, so drive only the official binary in a PTY. Structured mode once Google ships a protocol, or in Gemini API-key mode. |
+| **agy** | `agy acp`: the Agent Client Protocol server Google ships in agy ≥ 1.5.0 for editors (Zed, JetBrains AI Chat), driven by `@bizzi/adapter-acp` with the official ACP SDK. Terminal mode runs the TUI. | Streaming, per-tool approvals, forms, steer (a second prompt mid-turn), cancel, resume/load, model + thinking level + mode via config options, MCP (stdio and HTTP), plan, slash commands, context usage. Needs agy ≥ 1.5.15 (§7). Details below. |
+
+**agy over ACP (built 2026-11-30, `@bizzi/adapter-acp`).** One `agy acp` process per bizzi session, spoken to over stdio with `@agentclientprotocol/sdk` (its `unstable` entry point, for per-turn `usage`). Checked live against agy 1.5.20:
+
+- **Start:** `initialize` (bizzi offers forms through `elicitation`; no file system or terminal methods), then `session/new`, or `session/resume` with `resumeRef` (`session/load` when an agent can't resume; its history replay is dropped). The ACP session id is the `agentSessionRef`.
+- **Settings:** model, effort and permission mode are the session's config options (`model`, `thought_level`, `mode`), set with `session/set_config_option` at start and on `session.set`. agy's modes: `default` (asks per your agy permission settings), `accept-edits`, `auto` (asks only before irreversible commands), `plan`. Model ids are agy's (`gemini-4-neon`, `claude-opus-5-5`, …); `agents.models` lists them with the thinking levels.
+- **Instructions:** agy ignores ACP's `systemPrompt` field but advertises and reads `_meta.antigravity.systemPrompt.append` on `session/new` / `session/resume`; bizzi's rules and memory digest go there.
+- **MCP:** bizzi's servers go in `mcpServers`, stdio and HTTP. agy doesn't advertise `mcpCapabilities.http` but takes HTTP servers with headers (checked live), so bizzi-agents works.
+- **Turns:** `session/prompt` per turn; its answer ends the turn (`end_turn`, `cancelled` → interrupted, `refusal`, `max_turn_requests` → max_turns). Steering sends another `session/prompt`: agy answers the earlier one at once and carries on with the new input, and the newest prompt's answer ends the bizzi turn. Interrupt sends `session/cancel` and answers open permission requests and forms as cancelled. Updates that arrive with no prompt in flight (a background task or subagent waking the agent, agy ≥ 1.5.10) open an agent turn (`turn.started.agent`) that ends after 3 s with nothing open.
+- **Events:** message and thought chunks → `message.*` / `reasoning.*`; `tool_call` / `tool_call_update` → `tool.*` (file tools titled by their path, diffs → `file.changed` with a unified diff, shell tools carry `input.command`); `session/request_permission` → `approval.requested` (allow, always allow, deny mapped to the options offered); `elicitation/create` forms → `question.asked`; `plan` → `plan.updated`; `available_commands_update` → `session.info.commands`; `session_info_update` → title; `usage_update` → `context.updated`; `PromptResponse.usage` → turn usage (input excludes cache reads; thought tokens are part of output). Anything else → `agent.raw`.
+- **Listing and history:** `sessions.native` uses `session/list`, which ignores its `cwd` filter and lists every conversation, so bizzi filters by folder (and runs the lister from an empty scratch folder, because conversations with no recorded folder report the process's own). History comes from a short-lived `session/load` replay.
+- **Not mapped:** ACP's subagent and session-message updates, URL elicitations (declined), MCP server status (ACP doesn't report it), plan-window quota (still `agy -p /usage`, [usage.md](usage.md) §3.2).
 
 ### 6.5 Plain model APIs
 1. **Chat/utility (no tools):** provider abstraction on the node or hub: quick questions, session titles, handoff briefs, memory extraction, review passes. Anthropic, OpenAI, Gemini, OpenRouter, OpenAI-compatible base URLs.
@@ -279,17 +290,19 @@ Any agent or shell in a PTY under a small detached per-session supervisor (survi
 
 ### 6.7 Expected capability matrix (verify in spikes)
 
-| | Claude | Codex | OpenCode | agy (pty) | API chat |
+| | Claude | Codex | OpenCode | agy (ACP) | API chat |
 |---|---|---|---|---|---|
-| token streaming | ✓ | ✓ | ✓ | terminal | ✓ |
-| steer mid-turn | ✓ | ✓ | ? | type into TUI | – |
-| interrupt | ✓ | ✓ | ✓ | Ctrl-C | ✓ |
-| per-tool approvals | ✓ editable | ✓ cmd + file | ✓ | TUI | – |
-| fork / resume | ✓ / ✓ | ✓ / ✓ | ? / ✓ | ? / `--conversation` | n/a |
-| model / effort | ✓ / ✓ | ✓ / ✓ | ✓ / ? | TUI / `--effort` | ✓ |
-| plan mode | ✓ | ? | ✓ | `--mode plan` | – |
-| MCP injection | launch | config override | config | `agy mcp add` | – |
+| token streaming | ✓ | ✓ | ✓ | ✓ | ✓ |
+| steer mid-turn | ✓ | ✓ | ? | ✓ (new prompt) | – |
+| interrupt | ✓ | ✓ | ✓ | ✓ `session/cancel` | ✓ |
+| per-tool approvals | ✓ editable | ✓ cmd + file | ✓ | ✓ | – |
+| fork / resume | ✓ / ✓ | ✓ / ✓ | ? / ✓ | – / ✓ | n/a |
+| model / effort | ✓ / ✓ | ✓ / ✓ | ✓ / ? | ✓ / ✓ | ✓ |
+| plan mode | ✓ | ? | ✓ | ✓ `plan` mode | – |
+| MCP injection | launch | config override | config | launch (stdio + HTTP) | – |
 | AGENTS.md / `.agents/skills` | ✓ / via `.claude/skills` | ✓ / ✓ | ✓ / ✓ | ✓ / ✓ | injected |
+
+agy in terminal mode (its TUI) takes `--conversation`, `--model`, `--effort` and `--mode` at launch (checked against `agy --help` 1.5.20); everything else happens in the TUI.
 
 ### 6.8 MCP servers: shown, not yet configured
 
@@ -297,7 +310,7 @@ Any agent or shell in a PTY under a small detached per-session supervisor (survi
 
 - **Claude:** `mcpServerStatus()` once the session starts, again whenever a turn's `init` message shows different states, and every 3 s (up to a minute) while a server is still starting.
 - **Codex:** `mcpServerStatus/list` at start, updated by `mcpServer/startupStatus/updated` notifications, and listed again (debounced) when a server comes up so its tools show.
-- **Not yet:** OpenCode (its server has an MCP status endpoint; not wired), agy and terminal sessions (nothing to read), API chat (no MCP). These never send the field, so no chip shows.
+- **Not yet:** OpenCode (its server has an MCP status endpoint; not wired), agy (ACP doesn't report MCP status) and terminal sessions (nothing to read), API chat (no MCP). These never send the field, so no chip shows.
 - The list is what the agent last reported. After the agent process exits it stays as it was until the session resumes and reports again.
 
 **Not built: configuring MCP servers.** bizzi can't yet add, remove, enable, disable or log in to an MCP server. Servers come from each agent's own config (`claude mcp`, `~/.claude.json`, `.mcp.json`; Codex `config.toml`; OpenCode `opencode.json`) plus what bizzi injects at launch (§6 `mcpInjection`, §12.5). Open design questions for when it's built:
@@ -327,7 +340,7 @@ Exact commands get verified per release in CI; recipes are data, so fixing one d
 
 **Ownership.** bizzi installs an ADE where none exists, using the recipe's preferred method (per-user, no sudo). An install that's already there is adopted as-is and never silently replaced.
 
-**Supported versions.** Each recipe declares the versions bizzi supports (OpenCode `>=2.0.0`; the others, the adapter's tested range). The probe reports `support: ok | untested | unsupported`, with a reason and a remedy.
+**Supported versions.** Each recipe declares the versions bizzi supports (OpenCode `>=2.0.0`; agy `>=1.5.15`, for `agy acp`; the others, the adapter's tested range). The probe reports `support: ok | untested | unsupported`, with a reason and a remedy.
 
 - `unsupported` raises an alert: a banner on the machine, an inbox item, and a warning on the machine header in the sidebar (§11.1).
 - Structured sessions refuse to start on an unsupported install (`BizziError`); terminal mode is offered instead.
@@ -347,7 +360,7 @@ Exact commands get verified per release in CI; recipes are data, so fixing one d
 - bizzi detects URLs and one-time codes in the output and shows them as **Open link** / **Copy code** buttons, so you can complete the OAuth on your phone or laptop browser even though the CLI runs on a headless box.
 - Flows that need a `localhost` redirect on the remote machine need a forwarded port: the node exposes the callback port through the hub tunnel for the duration of the login.
 - Headless-friendly alternatives where they exist: long-lived tokens (e.g. Claude's `setup-token`), device-code login, API keys (stored in the node's keychain/secret store, never in the hub).
-- agy: Google sign-in is interactive in its TUI; on headless boxes it needs a Gemini API key.
+- agy: Google sign-in is interactive in its TUI (structured sessions reuse that login); `agy acp --login` signs in from a terminal without a browser; on headless boxes it needs a Gemini API key.
 
 **Dependency packs (later):** git, gh, Node, Python, Playwright browsers, Xcode CLT, per machine, using the same recipe mechanism.
 
@@ -600,11 +613,11 @@ Budgetless doesn't mean unlimited: GPU capacity is the limit, so a provider can 
 - **Limits.** Live helpers (not ended, failed or queued) count toward `maxHelpersPerParent` (from the parent workspace's settings) and `maxHelpersPerMachine` (machine settings). With `onLimit: 'queue'` the helper is registered as `starting` with reason `queued: …` and starts when a slot frees up. Queued helpers end on a node restart.
 - **Permissions.** Modes are compared on one scale:
   - 0 read-only: Claude `plan`, Codex `read-only`, OpenCode `plan`
-  - 1 asks: Claude `default` and `dontAsk`, Codex `untrusted`
-  - 2 edits the workspace: Claude `acceptEdits`, Codex `auto`, OpenCode `build`
+  - 1 asks: Claude `default` and `dontAsk`, Codex `untrusted`, agy `default` and `plan` (agy's plan mode plans first but isn't read-only)
+  - 2 edits the workspace: Claude `acceptEdits`, Codex `auto`, OpenCode `build`, agy `accept-edits` and `auto`
   - 3 unrestricted: Claude `bypassPermissions`, Codex `full-access`
 
-  A helper gets its requested mode (or its agent's default), capped at the parent's level. An unknown parent mode counts as 1, and an unknown requested mode inherits the parent's. agy and shell run at their own defaults, which ask, and are refused under a read-only parent. `session.set` keeps the cap: a helper's mode can be tightened later but not loosened beyond its parent's (`conflict`).
+  A helper gets its requested mode (or its agent's default), capped at the parent's level. An unknown parent mode counts as 1, and an unknown requested mode inherits the parent's. agy has no read-only mode and shell has no modes, so both are refused under a read-only parent. `session.set` keeps the cap: a helper's mode can be tightened later but not loosened beyond its parent's (`conflict`).
 - **Approvals.** A helper's approvals and questions always go to you (inbox, push). By default the parent only sees them as the reason `session_wait` returns.
 - **Parent answers approvals** (built 2026-11-25). With `parentAnswersApprovals` on for the parent's workspace, `session_start` records `parentAnswersApprovals: true` on the helper's `SessionInfo`. The parent may answer only while that flag is set *and* the setting is still on, so turning the setting off takes effect at once.
   - **Seeing them.** `session_wait` and `session_read` (`waitingOn.items`) list the helper's pending approvals and questions with their ids, the approval input (truncated), and `parentMay`: what the parent may do (`allow`/`deny` for approvals, `answer`/`cancel` for questions), with a `note` saying why when it may only deny. `until: "done"` also returns for a new item the parent may allow or answer, once per item, so a parent can unblock its helper without polling. Deny-only items don't wake `done`, and they stay with you.

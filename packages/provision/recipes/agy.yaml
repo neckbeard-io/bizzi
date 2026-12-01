@@ -40,8 +40,18 @@ latest:
     verified: true
     notes: [The per-platform manifest the installer reads.]
 
-# No `support` block: agy runs in terminal mode only and no agy version has been tested with bizzi,
-# so probes don't report `support` for it.
+# Structured sessions run `agy acp` (@bizzi/adapter-acp). `agy acp` appeared in 1.5.0; bizzi needs
+# the ACP fixes through 1.5.15 (history replay, turns that stay open for background work, cwd).
+# Tested live with 1.5.20. Terminal mode works with any version.
+support:
+  versions: ">=1.5.15"
+  tested: ">=1.5.20 <1.6.0"
+  unsupported:
+    reason: agy before 1.5.15 is not supported for structured sessions; bizzi drives `agy acp`, which needs agy 1.5.15 or later (terminal mode still works)
+    remedies:
+      - kind: upgrade
+        title: Update agy
+        command: agy update
 
 methods:
   - id: script

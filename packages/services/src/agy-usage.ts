@@ -1,6 +1,7 @@
-// agy per-login usage (docs/usage.md §3.2). agy runs in terminal mode, so no session stream carries its
-// quota; instead the node asks `agy -p /usage --output-format json`, a read-only slash command that
-// answers without starting a turn or spending quota, and reports the windows as an account snapshot.
+// agy per-login usage (docs/usage.md §3.2). Neither agy session stream carries its quota (ACP reports
+// tokens and context, not plan windows; terminal mode reports nothing), so the node asks
+// `agy -p /usage --output-format json`, a read-only slash command that answers without starting a turn
+// or spending quota, and reports the windows as an account snapshot.
 
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';

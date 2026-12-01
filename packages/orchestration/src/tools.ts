@@ -108,7 +108,7 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
         '`resume: "<ref>"` continues one of the agent\'s own earlier conversations (see native_sessions_list) instead ' +
         'of starting fresh; `prompt` is then the next message in it.',
       inputSchema: {
-        agent: agentSchema.describe('claude, codex, opencode, agy (terminal) or shell.'),
+        agent: agentSchema.describe('claude, codex, opencode, agy or shell.'),
         prompt: z.string().min(1).describe('The task, self-contained.'),
         machine: z.string().optional().describe('Machine name or id (see machines_list). Default: this machine.'),
         workspace: z

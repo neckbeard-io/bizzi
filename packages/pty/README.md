@@ -1,6 +1,6 @@
 # @bizzi/pty
 
-Terminal mode for bizzi: a PTY host plus terminal-mode `AgentAdapter`s for `shell`, `agy`, `claude`, `codex` and `opencode`. Terminal mode is the fallback for every agent and the only mode agy has (spec §6.4, §6.6).
+Terminal mode for bizzi: a PTY host plus terminal-mode `AgentAdapter`s for `shell`, `agy`, `claude`, `codex` and `opencode`. Terminal mode is the fallback for every agent (spec §6.4, §6.6); agy's structured mode runs `agy acp` through `@bizzi/adapter-acp`.
 
 ```ts
 import { createAdapters, TerminalHost } from '@bizzi/pty';
@@ -40,7 +40,7 @@ The target was `node-pty@1.1.0`. It loads on Node 26 / macOS arm64, but it doesn
 | claude | `claude` | `--session-id <uuid>` (fresh start, so the ref is known), `--resume <id>`, `--model`, `--permission-mode`, `--effort`, `--append-system-prompt`, `--mcp-config <json>`. Unsets `CLAUDECODE` (nested-session guard) | `claude --help` 2.1.311; the TUI was started in a PTY (live test) |
 | opencode | `opencode` | `--session <id>`, `--auto` for permissionMode `auto`. The v2 TUI has no model flag, so model is ignored | `opencode --help` 2.0.25; the TUI was started in a PTY |
 | codex | `codex` | `resume <id>`, `--model`, `-c model_reasoning_effort="…"`, `--ask-for-approval` or `--sandbox` (picked by value) | **unverified** (not installed) |
-| agy | `agy` | `--conversation <id>`, `--effort`, `--mode plan` | **unverified** (not installed; flags from spec §6.7) |
+| agy | `agy` | `--conversation <id>`, `--model`, `--effort`, `--mode accept-edits\|auto\|plan` | verified against `agy --help` 1.5.20 |
 
 Options that can't be mapped are logged and ignored.
 
