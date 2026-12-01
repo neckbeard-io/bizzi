@@ -213,6 +213,25 @@ export function shallowEqual<T>(a: T, b: T): boolean {
 
 const ATTENTION = new Set(['waiting_approval', 'waiting_input']);
 const EMPTY_AGENTS: readonly AgentListing[] = [];
+/**
+ * Global events that carry a full snapshot of something `loadAll` lists anyway. Replayed copies are
+ * history and skipped. Removals of unique ids (sessions, workspaces, pipelines) still apply: they
+ * are never wrong and clear cached rows early. `widget.removed` is skipped because a widget key can
+ * come back.
+ */
+const REPLAY_SUPERSEDED: ReadonlySet<GlobalEvent['type']> = new Set<GlobalEvent['type']>([
+  'machine.updated',
+  'workspace.created',
+  'workspace.updated',
+  'session.created',
+  'session.updated',
+  'device.updated',
+  'prefs.updated',
+  'widget.updated',
+  'widget.removed',
+  'pipeline.updated',
+  'knowledge.changed',
+]);
 
 function toErrorObject(e: unknown): ErrorObject {
   if (e instanceof BizziError) return e.toObject();
@@ -601,6 +620,11 @@ export class BizziStore {
   }
 
   private applyGlobal(ev: GlobalEvent): void {
+    const replayed = ev.seq <= this.client.replayEnd(GLOBAL_CHANNEL);
+    // A fresh client replays the whole global log from seq 0. The lists loaded on connect already
+    // hold the current state, so re-applying every old snapshot would walk the sidebar through all
+    // of history (and open sessions that were waiting long ago) before it settles.
+    if (replayed && this.autoLoad && REPLAY_SUPERSEDED.has(ev.type)) return;
     switch (ev.type) {
       case 'machine.updated': {
         const m = ev.data.machine;
@@ -632,7 +656,7 @@ export class BizziStore {
         this.dropSession(ev.data.sessionId);
         return;
       case 'install.progress':
-        this.applyProgress(ev.data, ev.ts, ev.seq <= this.client.replayEnd(GLOBAL_CHANNEL));
+        this.applyProgress(ev.data, ev.ts, replayed);
         return;
       case 'knowledge.changed':
         this.patch({ knowledgeRev: this.state.knowledgeRev + 1 });
