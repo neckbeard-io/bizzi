@@ -8,12 +8,22 @@
 #   macOS  bizzi.app in /Applications (or ~/Applications when /Applications isn't writable)
 #   Linux  the AppImage in ~/.local/share/bizzi, `bizzi` in ~/.local/bin, and a launcher entry
 #
+# With --node (Linux), a headless node instead: no app or window, agents run directly on this machine
+# as you, with your files, tools, logins and Docker. The core and its Node runtime come out of the same
+# AppImage into ~/.local/share/bizzi-node, `bizzi-node` goes in ~/.local/bin, and a systemd user
+# service (bizzi-node.service) keeps it running. Re-run it to update.
+#
 # Options (after `bash -s --` when piped):
 #   --version <v>   install this release, dev builds included (e.g. 0.1.0 or 0.1.1-dev.2)
 #   --dev           install the newest dev pre-release (the app then follows the Dev channel)
 #   --dir <path>    install somewhere else (macOS: the folder holding bizzi.app)
 #   --no-launch     don't open bizzi afterwards
 #   --uninstall     remove the app; your data in ~/.bizzi stays
+#   --node          Linux: install a headless node that runs agents on this machine (no app)
+#   --hub <url>     with --node: pair with this hub (https://bizzi.example.com)
+#   --code <code>   with --node: the node pairing code (Machines › Add a machine, or `bizzi hub code --kind node`)
+#   --name <name>   with --node: the machine name on the hub (default: hostname)
+#   --no-start      with --node: install, but don't enable or start the service
 #   -h, --help      show this help
 #
 # Windows: run bizzi-<version>-windows-x64-setup.exe from the releases page instead.
@@ -62,7 +72,15 @@ ${BOLD}Options${NC}
   --dir <path>    install somewhere else (macOS: the folder holding bizzi.app)
   --no-launch     don't open bizzi afterwards
   --uninstall     remove the app; your data in ~/.bizzi stays
+                  (with --node: remove the headless node and its service)
   -h, --help      show this help
+
+${BOLD}Headless node${NC} (Linux): agents run directly on this machine as you, not in a container
+  --node          install the node and a systemd user service instead of the app
+  --hub <url>     pair with this hub, e.g. https://bizzi.example.com
+  --code <code>   the node pairing code
+  --name <name>   machine name on the hub (default: hostname)
+  --no-start      don't enable or start the service
 
 Windows: run the setup .exe from ${RELEASES}/latest
 EOF
@@ -247,6 +265,160 @@ EOF
   fi
 }
 
+# ── Headless node (Linux) ─────────────────────────────────────────────
+#
+# The node runs as you on the host, not in a container: agents see your files, your tools (whatever
+# your PATH has now), your logins and your Docker. That's the point (manage the machine itself:
+# compose stacks, logs, crashes); for an isolated node use the Docker image instead.
+
+NODE_DIR="${HOME}/.local/share/bizzi-node"
+NODE_UNIT_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"
+NODE_UNIT="bizzi-node.service"
+
+valid_node_name() {
+  printf '%s' "$1" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$'
+}
+
+# Pull resources/core and resources/node out of the AppImage into $2 (no FUSE needed).
+unpack_node() {
+  local appimage="$1" dest="$2" work
+  work=$(mktemp -d "${TMP_DIR:-/tmp}/bizzi-node.XXXXXX")
+  chmod 755 "$appimage"
+  (cd "$work" && "$appimage" --appimage-extract 'resources/*' >/dev/null 2>&1) \
+    || (cd "$work" && "$appimage" --appimage-extract >/dev/null 2>&1) \
+    || die "Couldn't unpack ${appimage##*/}."
+  local res="${work}/squashfs-root/resources"
+  [ -x "${res}/node/bin/node" ] && [ -f "${res}/core/apps/cli/src/main.ts" ] \
+    || die "${appimage##*/} has no bundled core; it's older than the headless node install."
+  rm -rf "$dest"
+  mkdir -p "$dest"
+  mv "${res}/core" "${res}/node" "$dest/"
+  rm -rf "$work"
+}
+
+# `bizzi-node`: the CLI (serve, pair, status) on the bundled Node, like the desktop app runs it.
+write_node_wrapper() {
+  cat > "${LINUX_BIN}/bizzi-node.new" <<'EOF'
+#!/bin/sh
+# bizzi headless node (install.sh --node): serve, pair, status, version.
+d="${HOME}/.local/share/bizzi-node/current"
+cli="$d/core/apps/cli/src"
+if [ -f "$cli/workspaces-hook.ts" ] && [ ! -e "$d/core/node_modules/@bizzi" ]; then
+  exec "$d/node/bin/node" --import "file://$cli/workspaces-hook.ts" "$cli/main.ts" "$@"
+fi
+exec "$d/node/bin/node" "$cli/main.ts" "$@"
+EOF
+  chmod 755 "${LINUX_BIN}/bizzi-node.new"
+  mv -f "${LINUX_BIN}/bizzi-node.new" "${LINUX_BIN}/bizzi-node"
+}
+
+# The systemd user unit. PATH is the installer's, so agents find the same tools you do.
+node_unit() {
+  local name="$1" name_arg="" path="$PATH"
+  [ -n "$name" ] && name_arg=" --name ${name}"
+  # Agents installed per user (claude, agy, uv, ...) live here; a plain `ssh host cmd` PATH lacks it.
+  case ":${path}:" in *":${LINUX_BIN}:"*) ;; *) path="${LINUX_BIN}:${path}" ;; esac
+  cat <<EOF
+[Unit]
+Description=bizzi node: coding agents run directly on this machine as ${USER:-$(id -un)}
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=${LINUX_BIN}/bizzi-node serve${name_arg}
+Environment="PATH=${path}"
+Restart=on-failure
+RestartSec=5
+# SIGTERM to the node only: it drains (lets running turns finish), then its agents stop with it.
+KillMode=mixed
+TimeoutStopSec=120
+
+[Install]
+WantedBy=default.target
+EOF
+}
+
+have_user_systemd() {
+  command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1
+}
+
+install_node_linux() {
+  local version="$1" appimage="$2" name="$3" hub="$4" code="$5" no_start="$6"
+  local dest="${NODE_DIR}/versions/${version}"
+  mkdir -p "$NODE_DIR/versions" "$LINUX_BIN"
+
+  info "Installing the headless node to ${BOLD}${dest}${NC}"
+  unpack_node "$appimage" "${dest}.new"
+  rm -rf "$dest"
+  mv "${dest}.new" "$dest"
+  ln -sfn "$dest" "${NODE_DIR}/current"
+  write_node_wrapper
+  step "bizzi-node $("${LINUX_BIN}/bizzi-node" version 2>/dev/null || echo "v${version}")"
+  # Keep the version before this one for a quick rollback; drop older ones.
+  local keep_prev
+  keep_prev=$(find "${NODE_DIR}/versions" -mindepth 1 -maxdepth 1 -type d ! -name "$version" -printf '%T@ %p\n' 2>/dev/null | sort -rn | sed -n '1p' | cut -d' ' -f2-)
+  find "${NODE_DIR}/versions" -mindepth 1 -maxdepth 1 -type d ! -name "$version" 2>/dev/null | while read -r old; do
+    [ "$old" = "$keep_prev" ] || rm -rf "$old"
+  done
+
+  if [ -n "$hub" ] && [ -n "$code" ]; then
+    step "Pairing with ${hub}"
+    if [ -n "$name" ]; then "${LINUX_BIN}/bizzi-node" pair "$hub" "$code" --name "$name"
+    else "${LINUX_BIN}/bizzi-node" pair "$hub" "$code"; fi || die "Pairing failed; get a fresh code and re-run with --hub and --code."
+  elif [ -n "$hub$code" ]; then
+    die "--hub and --code go together."
+  elif [ ! -f "${BIZZI_DATA_DIR:-${HOME}/.bizzi}/hub-credential.json" ]; then
+    warn "Not paired with a hub yet. Pair with: ${BOLD}bizzi-node pair <hub-url> <code>${NC}, then restart the service."
+  fi
+
+  mkdir -p "$NODE_UNIT_DIR"
+  node_unit "$name" > "${NODE_UNIT_DIR}/${NODE_UNIT}"
+  step "Service ${NODE_UNIT_DIR}/${NODE_UNIT}"
+
+  if [ "$no_start" = 1 ]; then
+    success "bizzi node v${version} is installed (not started)"
+    printf "  Start it with ${BOLD}systemctl --user enable --now bizzi-node${NC}\n"
+    return
+  fi
+  if ! have_user_systemd; then
+    success "bizzi node v${version} is installed"
+    warn "No systemd user session here (common over a plain ssh command). Log in normally and run:"
+    printf "  ${BOLD}systemctl --user daemon-reload && systemctl --user enable --now bizzi-node${NC}\n"
+    printf "  ${BOLD}loginctl enable-linger${NC}   ${DIM}# keeps it running while you're logged out${NC}\n"
+    return
+  fi
+  systemctl --user daemon-reload
+  if systemctl --user is-active --quiet bizzi-node; then
+    step "Restarting the running node (it lets running turns finish first)"
+    systemctl --user restart bizzi-node
+  else
+    systemctl --user enable --now bizzi-node >/dev/null 2>&1 || die "Couldn't start bizzi-node; see: journalctl --user -u bizzi-node"
+  fi
+  if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != "yes" ]; then
+    if loginctl enable-linger "$(id -un)" 2>/dev/null; then
+      step "Lingering on: the node keeps running while you're logged out"
+    else
+      warn "Run ${BOLD}sudo loginctl enable-linger $(id -un)${NC} so the node keeps running while you're logged out."
+    fi
+  fi
+  success "bizzi node v${version} is running"
+  printf "  ${DIM}Logs: journalctl --user -u bizzi-node -f · status: bizzi-node status · update: re-run with --node${NC}\n"
+  printf "  ${DIM}Agents run as $(id -un) with your files, tools and Docker; there is no container around them.${NC}\n"
+}
+
+uninstall_node() {
+  info "Removing the headless bizzi node"
+  if have_user_systemd; then
+    systemctl --user disable --now bizzi-node >/dev/null 2>&1 || true
+  fi
+  rm -f "${NODE_UNIT_DIR}/${NODE_UNIT}" "${LINUX_BIN}/bizzi-node"
+  if have_user_systemd; then systemctl --user daemon-reload; fi
+  rm -rf "$NODE_DIR"
+  success "The node is removed. Its data in ~/.bizzi (sessions, hub credential) is still there."
+  exit 0
+}
+
 # ── Uninstall ─────────────────────────────────────────────────────────
 
 do_uninstall() {
@@ -276,19 +448,34 @@ do_uninstall() {
 # ── Main ──────────────────────────────────────────────────────────────
 
 main() {
-  local version="" dev=0 custom_dir="" no_launch=0
+  local version="" dev=0 custom_dir="" no_launch=0 node=0 uninstall=0 hub="" code="" node_name="" no_start=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --version) shift; version="${1:-}" ;;
       --dev) dev=1 ;;
       --dir) shift; custom_dir="${1:-}" ;;
       --no-launch) no_launch=1 ;;
-      --uninstall) do_uninstall ;;
+      --uninstall) uninstall=1 ;;
+      --node) node=1 ;;
+      --hub) shift; hub="${1:-}" ;;
+      --code) shift; code="${1:-}" ;;
+      --name) shift; node_name="${1:-}" ;;
+      --no-start) no_start=1 ;;
       -h|--help) show_help ;;
       *) warn "Ignoring unknown option: $1" ;;
     esac
     shift || true
   done
+
+  if [ "$node" = 1 ] && [ "$(uname -s)" != Linux ]; then
+    die "--node is for Linux. On a Mac, install the app: it is a node too (and can be paired with a hub)."
+  fi
+  if [ "$uninstall" = 1 ]; then
+    if [ "$node" = 1 ]; then uninstall_node; else do_uninstall; fi
+  fi
+  if [ -n "$node_name" ] && ! valid_node_name "$node_name"; then
+    die "--name: use letters, digits, '.', '_' or '-' (at most 63)."
+  fi
 
   local os arch
   os=$(uname -s)
@@ -318,13 +505,15 @@ main() {
   verify_checksum "${TMP_DIR}/${name}" "$name" "${TMP_DIR}/SHA256SUMS.txt"
   step "Checksum verified"
 
-  if [ "$os" = Darwin ]; then
+  if [ "$node" = 1 ]; then
+    install_node_linux "$version" "${TMP_DIR}/${name}" "$node_name" "$hub" "$code" "$no_start"
+  elif [ "$os" = Darwin ]; then
     install_macos "$version" "${TMP_DIR}/${name}" "$custom_dir" "$no_launch"
   else
     install_linux "$version" "${TMP_DIR}/${name}" "$custom_dir" "$no_launch" \
       "https://raw.githubusercontent.com/${REPO}/v${version}/apps/desktop/assets/icon.png"
   fi
-  if printf '%s' "$version" | grep -q -- '-'; then
+  if [ "$node" = 0 ] && printf '%s' "$version" | grep -q -- '-'; then
     printf "  ${DIM}A dev build starts on the Dev update channel.${NC}\n"
   fi
 }

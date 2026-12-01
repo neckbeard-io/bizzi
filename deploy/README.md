@@ -80,7 +80,10 @@ hub revokes the node's previous key automatically. To revoke a device, use *Devi
 - **Agent-only Linux machine:** use the same compose file without the `hub` service. Set
   `BIZZI_HUB_URL=wss://bizzi.example.com/ws/node` and `BIZZI_PAIR_CODE=<node code>` in `.env`, then
   `docker compose up -d node`.
-- **A Mac or any non-container install:** `bizzi pair https://bizzi.example.com <node code>` once,
+- **A node on the host itself, not in a container** (Linux): for machines whose agents should work on
+  the machine (its compose stacks, logs, crashes, other services) rather than in a sandbox. See
+  [Host node](#host-node-no-container) below.
+- **A Mac or any other non-container install:** `bizzi pair https://bizzi.example.com <node code>` once,
   then `bizzi serve` (it connects with the saved credential), or `bizzi serve --connect <url>`.
 - **Container workspaces** ([topology.md](../docs/topology.md) §7): set `BIZZI_DOCKER_HOST=tcp://dind:2376`
   in `.env`, then `docker compose --profile containers up -d`. The `dind` sidecar is the node's own
@@ -133,6 +136,32 @@ hub revokes the node's previous key automatically. To revoke a device, use *Devi
   from the last `X-Forwarded-For` entry when the peer is on a private network, so the proxy must
   append to that header (nginx: `$proxy_add_x_forwarded_for`) and the hub should share a network only
   with the proxy and its node.
+
+## Host node (no container)
+
+The node container keeps agents away from the host: they see only `/workspaces`, their own home, and no
+Docker socket. Sometimes that's the opposite of what you want, e.g. "why did sonarr crash", "add a
+service to docker-compose.yaml", "free up disk space". A host node runs agents directly on the machine as
+your user, with your files, your tools and logins (`~/.local/bin/claude` and friends), and your Docker:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/neckbeard-io/bizzi/main/scripts/install.sh \
+  | bash -s -- --node --hub https://bizzi.example.com --code <node code> [--name compy] [--dev]
+```
+
+- Unpacks the core and its Node 26 runtime from the release AppImage into `~/.local/share/bizzi-node`
+  (no FUSE, no system Node needed), adds `~/.local/bin/bizzi-node` (`serve`, `pair`, `status`), pairs,
+  and starts the systemd user service `bizzi-node.service` with lingering on, so it runs while you're
+  logged out. Data lives in `~/.bizzi`.
+- The service gets the `PATH` you installed from (plus `~/.local/bin`), so agents find the same tools you do.
+- Update: re-run the same command (without `--hub`/`--code`); the node drains running turns, then
+  restarts on the new version. The previous version stays next to it for a rollback. Remove:
+  `--node --uninstall`.
+- Logs: `journalctl --user -u bizzi-node -f`.
+- **There is no sandbox.** Agents can do anything your user can, and with the `docker` group that is
+  root-equivalent. Keep approvals on for sessions there, and pick which machine a session runs on on
+  purpose. A machine can run both: a host node for admin work and the node container for untrusted
+  work, under different names.
 
 ## The node container
 

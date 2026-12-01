@@ -19,7 +19,8 @@ Differences: the relay is **your hub**, it fronts **all your machines**, and the
 | Desktop app | client + node (+ hub, optional) | your laptop |
 | `bizzi serve` as a launchd LaunchAgent in the GUI session | node, GUI-capable | a remote Mac used for GUI work (visual inspection, simulators, headed browsers) |
 | `bizzi serve` as a launchd agent, no GUI session | node | a headless Mac |
-| docker compose: `node` service | node (GUI-capable via a virtual display) | a Linux server, a GPU box |
+| docker compose: `node` service | node (GUI-capable via a virtual display) | a Linux server, a GPU box: isolated work |
+| `install.sh --node` (systemd user service) | node, on the host as your user | a Linux server whose agents manage the machine itself (compose, logs, crashes) |
 | docker compose: `hub` + `node` services | hub + node | the always-on Linux server behind your reverse proxy |
 | docker compose: `hub` only | hub | a small VPS, if the hub should live apart from any agent machine |
 | Phone app / browser | client only | phone, tablet, any browser |
@@ -106,7 +107,7 @@ Design points:
 - **Networking:** the node publishes no ports and only dials the hub. On the hub machine it uses the internal network; on other machines it uses the public URL through the proxy.
 - **Git credentials:** no host ssh-agent inside the container. Use `gh auth login` (via the login PTY), a deploy key or token stored in `node-home`, or mount a specific key read-only.
 - **Upgrades:** `docker compose pull && docker compose up -d` recreates only changed services. A node restart **drains first**: it stops accepting new turns and waits up to `stop_grace_period` for running turns. Then structured sessions reattach via native resume. PTY sessions don't survive a container restart, but their scrollback does.
-- **Bare-metal install** (`bizzi serve` + systemd) stays possible but unsupported, for hosts where Docker isn't an option.
+- **Host node** (`install.sh --node`: the core from the release AppImage + a systemd user service; [deploy/README.md](../deploy/README.md#host-node-no-container)): for when the container is the wrong boundary, i.e. the agent's job *is* the host (compose stacks, logs, crash investigation). Agents run as your user with your tools, logins and Docker; there is no sandbox. A machine can run both under different names. The node reports `MachineInfo.container`, so the UI and agents can tell which is which.
 - **Container workspaces** (§7) come as a compose profile: a `dind` (Docker-in-Docker) sidecar gives the node its own Docker daemon, so it never needs the host's Docker socket, which would be root-equivalent on the host.
 
 ```yaml
