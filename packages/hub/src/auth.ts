@@ -113,7 +113,8 @@ export class Auth {
    * Returns undefined once the hub has devices.
    */
   issueSetupCode(): string | undefined {
-    if (this.#store.countDevices() > 0) return undefined;
+    // Nodes don't count: a node paired first (with a CLI code) must not leave the hub without an owner.
+    if (this.#store.countClientDevices() > 0) return undefined;
     const code = newPairingCode();
     this.#store.tx(() => {
       this.#store.dropSetupCodes();

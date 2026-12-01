@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, statSync } from 'node:fs';
 import { test } from 'node:test';
 import { GLOBAL_CHANNEL, PROTOCOL_VERSION, type DeviceInfo, type PairResponse } from '@bizzi/protocol';
-import { generateKeyPair, loadCredential, pairWithHub, requestToken, saveCredential, signChallenge } from '../src/index.ts';
+import { Auth, generateKeyPair, HubStore, loadCredential, pairWithHub, requestToken, saveCredential, signChallenge } from '../src/index.ts';
 import { hubHttpBase, hubNodeUrl } from '../src/credentials.ts';
 import { makeHub, pairDevice, postJson, setupCode, sleep, tempDir, TestClient, tokenFor, waitFor } from './helpers.ts';
 
@@ -74,6 +74,25 @@ test('setup code pairs the owner once, then pairing.create codes pair more devic
   assert.ok(devices.every((d) => !('publicKey' in d)));
   await client.call('subscribe', { ch: GLOBAL_CHANNEL });
   await waitFor(() => client.on(GLOBAL_CHANNEL).filter((e) => e.type === 'device.updated').length === 2, 2000, 'device.updated x2');
+});
+
+test('a node paired before any device still leaves a setup code for the owner', async (t) => {
+  const dir = tempDir();
+  t.after(dir.cleanup);
+  let hub = await makeHub(dir.path);
+  // A node code minted on the hub host (`bizzi hub code --kind node`) before anyone paired.
+  const store = new HubStore(dir.path);
+  const { code: nodeCode } = new Auth(store).createPairingCode('node');
+  store.close();
+  await pairWithHub({ hubUrl: hub.url, code: nodeCode, kind: 'node', name: 'server', machineId: 'm_SERVER' });
+  await hub.close();
+
+  // After a restart the hub still offers a setup code, and it still pairs the owner.
+  hub = await makeHub(dir.path);
+  t.after(() => hub.close());
+  const owner = await pairWithHub({ hubUrl: hub.url, code: setupCode(hub), kind: 'device', name: 'phone' });
+  assert.equal(owner.response.owner, true);
+  assert.equal(existsSync(hub.setupCodeFile), false);
 });
 
 test('pairing codes expire', async (t) => {
