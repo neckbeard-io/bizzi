@@ -45,6 +45,7 @@ import { HubPort } from './hub-port.ts';
 import { DEFAULT_WAIT_MS, MAX_READ_TOKENS, MAX_WAIT_MS, OrchestrationSettingsStore, Orchestrator, WAIT_UNTIL } from './orchestration.ts';
 import { Pipelines, pipelinesExtension } from './pipelines.ts';
 import { KeepAwake, parseKeepAwakeSettings, readKeepAwakeSettings, type PowerBackend } from './power.ts';
+import { parsePermissionId, unsupportedPermissions, type PermissionsBackend } from './permissions.ts';
 import { Restarts } from './restart.ts';
 import { asParams, oneOf, optBool, optInt, optString, reqBase64, reqInt, reqString, type Params } from './params.ts';
 import { Sessions, composePrepareStart, validateCommand, type AgentEnvProvider, type PrepareStart } from './sessions.ts';
@@ -117,6 +118,11 @@ export interface NodeOptions {
    * the keep-awake setting is stored but shows as unavailable. `bizzi serve` passes the OS's backend.
    */
   power?: PowerBackend;
+  /**
+   * Checks and asks for the OS privacy permissions agents need (spec §8.2; `platformPermissionsBackend()`
+   * from permissions.ts). Absent: `machine.permissions` reports them as unsupported.
+   */
+  permissions?: PermissionsBackend;
   /** Keep-awake linger after the last work ends (default 90 s; tests shorten it). */
   keepAwakeLingerMs?: number;
 }
@@ -220,6 +226,8 @@ const MACHINE_TARGET_METHODS: ReadonlySet<string> = new Set([
   'fs.complete',
   'fs.suggest',
   'machine.set',
+  'machine.permissions',
+  'machine.permission.request',
   // ---- pipelines (docs/pipelines.md)
   'pipelines.list',
   'pipeline.get',
@@ -382,6 +390,7 @@ export async function createNode(opts: NodeOptions): Promise<BizziNode> {
     node = new Node(opts.version, machine, logger, store, bus, registry, workspaces, sessions, orchestration, restarts, browser);
     node.hub = hub;
     node.keepAwake = keepAwake;
+    if (opts.permissions) node.permissions = opts.permissions;
     node.forks = new Forks({ sessions, workspaces, registry, bus, hub, machine, dataDir: opts.dataDir, logger });
     const self = node;
     node.history = new History({ store, sessions, workspaces, orchestration, hub, machine: () => self.machine });
@@ -455,6 +464,7 @@ class Node implements BizziNode {
   forks!: Forks;
   keepAwake!: KeepAwake;
   history!: History;
+  permissions?: PermissionsBackend;
   readonly #browser: FsBrowser;
   readonly #store: Store;
   readonly #handlers: Record<DispatchMethod, Handler>;
@@ -630,6 +640,14 @@ class Node implements BizziNode {
           this.bus.append(GLOBAL_CHANNEL, { type: 'machine.updated', data: { machine: { ...this.machine } } });
         }
         return { machine: { ...this.machine, tags: [...this.machine.tags], ...(this.machine.keepAwake ? { keepAwake: { ...this.machine.keepAwake } } : {}) } };
+      },
+      'machine.permissions': async () => ({ permissions: this.permissions ? await this.permissions.check() : unsupportedPermissions(this.machine.os) }),
+      'machine.permission.request': async (p) => {
+        const id = parsePermissionId(p.id);
+        const action = p.action === undefined ? 'ask' : p.action;
+        if (action !== 'ask' && action !== 'settings') throw new BizziError('bad_request', 'action must be "ask" or "settings"');
+        if (!this.permissions) throw new BizziError('unsupported', unsupportedPermissions(this.machine.os).reason ?? 'not supported on this machine');
+        return { permissions: await this.permissions.request(id, action) };
       },
       'agents.list': async (p) => ({ agents: await this.registry.list(optBool(p, 'refresh') ?? false) }),
       'agents.models': async (p) => {

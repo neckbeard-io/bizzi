@@ -32,6 +32,8 @@ import type {
   KnowledgeScope,
   KnowledgeScopeLevel,
   KeepAwakeSettings,
+  MachinePermissionId,
+  MachinePermissions,
   KnowledgeSettings,
   LabelColor,
   LoginMode,
@@ -127,6 +129,17 @@ export interface Methods {
   'machine.set': {
     params: MachineTarget & { tags?: string[]; description?: string; color?: LabelColor | ''; keepAwake?: Partial<KeepAwakeSettings> };
     result: { machine: MachineInfo };
+  };
+  /** The macOS privacy permissions agents on this machine have, and which are missing (spec §8.2). */
+  'machine.permissions': { params: MachineTarget; result: { permissions: MachinePermissions } };
+  /**
+   * Get a permission: `ask` shows the macOS prompt where there is one (and waits for the answer, up to
+   * a few minutes) and opens System Settings where there isn't; `settings` opens its System Settings
+   * pane on the machine's screen (and shows the app in Finder to drag in, where the pane needs that).
+   */
+  'machine.permission.request': {
+    params: MachineTarget & { id: MachinePermissionId; action?: 'ask' | 'settings' };
+    result: { permissions: MachinePermissions };
   };
   'agents.list': { params: MachineTarget & { refresh?: boolean }; result: { agents: AgentListing[] } };
   /**

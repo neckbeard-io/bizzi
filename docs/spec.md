@@ -382,6 +382,15 @@ The node holds its own machine awake while its agents work, so a laptop doesn't 
 - **Only idle system sleep is held, never the display.** On macOS a closed lid on battery still sleeps the Mac (unless an external display is attached); overriding that needs root (`pmset disablesleep`), which bizzi doesn't do.
 - **Backends are child processes tied to the core's pid,** with no native add-ons, so a crashed core never leaves the machine held. macOS: `caffeinate -i -w <pid>` (visible in `pmset -g assertions` as "caffeinate command-line tool") and `pmset -g ps`. **Linux and Windows are not done yet** ([landscape.md](landscape.md) §4.8); there `supported` is false and the setting shows as unavailable.
 
+### 8.2 macOS permissions ahead of time
+
+Agents on a Mac hit macOS privacy prompts (TCC) mid-run: Accessibility for UI automation, Screen Recording for screenshots, Automation for AppleScript, folder access, the local network. Settings › Permissions (every Mac) and each Mac's machine page list them with their state and a button to grant each one before a run. It lives in the core (`packages/core/src/permissions.ts`), so it works for a remote Mac through the hub too.
+
+- **Who gets the grant:** macOS grants to the *responsible* process, the app that started the node: `bizzi.app` for the desktop app, the node binary itself under launchd. Every agent the node starts inherits it. The page names it (`MachinePermissions.grantee`, from `responsibility_get_pid_responsible_for_pid`).
+- **Checking never prompts** (`machine.permissions`): one `osascript -l JavaScript` call for `AXIsProcessTrusted`, `CGPreflightScreenCaptureAccess` and `AEDeterminePermissionToAutomateTarget` (System Events, Finder; System Events is started in the background first), plus whether the system TCC database is readable (Full Disk Access). With Full Disk Access the TCC rows fill in App Management and the folders. Folders otherwise read as unknown until asked (macOS has no check that doesn't prompt); the local network can never be checked.
+- **Asking** (`machine.permission.request { id, action }`): `ask` shows the macOS prompt (the prompting variants of the calls above, listing the folder, one mDNS query for the local network) and waits for the answer, up to 3 minutes; the hub relays it with a matching timeout. Accessibility and Screen Recording prompt only once per app, so asking also opens their System Settings pane when they're still off. Full Disk Access and App Management have no prompt: `ask` and `settings` open the pane and show the app in Finder to drag in.
+- Prompts need a logged-in GUI session (`gui`); without one the page says so and asking fails `unsupported`. Linux and Windows report `supported: false`.
+
 ## 9. Knowledge & memory (summary; details in [knowledge.md](knowledge.md))
 
 - **Rules** (always injected) and **memories** (ranked digest + search), one scope model: global > machine > project > workspace > session, optionally limited to certain agents.

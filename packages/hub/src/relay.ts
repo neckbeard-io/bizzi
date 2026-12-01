@@ -64,6 +64,8 @@ const NODE_HUB = new Set<string>(NODE_HUB_METHODS);
 const NODE_RELAYED = new Set<string>(NODE_RELAYED_METHODS);
 /** Hub-side forwarding timeouts for node-to-node work that can take a while. */
 const RELAY_TIMEOUT_MS: Record<string, number> = { 'helper.start': 120_000, 'fork.prepare': 60_000, 'fork.receive': 300_000 };
+/** Device requests that wait on a person at the machine: a macOS prompt is answered there (spec §8.2). */
+const DEVICE_RELAY_TIMEOUT_MS: Record<string, number> = { 'machine.permission.request': 200_000 };
 /** helper.wait: the wait itself plus this margin. */
 const WAIT_MARGIN_MS = 20_000;
 
@@ -479,7 +481,8 @@ export class Relay {
     if (!link) throw new BizziError('machine_offline', `machine ${machineId} is offline`, { machineId, lastSeenAt: this.store.getMachine(machineId)?.lastSeenAt });
     // A fork to another machine runs fork.prepare and fork.receive through here before it answers.
     if (method === 'session.forkTo') return link.request(method, p, { timeoutMs: RELAY_TIMEOUT_MS['fork.receive']! + 60_000 });
-    return link.request(method, p);
+    const timeoutMs = DEVICE_RELAY_TIMEOUT_MS[method];
+    return link.request(method, p, timeoutMs ? { timeoutMs } : {});
   }
 
   /**

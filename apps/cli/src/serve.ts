@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { createJsonLogger, createNode, isLogLevel, platformPowerBackend, startServer, type BizziServer, type NodeExtension } from '@bizzi/core';
+import { createJsonLogger, createNode, isLogLevel, platformPermissionsBackend, platformPowerBackend, startServer, type BizziServer, type NodeExtension } from '@bizzi/core';
 import { cleanNpmScriptEnv, type AgentAdapter, type Logger, type ServeReady } from '@bizzi/protocol';
 import { createContainersExtension } from '@bizzi/containers';
 import { createRoutingExtension, routerOptionsFromEnv, type RouterOptions } from '@bizzi/routing';
@@ -138,6 +138,9 @@ export async function serve(argv: string[], version: string): Promise<void> {
   const suggestTitle = await loadTitleSuggester(dataDir, logger);
 
   const power = platformPowerBackend();
+  // Prompts need the logged-in GUI session; node.machine isn't built yet, so it's read when asked.
+  let headful = (): boolean => true;
+  const permissions = platformPermissionsBackend(process.platform, () => headful());
   const node = await createNode({
     dataDir,
     machineName: values.name,
@@ -151,8 +154,11 @@ export async function serve(argv: string[], version: string): Promise<void> {
     ...(suggestTitle ? { suggestTitle } : {}),
     // Holds this machine awake while its agents work, per the machine's keep-awake setting (spec §8.1).
     ...(power ? { power } : {}),
+    // macOS privacy permissions for agents (spec §8.2): checked and asked for from the machine page.
+    ...(permissions ? { permissions } : {}),
   });
   knowledge?.bindMachine(() => node.machine);
+  headful = () => node.machine.headful;
   const historyEndpoint = orchestration?.historyEndpoint?.bind(orchestration);
   if (historyEndpoint) knowledge?.bindHistory(historyEndpoint);
   let server: BizziServer;
