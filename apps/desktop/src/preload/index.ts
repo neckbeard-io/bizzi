@@ -4,17 +4,22 @@
 // Nothing else from Electron or Node reaches the page.
 
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_HUB_ALLOW, IPC_HUB_FORGET, IPC_NAVIGATE, isMenuCommand, isMenuRoute, type Bootstrap, type HubAllowResult } from '../shared/ipc.ts';
+import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_FULLSCREEN, IPC_HUB_ALLOW, IPC_HUB_FORGET, IPC_NAVIGATE, isMenuCommand, isMenuRoute, type Bootstrap, type HubAllowResult } from '../shared/ipc.ts';
 import { IPC_UPDATE_ACTION, IPC_UPDATE_STATE, type UpdateAction, type UpdateState } from '../shared/update.ts';
 
 const boot = (ipcRenderer.sendSync(IPC_BOOTSTRAP) as Bootstrap | null) ?? { connection: null, appVersion: '0.0.0' };
+let fullScreen = boot.fullScreen === true;
 
 contextBridge.exposeInMainWorld('bizzi', {
   connection: boot.connection ? { url: boot.connection.url, token: boot.connection.token } : undefined,
   coreStarting: boot.coreStarting === true,
   platform: process.platform,
   accentColor: boot.accentColor ?? undefined,
-  titleBar: boot.titleBar && boot.titleBar.style !== 'native' ? { style: boot.titleBar.style, height: boot.titleBar.height } : undefined,
+  titleBar:
+    boot.titleBar && boot.titleBar.style !== 'native'
+      ? { style: boot.titleBar.style, height: boot.titleBar.height, ...(boot.titleBar.leading ? { leading: boot.titleBar.leading } : {}) }
+      : undefined,
+  isFullScreen: (): boolean => fullScreen,
   // Only the color fields go over IPC; main validates them again.
   setChrome: (c: { background?: unknown; card?: unknown; sidebar?: unknown; foreground?: unknown; dark?: unknown }) =>
     ipcRenderer.send(IPC_CHROME, { background: c?.background, card: c?.card, sidebar: c?.sidebar, foreground: c?.foreground, dark: c?.dark }),
@@ -52,4 +57,12 @@ ipcRenderer.on(IPC_COMMAND, (_e, command: unknown) => {
   if (!isMenuCommand(command)) return;
   const g = globalThis as unknown as { dispatchEvent(e: unknown): boolean; CustomEvent: new (type: string, init: { detail: string }) => unknown };
   g.dispatchEvent(new g.CustomEvent('bizzi:command', { detail: command }));
+});
+
+// Window entered or left full screen: the UI reads `isFullScreen()` when it sees `bizzi:fullscreen`.
+ipcRenderer.on(IPC_FULLSCREEN, (_e, on: unknown) => {
+  if (typeof on !== 'boolean' || on === fullScreen) return;
+  fullScreen = on;
+  const g = globalThis as unknown as { dispatchEvent(e: unknown): boolean; Event: new (type: string) => unknown };
+  g.dispatchEvent(new g.Event('bizzi:fullscreen'));
 });

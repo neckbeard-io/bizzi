@@ -21,7 +21,7 @@ import {
 } from '../src/lib/sidebarWidth.ts';
 import { MockCore, createMockSocketFactory } from '../src/mock/mockServer.ts';
 
-test('auto width fits content into [220, 360] and keeps 640px for the main pane', () => {
+test('auto width fits content into [220, 400] and keeps 640px for the main pane', () => {
   assert.equal(autoWidth(150, 1600), AUTO_MIN, 'a short tree still gets the auto minimum');
   assert.equal(autoWidth(287.2, 1600), 288, 'rounded up to whole pixels');
   assert.equal(autoWidth(900, 1600), AUTO_MAX, 'a long branch name does not take over');

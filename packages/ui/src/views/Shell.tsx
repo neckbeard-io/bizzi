@@ -14,7 +14,7 @@ import { sidebarGroupStore, sidebarStore, useSidebarGroupBy, useSidebarPref } fr
 import { useServerThemes } from '../app/theme.ts';
 import { Icon } from '../components/icons.tsx';
 import type { IconName } from '../components/icons.tsx';
-import { TitleBarStrip } from '../components/layout.tsx';
+import { TitleBarStrip, useInsetTitleBar } from '../components/layout.tsx';
 import { Button, Segmented, Spinner, cx } from '../components/ui.tsx';
 import { HOTKEYS, hotkeyLabel } from '../lib/hotkeys.ts';
 import { pickerRequestFromHash } from '../lib/picker.ts';
@@ -80,6 +80,7 @@ export function Shell(props: { onFatal: (message: string) => void }): ReactNode 
   }, [redirectHref]);
   const shown = redirect ?? route;
   useGlobalHotkeys(store, shown);
+  const inset = useInsetTitleBar();
 
   const fullScreen = shown.name === 'session' || shown.name === 'login';
 
@@ -128,7 +129,7 @@ export function Shell(props: { onFatal: (message: string) => void }): ReactNode 
   }
   return (
     <div className="flex h-full flex-col">
-      <TitleBarStrip className="bg-panel" />
+      {inset ? null : <TitleBarStrip className="bg-panel" />}
       <ConnectionBanner />
       <div className="min-h-0 flex-1">{main}</div>
       {fullScreen ? null : <BottomNav route={shown} />}
@@ -309,11 +310,20 @@ function Sidebar(props: { route: Route }): ReactNode {
   const header = useTreeWidth(headerRef, pref.mode === 'auto');
   const content = natural === null ? null : Math.max(natural + TREE_CHROME, header === null ? 0 : header + HEADER_CHROME);
   const width = sidebarWidth(pref, content, windowWidth);
+  const inset = useInsetTitleBar();
 
   return (
     <aside className="relative flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground" style={{ width }} data-sidebar>
-      <TitleBarStrip />
-      <div ref={headerRef} className="flex items-center gap-2 px-3 pt-3 pb-2">
+      {inset ? null : <TitleBarStrip />}
+      {/* macOS: this row is the window's title bar beside the tab strip, the same height: the traffic lights sit
+          at its left end, before the logo, and it drags the window. A spacer rather than padding, so the auto
+          width (measured on a restyled copy) counts it. */}
+      <div
+        ref={headerRef}
+        className={cx('flex items-center gap-2 px-3', inset ? 'app-drag shrink-0' : 'pt-3 pb-2')}
+        style={inset ? { height: inset.height } : undefined}
+      >
+        {inset?.leading ? <div aria-hidden className="shrink-0" style={{ width: inset.leading - 20 }} /> : null}
         <Logo size={28} />
         <div className="min-w-0 flex-1" data-fit-natural>
           <div className="truncate text-sm font-semibold">bizzi</div>
