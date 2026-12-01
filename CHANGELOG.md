@@ -7,6 +7,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 ## Unreleased
 
 ### Added
+- Tabs on desktop: every session, workspace or page you open gets its own tab above the main area, showing the agent and whether it needs you, so you can keep several sessions open and switch between them. Opening something that already has a tab takes you to it. ⌃Tab and ⌃⇧Tab switch tabs; middle-click or ⌘W closes one, right-click closes others, drag to reorder. Your tabs come back after a restart.
 - A session whose reply ends by asking you something ("Which ones do you want me to take on?") now shows as waiting on you, in amber with the question as its reason, in the sidebar, the Inbox and the waiting counts, and sends a phone notification. It stays that way after you look at it, until you reply or choose **Dismiss question** from the session's menu.
 - Find text in the open session with ⌘F (Ctrl+F on Windows and Linux) or Edit › Find in Session: every match is highlighted, with a count and Enter / ⇧Enter to step through them, including text inside collapsed tool calls, thoughts and long prompts, which open while you're on them. In a terminal session it searches the scrollback.
 - Jump anywhere with ⌘K (Ctrl+K) or the search button in the sidebar: type part of a session, workspace or machine name, on any machine, including ended sessions. From three letters it also finds sessions by what was said in them, and opening one takes you straight to the matching text.
@@ -40,6 +41,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 
 ### Changed
 - The sidebar takes less room: a workspace no longer gets a line of its own for how far its branch is ahead of or behind the remote, or for its unused worktrees. Both are still on the workspace's page.
+- ⌘W (Ctrl+W) now closes the open tab and leaves the session running. Ending a session is ⇧⌘⌫ (Ctrl+Shift+Backspace) or File › End Session, which also closes its tab.
 - Logging an agent in on a machine no longer adds a **Home** workspace and a "Log in to …" session to the sidebar: the login runs only on its login page, closes itself once it finishes or when you go back, and finished logins are cleaned up the next time you log in. Adding your home folder as a workspace yourself still works as before.
 - A hub's web page no longer offers the demo: no **Try the demo** link or demo hub on its sign-in screen, and `?mock=1` is ignored there. The desktop and phone apps keep it.
 - The effort chip in a Claude session's message box now shows the effort Claude Code actually uses (for example **high**) once a turn has run, instead of a generic "effort", and the default model chip shows just the model name, such as **Opus 5.5**, without its description.
