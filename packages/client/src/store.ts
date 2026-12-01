@@ -1063,6 +1063,11 @@ export class BizziStore {
     return sessions;
   }
 
+  /** Full-text search over prompts and replies of past sessions on one machine (`history.search`). */
+  async searchHistory(params: MethodParams<'history.search'>): Promise<MethodResult<'history.search'>> {
+    return this.client.request('history.search', params);
+  }
+
   async forkSession(sessionId: string, title?: string): Promise<SessionInfo> {
     const { session } = await this.client.request('session.fork', title ? { sessionId, title } : { sessionId });
     this.upsertSession(session);

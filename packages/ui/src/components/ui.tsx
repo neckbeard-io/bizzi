@@ -351,12 +351,13 @@ export function Tabs<T extends string>(props: { value: T; onChange: (v: T) => vo
   );
 }
 
-/** Collapsible section with a clickable header. */
-export function Disclosure(props: { header: ReactNode; children: () => ReactNode; defaultOpen?: boolean; className?: string }): ReactNode {
-  const [open, setOpen] = useState(props.defaultOpen ?? false);
+/** Collapsible section with a clickable header. `forceOpen` shows it open regardless (e.g. it holds the current find match). */
+export function Disclosure(props: { header: ReactNode; children: () => ReactNode; defaultOpen?: boolean; forceOpen?: boolean; className?: string }): ReactNode {
+  const [state, setOpen] = useState(props.defaultOpen ?? false);
+  const open = state || props.forceOpen === true;
   return (
     <div className={props.className}>
-      <button type="button" onClick={() => setOpen((o) => !o)} className="flex w-full min-w-0 items-center gap-1.5 text-left" aria-expanded={open}>
+      <button type="button" onClick={() => setOpen(!open)} className="flex w-full min-w-0 items-center gap-1.5 text-left" aria-expanded={open}>
         <Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} className="shrink-0 text-muted" />
         {props.header}
       </button>

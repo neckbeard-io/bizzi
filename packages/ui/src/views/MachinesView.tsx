@@ -8,7 +8,8 @@ import { Icon } from '../components/icons.tsx';
 import { PresenceDot } from '../components/MachineSwitcher.tsx';
 import { LabelDot } from '../components/labels.tsx';
 import { Page, PageHeader } from '../components/layout.tsx';
-import { Badge, Button, Card, Empty, Spinner, cx } from '../components/ui.tsx';
+import { quickSwitchStore } from '../app/find.ts';
+import { Badge, Button, Card, Empty, IconButton, Spinner, cx } from '../components/ui.tsx';
 import { machinePresence } from '../lib/format.ts';
 import { MachineTree } from './sidebar/MachineTree.tsx';
 import { UsageChip } from './usage/Usage.tsx';
@@ -31,6 +32,7 @@ export function MachinesView(): ReactNode {
           subtitle={hub ? 'Machines connected to this hub' : 'This node and the machines it knows about'}
           actions={
             <>
+              {wide ? null : <IconButton icon="search" label="Go to a session, workspace or machine" onClick={quickSwitchStore.open} />}
               {wide ? null : <UsageChip />}
               {hub ? (
                 <Button size="sm" icon="plus" onClick={() => navigate({ name: 'settings', section: 'devices' })}>

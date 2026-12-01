@@ -34,6 +34,7 @@ import { dataUrl } from '../../lib/images.ts';
 import { EMPTY_DRAFT, answerText, buildAnswers, isOptional, isQuickPick, missingAnswers, setText, toggleOption } from '../../lib/questions.ts';
 import type { QuestionDraft } from '../../lib/questions.ts';
 import { AGENT_LABEL } from '../../lib/states.ts';
+import { useFindReveal } from './FindBar.tsx';
 import { Markdown } from './Markdown.tsx';
 
 /** One timeline row. Subscribes to its own item only, so a streaming delta re-renders just this row. */
@@ -165,7 +166,9 @@ function inputParts(input: readonly InputBlock[]): ReactNode[] {
 /** A user text block; long ones (usually pastes) start collapsed to a few lines. */
 function UserText(props: { text: string }): ReactNode {
   const { text } = props;
-  const [open, setOpen] = useState(false);
+  const reveal = useFindReveal();
+  const [state, setOpen] = useState(false);
+  const open = state || reveal;
   if (!shouldCollapse(text)) return <div>{text}</div>;
   const lines = lineCount(text);
   return (
@@ -174,7 +177,7 @@ function UserText(props: { text: string }): ReactNode {
         {open ? text : text.split('\n').slice(0, 8).join('\n')}
         {!open ? <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-accent-soft to-transparent" /> : null}
       </div>
-      <button type="button" className="mt-1 text-xs text-muted hover:text-fg" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+      <button type="button" className="mt-1 text-xs text-muted hover:text-fg" onClick={() => setOpen(!open)} aria-expanded={open}>
         {open ? 'Show less' : `Show all ${lines === 1 ? `${text.length} chars` : `${lines} lines`}`}
       </button>
     </div>
@@ -279,8 +282,10 @@ function MessageRow(props: { item: MessageItem }): ReactNode {
 
 function ReasoningRow(props: { item: ReasoningItem }): ReactNode {
   const r = props.item;
+  const reveal = useFindReveal();
   return (
     <Disclosure
+      forceOpen={reveal}
       className="text-sm text-muted"
       header={
         <span className="flex min-w-0 items-center gap-1.5">
@@ -313,12 +318,16 @@ const OUTPUT_LIMIT = 20_000;
 
 export function ToolCard(props: { item: ToolItem }): ReactNode {
   const t = props.item;
-  const [open, setOpen] = useState(false);
-  const [full, setFull] = useState(false);
+  const reveal = useFindReveal();
+  const [state, setOpen] = useState(false);
+  const [fullState, setFull] = useState(false);
+  // Holding the current find match: shown open and whole, so the match is on screen.
+  const open = state || reveal;
+  const full = fullState || reveal;
   const out = full ? { text: t.output, truncated: 0 } : tail(t.output, OUTPUT_LIMIT);
   return (
     <div className={cx('rounded-lg border border-border bg-panel', t.parentToolId && 'ml-5')}>
-      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left">
         <Icon name={TOOL_ICON[t.toolKind]} size={15} className="shrink-0 text-muted" />
         <span className="shrink-0 text-xs font-medium text-muted">{t.name}</span>
         <span className="min-w-0 flex-1 truncate font-mono text-[13px]">{t.title}</span>
@@ -615,6 +624,7 @@ function QuestionField(props: {
 
 function FileChangeRow(props: { item: FileChangeItem }): ReactNode {
   const f = props.item;
+  const reveal = useFindReveal();
   const stats = useMemo(() => (f.diff ? diffStats(parseUnifiedDiff(f.diff, f.path)) : null), [f.diff, f.path]);
   const verb = f.change === 'created' ? 'Created' : f.change === 'deleted' ? 'Deleted' : 'Edited';
   const header = (
@@ -632,7 +642,7 @@ function FileChangeRow(props: { item: FileChangeItem }): ReactNode {
   if (!f.diff) return <div className="flex items-center gap-1.5 pl-5">{header}</div>;
   const diff = f.diff;
   return (
-    <Disclosure header={header} defaultOpen={(stats?.additions ?? 0) + (stats?.deletions ?? 0) <= 12}>
+    <Disclosure header={header} forceOpen={reveal} defaultOpen={(stats?.additions ?? 0) + (stats?.deletions ?? 0) <= 12}>
       {() => (
         <div className="mt-1.5">
           <DiffBlock diff={diff} path={f.path} maxLines={200} />

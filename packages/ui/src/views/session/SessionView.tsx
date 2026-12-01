@@ -124,12 +124,12 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
 
   const main = terminal ? (
     <Suspense fallback={<Loading />}>
-      <TerminalView sessionId={sessionId} />
+      <TerminalView key={sessionId} sessionId={sessionId} />
     </Suspense>
   ) : (
     <div className="flex h-full flex-col">
       <div className="min-h-0 flex-1">
-        <Timeline sessionId={sessionId} />
+        <Timeline key={sessionId} sessionId={sessionId} />
       </div>
       <Composer sessionId={sessionId} />
     </div>

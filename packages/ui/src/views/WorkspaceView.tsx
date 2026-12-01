@@ -10,6 +10,7 @@ import { useMachine, useMachineOnline, useShowMachine } from '../app/machine.ts'
 import { OfflineMachineBanner } from '../components/OfflineMachineBanner.tsx';
 import { contextMenuHandler, menuButtonHandler } from '../app/contextMenu.ts';
 import { reopenSessionFlow } from '../app/sessionActions.ts';
+import { requestFind } from '../app/find.ts';
 import { useNewSessionRequest } from '../app/workspaceIntents.ts';
 import { agentModes, defaultAgent, resolveMode } from '../lib/newSession.ts';
 import { Icon } from '../components/icons.tsx';
@@ -19,6 +20,7 @@ import { Page, PageHeader } from '../components/layout.tsx';
 import { Badge, Button, Card, Disclosure, Empty, ErrorText, Field, IconButton, Input, Select, Spinner, StatusBadge, cx } from '../components/ui.tsx';
 import { WidgetRow } from '../components/Widget.tsx';
 import { formatRelative } from '../lib/format.ts';
+import { filterSessionBlocks, matchScore, queryTokens, sessionHaystack, snippetParts, textSearchQuery } from '../lib/quickSwitch.ts';
 import { routeHref } from '../lib/router.ts';
 import { AGENT_LABEL, BILLING_HINT, BILLING_LABEL, aheadBehind } from '../lib/states.ts';
 import { FanoutDialog } from './fanout/FanoutDialog.tsx';
@@ -156,11 +158,7 @@ export function WorkspaceView(props: { workspaceId: string }): ReactNode {
           defaultOpen
           header={<span className="text-xs font-semibold tracking-wide text-muted uppercase">Ended ({sections.ended.filter((r) => r.depth === 0).length})</span>}
         >
-          {() => (
-            <div className="mt-2">
-              <SessionRows rows={sections.ended} workspaceId={ws.id} ended />
-            </div>
-          )}
+          {() => <EndedSessions rows={sections.ended} workspace={ws} />}
         </Disclosure>
       ) : null}
       <Disclosure className="mt-6" header={<span className="text-xs font-semibold tracking-wide text-muted uppercase">Agent-to-agent limits for this workspace</span>}>
@@ -223,18 +221,139 @@ function RepoLine(props: { workspace: WorkspaceInfo; git: { branch?: string; ahe
   );
 }
 
-function SessionRows(props: { rows: SessionTreeRow[]; workspaceId: string; ended?: boolean }): ReactNode {
+function SessionRows(props: { rows: SessionTreeRow[]; workspaceId: string; ended?: boolean; hits?: ReadonlyMap<string, EndedHit> | undefined }): ReactNode {
   return (
     <div className="grid gap-2">
       {props.rows.map((r) => (
-        <SessionRow key={r.session.id} session={r.session} depth={r.depth} foreign={r.session.workspaceId !== props.workspaceId} reopenable={props.ended === true && r.depth === 0} />
+        <SessionRow
+          key={r.session.id}
+          session={r.session}
+          depth={r.depth}
+          foreign={r.session.workspaceId !== props.workspaceId}
+          reopenable={props.ended === true && r.depth === 0}
+          hit={props.hits?.get(r.session.id)}
+        />
       ))}
     </div>
   );
 }
 
-/** A session card; `reopenable` (an ended top-level session) adds a button that lets it take messages again. */
-function SessionRow(props: { session: SessionInfo; depth?: number; foreign?: boolean; reopenable?: boolean }): ReactNode {
+/** Where an ended session's prompts or replies matched the search: the text around it, and the words to find. */
+interface EndedHit {
+  snippet: string;
+  term: string;
+}
+
+/** Text search below this many characters would match nearly everything; names filter from the first one. */
+const MIN_TEXT_QUERY = 3;
+
+/**
+ * The workspace's ended sessions with a search box: names (title, agent, model) filter as you type; from three
+ * characters, what was said too (prompts and replies, `history.search` over this repo and its worktrees).
+ * Opening a session found by its text opens its find bar on the words that matched.
+ */
+function EndedSessions(props: { rows: SessionTreeRow[]; workspace: WorkspaceInfo }): ReactNode {
+  const { rows, workspace: ws } = props;
+  const store = useStore();
+  const online = useMachineOnline(ws.machineId);
+  const [query, setQuery] = useState('');
+  const [hits, setHits] = useState<ReadonlyMap<string, EndedHit>>(new Map());
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const q = query.trim();
+  const textQuery = q.length >= MIN_TEXT_QUERY && online;
+
+  useEffect(() => {
+    if (!textQuery) {
+      setHits(new Map());
+      setBusy(false);
+      setFailed(false);
+      return;
+    }
+    let live = true;
+    setBusy(true);
+    const t = setTimeout(() => {
+      store
+        .searchHistory({ machineId: ws.machineId, workspaceId: ws.id, query: textSearchQuery(q), limit: 50 })
+        .then(
+          (r) => {
+            if (!live) return;
+            const out = new Map<string, EndedHit>();
+            for (const h of r.hits) {
+              if (out.has(h.sessionId)) continue;
+              out.set(h.sessionId, { snippet: h.snippet, term: snippetParts(h.snippet).find((p) => p.hit)?.text ?? q });
+            }
+            setHits(out);
+            setFailed(false);
+          },
+          () => {
+            if (!live) return;
+            setHits(new Map());
+            setFailed(true);
+          },
+        )
+        .finally(() => {
+          if (live) setBusy(false);
+        });
+    }, 220);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [store, ws.machineId, ws.id, q, textQuery]);
+
+  const shown = useMemo(() => {
+    const tokens = queryTokens(q);
+    if (tokens.length === 0) return rows;
+    return filterSessionBlocks(rows, (s) => hits.has(s.id) || matchScore(s.title || 'Untitled session', sessionHaystack(s), tokens) !== null);
+  }, [rows, q, hits]);
+  const total = rows.filter((r) => r.depth === 0).length;
+  const matched = shown.filter((r) => r.depth === 0).length;
+
+  return (
+    <div className="mt-2">
+      <div className="mb-2 flex items-center gap-2">
+        <div className="relative min-w-0 flex-1">
+          <Icon name="search" size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted" />
+          <Input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && query) {
+                e.preventDefault();
+                setQuery('');
+              }
+            }}
+            placeholder="Search ended sessions by name or by what was said"
+            aria-label="Search ended sessions"
+            className="pl-8"
+          />
+        </div>
+        {busy ? <Spinner size={14} className="shrink-0 text-muted" /> : null}
+        {q ? (
+          <span className="shrink-0 text-xs text-muted tabular-nums">
+            {matched} of {total}
+          </span>
+        ) : null}
+      </div>
+      {q && (!online || failed) ? (
+        <div className="mb-2 text-xs text-muted">{!online ? 'The machine is offline, so only names are searched.' : 'Could not search what was said; only names are searched.'}</div>
+      ) : null}
+      {shown.length > 0 ? (
+        <SessionRows rows={shown} workspaceId={ws.id} ended hits={q ? hits : undefined} />
+      ) : (
+        <div className="py-4 text-center text-sm text-muted">{busy ? 'Searching…' : `No ended sessions match “${q}”.`}</div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A session card; `reopenable` (an ended top-level session) adds a button that lets it take messages again;
+ * `hit` (found by the ended-session search) shows where what was said matched.
+ */
+function SessionRow(props: { session: SessionInfo; depth?: number; foreign?: boolean; reopenable?: boolean; hit?: EndedHit | undefined }): ReactNode {
   const s = props.session;
   const store = useStore();
   const online = useMachineOnline(s.machineId);
@@ -244,7 +363,14 @@ function SessionRow(props: { session: SessionInfo; depth?: number; foreign?: boo
   const title = s.title || 'Untitled session';
   return (
     <div className="relative" style={{ marginLeft: depth * 20 }}>
-      <a href={routeHref({ name: 'session', sessionId: s.id, tab: 'chat' })} className="block" onContextMenu={contextMenuHandler(() => sessionMenu(store, s, online), title)}>
+      <a
+        href={routeHref({ name: 'session', sessionId: s.id, tab: 'chat' })}
+        className="block"
+        onClick={() => {
+          if (props.hit) requestFind({ sessionId: s.id, query: props.hit.term });
+        }}
+        onContextMenu={contextMenuHandler(() => sessionMenu(store, s, online), title)}
+      >
         <Card className={cx('flex items-center gap-3 hover:bg-panel-2', depth > 0 ? 'p-2.5' : 'p-3', props.reopenable && 'pr-12')}>
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-panel-2 text-muted">
             <Icon name={s.mode === 'terminal' ? 'terminal' : 'chat'} size={18} />
@@ -258,6 +384,19 @@ function SessionRow(props: { session: SessionInfo; depth?: number; foreign?: boo
               {s.forkedFrom ? ' · fork' : ''}
               {where ? ` · in ${where}` : ''}
             </div>
+            {props.hit ? (
+              <div className="mt-0.5 truncate text-xs text-muted">
+                {snippetParts(props.hit.snippet).map((p, k) =>
+                  p.hit ? (
+                    <mark key={k} className="rounded-sm bg-warn/25 px-0.5 text-fg">
+                      {p.text}
+                    </mark>
+                  ) : (
+                    <span key={k}>{p.text}</span>
+                  ),
+                )}
+              </div>
+            ) : null}
           </div>
           {s.billing && s.billing !== 'plan' ? <Badge title={BILLING_HINT[s.billing]}>{BILLING_LABEL[s.billing]}</Badge> : null}
           <StatusBadge status={s.status} prompt={prompt} />

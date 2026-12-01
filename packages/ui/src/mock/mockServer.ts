@@ -11,6 +11,7 @@ import type {
   DeviceKind,
   Ed25519PublicJwk,
   GlobalEventBody,
+  HistoryHit,
   ImportedHistoryItem,
   InputBlock,
   KeepAwakeSettings,
@@ -391,6 +392,21 @@ export class MockCore implements MockHost {
     this.emitS(n, { type: 'tool.completed', data: { toolId: 'tc_n2', status: 'cancelled' } }, at());
     this.emitS(n, { type: 'turn.completed', data: { turnId: 't_n2', stopReason: 'interrupted' } }, at());
 
+    // s_old (ended): a short finished conversation, so searching ended sessions finds something in it.
+    const o = 's_old';
+    m = -60 * 29;
+    this.emitS(o, { type: 'turn.started', data: { turnId: 't_o1', input: [{ type: 'text', text: 'Bump eslint to v10 and fix whatever the new rules flag.' }] } }, at());
+    this.emitS(
+      o,
+      {
+        type: 'message.completed',
+        data: { messageId: 'msg_o1', role: 'assistant', text: 'Done: eslint 10 needs the flat config, so `.eslintrc.json` became `eslint.config.js`. The new rules flagged 4 unused imports, all removed. Lint and tests pass.' },
+      },
+      at(),
+    );
+    this.emitS(o, { type: 'turn.completed', data: { turnId: 't_o1', stopReason: 'end_turn' } }, at());
+    this.emitS(o, { type: 'session.status', data: { status: 'ended', reason: 'stopped by user' } }, at());
+
     // s_infra (server-a, offline): history served from the hub replica.
     const f = 's_infra';
     m = -60 * 5;
@@ -664,6 +680,44 @@ export class MockCore implements MockHost {
           .map((s) => ({ ...s }));
         if (typeof p.spawnedBy === 'string') all = all.filter((s) => s.spawnedBy === p.spawnedBy);
         return { sessions: p.workspaceId ? all.filter((s) => s.workspaceId === p.workspaceId) : all };
+      }
+      case 'history.search': {
+        // Substring match over prompts and top-level replies (the node uses FTS5); every word must appear.
+        const m = this.targetMachine(p.machineId);
+        const words = String(p.query ?? '')
+          .toLowerCase()
+          .split(/\s+/)
+          .map((w) => w.replace(/^"|"$/g, '').replace(/\*$/, ''))
+          .filter((w) => w && w !== 'or');
+        if (words.length === 0) throw new BizziError('bad_request', 'query is required');
+        const ws = typeof p.workspaceId === 'string' ? p.workspaceId : undefined;
+        const inScope = (wid: string): boolean => !ws || wid === ws || this.workspaceMap.get(wid)?.parentWorkspaceId === ws;
+        const limit = typeof p.limit === 'number' ? Math.min(50, Math.max(1, p.limit)) : 10;
+        const hits: HistoryHit[] = [];
+        for (const sess of this.sessions().filter((x) => x.machineId === m.id && inScope(x.workspaceId))) {
+          for (const ev of this.log(sessionChannel(sess.id))) {
+            let role: 'user' | 'assistant' | null = null;
+            let text = '';
+            if (ev.type === 'turn.started' && !ev.data.agent) {
+              role = 'user';
+              text = ev.data.input.map((b) => (b.type === 'text' ? b.text : '')).join(' ');
+            } else if (ev.type === 'message.completed' && ev.data.role === 'assistant' && !ev.data.parentToolId) {
+              role = 'assistant';
+              text = ev.data.text;
+            }
+            if (!role || (p.role !== undefined && p.role !== role)) continue;
+            const lower = text.toLowerCase();
+            if (!words.every((w) => lower.includes(w))) continue;
+            const first = words[0] ?? '';
+            const at = Math.max(0, lower.indexOf(first));
+            const from = Math.max(0, at - 40);
+            const end = at + first.length;
+            const snippet = `${from > 0 ? '…' : ''}${text.slice(from, at)}[${text.slice(at, end)}]${text.slice(end, end + 60)}${end + 60 < text.length ? '…' : ''}`.replace(/\s+/g, ' ');
+            hits.push({ sessionId: sess.id, ...(sess.title ? { title: sess.title } : {}), agent: sess.agent, workspaceId: sess.workspaceId, role, seq: ev.seq, ts: ev.ts, snippet });
+          }
+        }
+        hits.sort((a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0));
+        return { hits: hits.slice(0, limit), fullText: false };
       }
       case 'session.markSeen': {
         const s = this.session(p.sessionId);

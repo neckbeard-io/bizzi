@@ -74,7 +74,21 @@ export function appMenu(platform: NodeJS.Platform, a: MenuActions): MenuItemCons
         ...(mac ? [] : [{ role: 'quit', label: 'Quit bizzi' } satisfies MenuItemConstructorOptions]),
       ],
     },
-    { role: 'editMenu' },
+    // The stock Edit menu plus Find in Session (⌘F, a UI hotkey: shown, not registered, so the page decides).
+    {
+      role: 'editMenu',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        sep,
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        ...(mac ? ([{ role: 'pasteAndMatchStyle' }, { role: 'delete' }, { role: 'selectAll' }] satisfies MenuItemConstructorOptions[]) : ([{ role: 'delete' }, sep, { role: 'selectAll' }] satisfies MenuItemConstructorOptions[])),
+        sep,
+        { label: 'Find in Session', accelerator: 'CmdOrCtrl+F', registerAccelerator: false, click: () => a.command('find') },
+      ],
+    },
     {
       label: 'View',
       submenu: [
@@ -99,6 +113,8 @@ export function appMenu(platform: NodeJS.Platform, a: MenuActions): MenuItemCons
     {
       label: 'Go',
       submenu: [
+        { label: 'Go to…', accelerator: 'CmdOrCtrl+K', registerAccelerator: false, click: () => a.command('quick-switch') },
+        sep,
         { label: 'Back', accelerator: 'CmdOrCtrl+[', click: () => a.back() },
         { label: 'Forward', accelerator: 'CmdOrCtrl+]', click: () => a.forward() },
       ],

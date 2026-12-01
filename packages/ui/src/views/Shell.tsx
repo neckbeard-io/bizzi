@@ -4,6 +4,7 @@ import { selectKnowledgeSuggestionCount, selectMachineList, selectWaitingCount }
 import { openAddWorkspace } from '../app/addWorkspace.ts';
 import { ContextMenuHost, GlobalDialogs, ToastHost } from '../components/ContextMenu.tsx';
 import { useBizzi, useBizziContext } from '../app/context.tsx';
+import { quickSwitchStore } from '../app/find.ts';
 import { isMac, useGlobalHotkeys } from '../app/hotkeys.ts';
 import { navigate, useIsWide, useRoute, useTheme } from '../app/hooks.ts';
 import type { ThemePref } from '../app/hooks.ts';
@@ -30,6 +31,7 @@ import { WorkspacesView } from './WorkspacesView.tsx';
 import { MachineTree } from './sidebar/MachineTree.tsx';
 import { StateList } from './sidebar/StateList.tsx';
 import { UsageBar } from './usage/Usage.tsx';
+import { QuickSwitchHost } from './QuickSwitch.tsx';
 
 const SessionView = lazy(() => import('./session/SessionView.tsx').then((m) => ({ default: m.SessionView })));
 const LoginView = lazy(() => import('./provision/LoginView.tsx').then((m) => ({ default: m.LoginView })));
@@ -115,6 +117,7 @@ export function Shell(props: { onFatal: (message: string) => void }): ReactNode 
         <AddWorkspaceDialog />
         <ContextMenuHost />
         <GlobalDialogs />
+        <QuickSwitchHost />
       </div>
     );
   }
@@ -127,6 +130,7 @@ export function Shell(props: { onFatal: (message: string) => void }): ReactNode 
       <AddWorkspaceDialog />
       <ContextMenuHost />
       <GlobalDialogs />
+      <QuickSwitchHost />
       <ToastHost />
     </div>
   );
@@ -395,6 +399,15 @@ function HeaderNav(props: { route: Route }): ReactNode {
   const suggestions = useBizzi(selectKnowledgeSuggestionCount);
   return (
     <nav className="flex shrink-0 items-center gap-0.5" aria-label="Main">
+      <button
+        type="button"
+        onClick={quickSwitchStore.open}
+        title={`Go to… (${isMac() ? '⌘K' : 'Ctrl+K'})`}
+        aria-label="Go to a session, workspace or machine"
+        className="relative flex h-8 w-8 items-center justify-center rounded-md text-muted hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+      >
+        <Icon name="search" size={17} />
+      </button>
       {HEADER_NAV.map((n) => {
         const active = n.match.includes(props.route.name);
         const badge = n.label === 'Inbox' ? inbox : n.label === 'Knowledge' ? suggestions : 0;
