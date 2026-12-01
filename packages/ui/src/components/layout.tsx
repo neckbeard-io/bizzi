@@ -1,10 +1,12 @@
+import { useSyncExternalStore } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { useIsWide } from '../app/hooks.ts';
 import { IconButton, cx } from './ui.tsx';
 
 /**
  * Desktop with the native title bar hidden: a themed, draggable strip the height of the title bar
- * (theming.md §8). The traffic lights (macOS) or window controls (Windows/Linux) sit over it.
+ * (theming.md §8). The window controls (Windows/Linux) sit over it. On macOS (`inset`) the app's
+ * columns draw no strip, their headers take it in (`useInsetTitleBar`); only the connect screens use it.
  */
 export function TitleBarStrip(props: { className?: string }): ReactNode {
   const bar = window.bizzi?.titleBar;
@@ -12,10 +14,32 @@ export function TitleBarStrip(props: { className?: string }): ReactNode {
   return <div aria-hidden className={cx('app-drag shrink-0', props.className)} style={{ height: bar.height }} data-titlebar />;
 }
 
+function subscribeFullScreen(cb: () => void): () => void {
+  window.addEventListener('bizzi:fullscreen', cb);
+  return () => window.removeEventListener('bizzi:fullscreen', cb);
+}
+
+/**
+ * macOS desktop: the traffic lights sit in the app's top row (the sidebar header beside the tab strip, or
+ * the page header when there's no sidebar) rather than in a strip above it. That row is `height` tall, drags
+ * the window and keeps `leading` px free at its left end; 0 in full screen, where macOS hides the lights.
+ * Null everywhere else.
+ */
+export function useInsetTitleBar(): { height: number; leading: number } | null {
+  const bar = window.bizzi?.titleBar;
+  const fullScreen = useSyncExternalStore(subscribeFullScreen, () => window.bizzi?.isFullScreen?.() ?? false);
+  if (bar?.style !== 'inset') return null;
+  return { height: bar.height, leading: fullScreen ? 0 : (bar.leading ?? 0) };
+}
+
 export function PageHeader(props: { title: ReactNode; subtitle?: ReactNode; back?: () => void; actions?: ReactNode; className?: string; style?: CSSProperties }): ReactNode {
   const wide = useIsWide();
+  // Without the sidebar and tab strip (narrow window) this is the top row, where the traffic lights are.
+  const inset = useInsetTitleBar();
+  const top = inset !== null && !wide;
+  const style = top && inset.leading ? { paddingLeft: inset.leading, ...props.style } : props.style;
   return (
-    <header className={cx('flex min-h-14 shrink-0 items-center gap-2 border-b border-border bg-panel px-3 py-2 md:px-5', props.className)} style={props.style}>
+    <header className={cx('flex min-h-14 shrink-0 items-center gap-2 border-b border-border bg-panel px-3 py-2 md:px-5', top && 'app-drag', props.className)} style={style}>
       {props.back && !wide ? <IconButton icon="back" label="Back" onClick={props.back} className="-ml-1" /> : null}
       <div className="min-w-0 flex-1">
         <div className="truncate text-base font-semibold">{props.title}</div>

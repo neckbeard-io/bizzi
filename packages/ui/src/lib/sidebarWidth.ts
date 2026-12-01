@@ -7,7 +7,7 @@ export const SIDEBAR_MAX = 480;
 export const SIDEBAR_MAX_SHARE = 0.4;
 /** Auto mode fits content into this range. */
 export const AUTO_MIN = 220;
-export const AUTO_MAX = 360;
+export const AUTO_MAX = 400;
 /** Auto mode shrinks (down to SIDEBAR_MIN) so the main pane keeps at least this much. */
 export const MAIN_MIN = 640;
 /** Arrow-key step on the resize handle (Shift: ×3). */

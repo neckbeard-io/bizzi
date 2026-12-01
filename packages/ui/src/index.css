@@ -296,8 +296,8 @@
 }
 
 /*
- * Desktop title bar strip (theming.md §8): drag the window by it. Dialogs and menus that open over it
- * stay clickable.
+ * Desktop title bar strip, or the headers that stand in for it on macOS (theming.md §8): drag the window
+ * by it. Controls inside it, and dialogs and menus that open over it, stay clickable.
  */
 @utility app-drag {
   -webkit-app-region: drag;
@@ -307,7 +307,8 @@
 }
 @layer base {
   [role='dialog'],
-  [role='menu'] {
+  [role='menu'],
+  .app-drag :is(a, button, input, select, textarea, summary, label, [role='button'], [role='tab'], [tabindex], [contenteditable='true']) {
     -webkit-app-region: no-drag;
   }
 }

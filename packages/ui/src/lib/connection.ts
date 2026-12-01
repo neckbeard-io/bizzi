@@ -31,8 +31,14 @@ export interface BizziBridge {
   /** Desktop app: no connection yet, but its core is starting; the app reloads the page once it's up. */
   coreStarting?: boolean;
   platform?: string;
-  /** The desktop hid the native title bar: the UI reserves a themed strip of this height (theming.md §8). */
-  titleBar?: { style: 'inset' | 'overlay'; height: number };
+  /**
+   * The desktop hid the native title bar (theming.md §8). `overlay`: the UI reserves a themed strip of this
+   * height. `inset` (macOS): no strip; the top row is `height` tall and keeps `leading` px free at its left
+   * end for the traffic lights.
+   */
+  titleBar?: { style: 'inset' | 'overlay'; height: number; leading?: number };
+  /** Desktop: the window is in full screen (macOS hides the traffic lights); `bizzi:fullscreen` fires on change. */
+  isFullScreen?: () => boolean;
   /** Send the theme's chrome colors to the desktop shell after each theme change. */
   setChrome?: (c: ChromeColors) => void;
   /** System accent color (`rrggbbaa`, macOS/Windows) for the Device theme. */

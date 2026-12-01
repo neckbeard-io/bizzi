@@ -15,6 +15,12 @@ export const IPC_NAVIGATE = 'bizzi:navigate';
  */
 export const IPC_COMMAND = 'bizzi:command';
 /**
+ * Main → renderer: the window entered (`true`) or left (`false`) full screen. The preload keeps it for
+ * `window.bizzi.isFullScreen()` and re-dispatches a `bizzi:fullscreen` window event, so the UI can drop
+ * the room it keeps for the (then hidden) traffic lights.
+ */
+export const IPC_FULLSCREEN = 'bizzi:fullscreen';
+/**
  * Renderer → main, invoke: allow a hub URL in the window's CSP (shared/hubs.ts). Returns 'allowed' when it
  * already was, 'reload' when it was just added (the page must reload for the new CSP), null when invalid.
  */
@@ -49,4 +55,6 @@ export interface Bootstrap {
   accentColor?: string | null;
   /** How the window draws its title bar, so the UI can reserve its themed strip. */
   titleBar?: TitleBar;
+  /** The window is in full screen as the page loads (reloads; restored full-screen windows report later). */
+  fullScreen?: boolean;
 }
