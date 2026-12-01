@@ -442,7 +442,8 @@ export class BizziStore {
   private maybeWatch(s: SessionInfo): void {
     // Waiting sessions (inbox details) and finished-but-unseen ones (the sidebar shows their final message).
     const unseen = s.status === 'idle' && s.seenThrough !== undefined && (s.doneSeq ?? s.lastSeq) > s.seenThrough;
-    if (this.watchAttention && (ATTENTION.has(s.status) || unseen) && !this.opened.has(s.id)) {
+    const asks = s.status === 'idle' && s.asks !== undefined;
+    if (this.watchAttention && (ATTENTION.has(s.status) || unseen || asks) && !this.opened.has(s.id)) {
       this.openSession(s.id).catch((e) => this.logger.log('warn', 'watch session failed', { sessionId: s.id, error: String(e) }));
     }
   }
@@ -1242,6 +1243,22 @@ export class BizziStore {
     if (target <= (s.seenThrough ?? 0)) return;
     this.patch({ sessions: { ...this.state.sessions, [sessionId]: { ...s, seenThrough: target } } });
     this.sendSeen(sessionId);
+  }
+
+  /**
+   * The user has dealt with the question a session's last reply ended on (`SessionInfo.asks`): it no longer
+   * waits on them. Applied locally at once; servers without `session.dismissAsks` keep the local value only.
+   */
+  async dismissAsks(sessionId: string): Promise<void> {
+    const s = this.state.sessions[sessionId];
+    if (!s?.asks) return;
+    const { asks: _dismissed, ...rest } = s;
+    this.patch({ sessions: { ...this.state.sessions, [sessionId]: rest } });
+    try {
+      await this.client.request('session.dismissAsks', { sessionId });
+    } catch (e) {
+      if (!isUnsupported(e)) throw e;
+    }
   }
 
   private sendSeen(sessionId: string): void {

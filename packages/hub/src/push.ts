@@ -1,6 +1,6 @@
 // Push notifications (docs/tech-choices.md D9): what needs you while you're away.
-// approval.requested, question.asked, and turn.completed for turns longer than `minTurnMs`, debounced
-// per session so a burst becomes one notification. Also per-login usage (docs/usage.md §3.4): a plan
+// approval.requested, question.asked, turn.completed for turns longer than `minTurnMs`, and any turn that
+// ends by asking the user something (`asks`), debounced per session so a burst becomes one notification. Also per-login usage (docs/usage.md §3.4): a plan
 // window crossing 80% and 95%, and a login becoming `limited`, each once per window reset.
 // `Pusher` decides what to send; sinks deliver it: ntfy (`NtfySink`) and Web Push (webpush-service.ts).
 
@@ -162,7 +162,10 @@ export class Pusher {
       const key = `${sessionId}:${ev.data.turnId}`;
       const started = this.#turnStarts.get(key);
       this.#turnStarts.delete(key);
-      if (fresh && started !== undefined && ts - started >= (this.#o.minTurnMs ?? 20_000)) {
+      if (fresh && typeof ev.data.asks === 'string' && ev.data.asks) {
+        // The reply ends by asking the user something: it waits on them however short the turn was.
+        note = { rank: 2, title: `Question: ${label().session}`, body: ev.data.asks, tags: 'question' };
+      } else if (fresh && started !== undefined && ts - started >= (this.#o.minTurnMs ?? 20_000)) {
         const secs = Math.round((ts - started) / 1000);
         const how = ev.data.stopReason === 'end_turn' ? 'finished' : ev.data.stopReason === 'error' ? 'failed' : `ended (${ev.data.stopReason})`;
         note = {

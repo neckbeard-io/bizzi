@@ -82,7 +82,7 @@ function MachineTile(props: { machine: MachineInfo }): ReactNode {
     for (const x of Object.values(s.sessions)) {
       if (x.machineId !== m.id) continue;
       sessions++;
-      if (x.status === 'waiting_approval' || x.status === 'waiting_input') attention++;
+      if (x.status === 'waiting_approval' || x.status === 'waiting_input' || (x.status === 'idle' && x.asks)) attention++;
     }
     return { workspaces, sessions, attention };
   }, shallowEqual);

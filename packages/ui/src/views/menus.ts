@@ -121,6 +121,9 @@ export function sessionMenu(store: BizziStore, s: SessionInfo, online: boolean):
     });
   }
   if (unread) items.push({ label: 'Mark as read', icon: 'check', onSelect: () => store.markSeen(s.id, s.lastSeq) });
+  if (s.asks && s.status === 'idle') {
+    items.push({ label: 'Dismiss question', icon: 'check', disabled: !online, hint: online ? s.asks : OFFLINE, onSelect: () => store.dismissAsks(s.id) });
+  }
   items.push('separator', { label: 'Copy session ID', icon: 'copy', onSelect: () => copyText(s.id, 'session ID') });
   const resume = resumeCommand(s);
   if (resume) items.push({ label: 'Copy resume command', icon: 'terminal', hint: resume, onSelect: () => copyText(resume, 'resume command') });

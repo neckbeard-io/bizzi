@@ -766,6 +766,10 @@ class Node implements BizziNode {
         return {};
       },
       'session.markSeen': (p) => ({ seenThrough: s.markSeen(reqString(p, 'sessionId'), reqInt(p, 'seq')) }),
+      'session.dismissAsks': (p) => {
+        s.dismissAsks(reqString(p, 'sessionId'));
+        return {};
+      },
       'history.search': (p) => {
         const role = optString(p, 'role');
         if (role !== undefined && role !== 'user' && role !== 'assistant') throw new BizziError('bad_request', "role must be 'user' or 'assistant'");
