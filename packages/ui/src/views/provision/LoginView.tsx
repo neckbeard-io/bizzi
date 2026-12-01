@@ -18,7 +18,7 @@ const TerminalView = lazy(() => import('../session/TerminalView.tsx').then((m) =
 export function LoginView(props: { sessionId: string }): ReactNode {
   const { sessionId } = props;
   const store = useStore();
-  const session = useBizzi((s) => s.sessions[sessionId] ?? null);
+  const session = useBizzi((s) => s.loginSessions[sessionId] ?? s.sessions[sessionId] ?? null);
   const sessionsLoaded = useBizzi((s) => s.sessionsLoaded);
   const login = useBizzi((s) => s.timelines[sessionId]?.login ?? null);
   const exit = useBizzi((s) => s.timelines[sessionId]?.terminalExit ?? null);
@@ -35,7 +35,12 @@ export function LoginView(props: { sessionId: string }): ReactNode {
   }, [store, sessionId]);
 
   const machineId = session?.machineId ?? null;
-  const back = (): void => navigate(machineId ? { name: 'machine', machineId } : { name: 'machine' });
+  const toMachine = (): void => navigate(machineId ? { name: 'machine', machineId } : { name: 'machine' });
+  // Leaving a login that hasn't finished closes it: no list shows login sessions, so it would linger unseen.
+  const back = (): void => {
+    if (!login?.result && status !== 'ended' && status !== 'failed') void store.stop(sessionId).catch(() => {});
+    toMachine();
+  };
   const retry = useAction(async () => {
     if (!session) return;
     const next = await store.loginAgent({ machineId: session.machineId, agent: session.agent });
@@ -43,7 +48,7 @@ export function LoginView(props: { sessionId: string }): ReactNode {
   });
   const done = (): void => {
     if (machineId) void store.loadAgents(machineId, true).catch(() => {});
-    back();
+    toMachine();
   };
 
   if (!session) {

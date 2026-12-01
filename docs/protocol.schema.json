@@ -7996,6 +7996,10 @@
           "description": "Fan-out group (spec §12): sessions you started together on the same task share this id.",
           "type": "string"
         },
+        "purpose": {
+          "description": "Set for sessions bizzi runs for its own flows (`agent.login`): lists leave them out; their own page shows them.",
+          "$ref": "#/$defs/SessionPurpose"
+        },
         "seenThrough": {
           "description": "Highest seq viewed on any device (spec §4); \"done, not yet seen\" = idle with doneSeq > seenThrough.",
           "type": "number"
@@ -8047,6 +8051,10 @@
         "structured",
         "terminal"
       ]
+    },
+    "SessionPurpose": {
+      "description": "What a session is for when it isn't a conversation you started: 'login' = an `agent.login` flow.",
+      "const": "login"
     },
     "SessionStatus": {
       "type": "string",
@@ -8561,6 +8569,10 @@
         "icon": {
           "description": "User-chosen icon in place of the name's first letter: one or two characters or an emoji (`isLabelIcon`).",
           "type": "string"
+        },
+        "hidden": {
+          "description": "Registered by bizzi for its own use (the home directory `agent.login` runs in), not added by the user. Lists leave it out; adding the same path with `workspace.create` makes it a regular workspace.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -10437,6 +10449,10 @@
         "group": {
           "description": "Fan-out group id (spec §12), stored on the session; at most 128 characters.",
           "type": "string"
+        },
+        "purpose": {
+          "description": "Stored on the session (`SessionInfo.purpose`).",
+          "$ref": "#/$defs/SessionPurpose"
         }
       },
       "required": [
@@ -10797,6 +10813,7 @@
       "$ref": "#/$defs/MachineTarget"
     },
     "params:workspace.create": {
+      "description": "`hidden`: register it for bizzi's own use (`WorkspaceInfo.hidden`); a known path keeps its state.",
       "allOf": [
         {
           "$ref": "#/$defs/MachineTarget"
@@ -10811,6 +10828,9 @@
               "type": "string"
             },
             "create": {
+              "type": "boolean"
+            },
+            "hidden": {
               "type": "boolean"
             }
           },

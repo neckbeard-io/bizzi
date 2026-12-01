@@ -53,6 +53,7 @@ import type {
   SecretInfo,
   SessionBrief,
   SessionBudget,
+  SessionPurpose,
   SessionInfo,
   SessionMode,
   ThemeFile,
@@ -152,7 +153,8 @@ export interface Methods {
   'workspaces.list': { params: MachineTarget; result: { workspaces: WorkspaceInfo[] } };
   /** Adopt an existing directory, or create it when `create` is true. */
   'workspace.create': {
-    params: MachineTarget & { path: string; name?: string; create?: boolean };
+    /** `hidden`: register it for bizzi's own use (`WorkspaceInfo.hidden`); a known path keeps its state. */
+    params: MachineTarget & { path: string; name?: string; create?: boolean; hidden?: boolean };
     result: { workspace: WorkspaceInfo };
   };
   /** Removes the workspace from bizzi's registry only; files are untouched. */
@@ -202,6 +204,8 @@ export interface Methods {
       budget?: SessionBudget;
       /** Fan-out group id (spec §12), stored on the session; at most 128 characters. */
       group?: string;
+      /** Stored on the session (`SessionInfo.purpose`). */
+      purpose?: SessionPurpose;
     };
     result: { session: SessionInfo };
   };

@@ -369,7 +369,7 @@ export class MockProvision implements MockModule {
   private startLogin(machineId: string, agent: Exclude<AgentKind, 'shell' | 'api'>, fixedId: string | undefined, promptDelayMs: number): ReturnType<MockHost['createSession']> {
     const host = this.host;
     const ws = host.workspaces().find((w) => w.machineId === machineId);
-    const init: Parameters<MockHost['createSession']>[0] = { machineId, workspaceId: ws?.id ?? 'w_acme', agent, mode: 'terminal', title: `${agent} login`, status: 'running' };
+    const init: Parameters<MockHost['createSession']>[0] = { machineId, workspaceId: ws?.id ?? 'w_acme', agent, mode: 'terminal', title: `Log in to ${agent}`, status: 'running', purpose: 'login' };
     if (fixedId) init.id = fixedId;
     const session = host.createSession(init);
     const sid = session.id;

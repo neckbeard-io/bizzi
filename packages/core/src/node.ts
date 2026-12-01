@@ -658,11 +658,12 @@ class Node implements BizziNode {
 
       'workspaces.list': () => ({ workspaces: ws.list() }),
       'workspace.create': async (p) => {
-        const opts: { path: string; name?: string; create?: boolean } = { path: reqString(p, 'path') };
+        const opts: { path: string; name?: string; create?: boolean; hidden?: boolean } = { path: reqString(p, 'path') };
         const name = optString(p, 'name');
         const create = optBool(p, 'create');
         if (name !== undefined) opts.name = name;
         if (create !== undefined) opts.create = create;
+        if (optBool(p, 'hidden')) opts.hidden = true;
         return { workspace: await ws.create(opts) };
       },
       'workspace.remove': async (p) => {
@@ -750,6 +751,8 @@ class Node implements BizziNode {
           if (group.length > 128) throw new BizziError('bad_request', 'group must be at most 128 characters');
           params.group = group;
         }
+        const purpose = oneOf(p, 'purpose', ['login'] as const);
+        if (purpose) params.purpose = purpose;
         return { session: await s.create(params) };
       },
       'session.fork': async (p) => ({ session: await s.fork(reqString(p, 'sessionId'), optString(p, 'title') || undefined) }),

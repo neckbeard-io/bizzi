@@ -26,6 +26,7 @@ import type {
   SessionEventBody,
   SessionInfo,
   SessionMode,
+  SessionPurpose,
   SessionStatus,
   Usage,
   WorkspaceInfo,
@@ -172,7 +173,7 @@ export class MockCore implements MockHost {
     return m;
   }
 
-  createSession(init: { id?: string; machineId: string; workspaceId: string; agent: AgentKind; mode: SessionMode; title: string; status?: SessionStatus }): SessionInfo {
+  createSession(init: { id?: string; machineId: string; workspaceId: string; agent: AgentKind; mode: SessionMode; title: string; status?: SessionStatus; purpose?: SessionPurpose }): SessionInfo {
     const now = new Date().toISOString();
     const s: SessionInfo = {
       id: init.id ?? id('s'),
@@ -187,6 +188,7 @@ export class MockCore implements MockHost {
       lastSeq: 0,
       seenThrough: 0,
     };
+    if (init.purpose) s.purpose = init.purpose;
     this.sessionMap.set(s.id, s);
     this.emit(GLOBAL_CHANNEL, { type: 'session.created', data: { session: { ...s } } });
     return s;

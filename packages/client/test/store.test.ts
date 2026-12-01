@@ -187,3 +187,40 @@ test('replayed session and workspace history does not override the loaded lists'
   scheduler.flush();
   assert.equal(store.getState().sessions.s_1?.status, 'running');
 });
+
+test('login sessions and hidden workspaces stay out of the lists', async (t) => {
+  const server = await FakeServer.start();
+  const login: SessionInfo = { ...SESSION, id: 's_login', workspaceId: 'w_home', mode: 'terminal', title: 'Log in to claude', purpose: 'login' };
+  const ws = { machineId: 'm_1', kind: 'dir' as const, createdAt: '2026-11-05T00:00:00Z' };
+  server.handlers.set('sessions.list', () => ({ sessions: [SESSION, login] }));
+  server.handlers.set('workspaces.list', () => ({
+    workspaces: [
+      { ...ws, id: 'w_1', name: 'repo', path: '/repo' },
+      { ...ws, id: 'w_home', name: 'Home', path: '/home', hidden: true },
+    ],
+  }));
+  server.handlers.set('session.get', () => ({ session: login, capabilities: NO_SESSION }));
+  const client = new BizziClient({ backoff: { baseMs: 10, maxMs: 20 }, requestTimeoutMs: 1000 });
+  const scheduler = createManualScheduler();
+  const store = new BizziStore(client, { scheduler });
+  t.after(async () => {
+    store.dispose();
+    client.close();
+    await server.stop();
+  });
+  await client.connect(server.url, 'secret');
+  await waitFor(() => server.requests.some((r) => r.method === 'sessions.list') && server.requests.some((r) => r.method === 'workspaces.list'));
+  await new Promise((r) => setTimeout(r, 20));
+  scheduler.flush();
+
+  let s = store.getState();
+  assert.deepEqual(Object.keys(s.sessions), ['s_1']);
+  assert.equal(s.loginSessions['s_login']?.title, 'Log in to claude');
+  assert.deepEqual(Object.keys(s.workspaces ?? {}), ['w_1']);
+
+  // The user adding the hidden directory turns it into a regular workspace.
+  server.push('global', { type: 'workspace.updated', data: { workspace: { ...ws, id: 'w_home', name: 'home', path: '/home' } } });
+  await waitFor(() => { scheduler.flush(); return 'w_home' in (store.getState().workspaces ?? {}); });
+  s = store.getState();
+  assert.deepEqual(Object.keys(s.workspaces ?? {}).sort(), ['w_1', 'w_home']);
+});
