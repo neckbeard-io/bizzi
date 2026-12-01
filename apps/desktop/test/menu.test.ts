@@ -92,20 +92,22 @@ test('menu routes pass the preload check; anything else does not', () => {
   }
 });
 
-test('⌘N, ⌘T, ⌘W, ⌘G, ⌘F and ⌘K are shown but left to the page (the UI hotkeys); menu commands pass the preload check', () => {
+test('⌘N, ⌘T, ⌘W, ⇧⌘⌫, ⌃Tab, ⌘G, ⌘F and ⌘K are shown but left to the page (the UI hotkeys); menu commands pass the preload check', () => {
   const { a, calls } = actions();
   for (const platform of ['darwin', 'linux'] as const) {
     const menu = appMenu(platform, a);
-    for (const [label, accel] of [['New Workspace…', 'CmdOrCtrl+N'], ['New Session', 'CmdOrCtrl+T'], ['Close Session', 'CmdOrCtrl+W'], ['Toggle Sidebar by State', 'CmdOrCtrl+G'], ['Find in Session', 'CmdOrCtrl+F'], ['Go to…', 'CmdOrCtrl+K']] as const) {
+    for (const [label, accel] of [['New Workspace…', 'CmdOrCtrl+N'], ['New Session', 'CmdOrCtrl+T'], ['Close Tab', 'CmdOrCtrl+W'], ['End Session', 'CmdOrCtrl+Shift+Backspace'], ['Next Tab', 'Ctrl+Tab'], ['Previous Tab', 'Ctrl+Shift+Tab'], ['Toggle Sidebar by State', 'CmdOrCtrl+G'], ['Find in Session', 'CmdOrCtrl+F'], ['Go to…', 'CmdOrCtrl+K']] as const) {
       const it = byLabel(menu, label);
       assert.equal(it.accelerator, accel);
       assert.equal(it.registerAccelerator, false, `${label} must not swallow the key`);
     }
   }
-  click(byLabel(appMenu('darwin', a), 'Close Session'));
+  click(byLabel(appMenu('darwin', a), 'Close Tab'));
+  click(byLabel(appMenu('darwin', a), 'End Session'));
+  click(byLabel(appMenu('darwin', a), 'Next Tab'));
   click(byLabel(appMenu('darwin', a), 'Find in Session'));
   click(byLabel(appMenu('linux', a), 'Go to…'));
-  assert.deepEqual(calls, ['cmd close-session', 'cmd find', 'cmd quick-switch']);
+  assert.deepEqual(calls, ['cmd close-tab', 'cmd end-session', 'cmd next-tab', 'cmd find', 'cmd quick-switch']);
   for (const c of MENU_COMMANDS) assert.ok(isMenuCommand(c), c);
   for (const bad of ['rm -rf', 'new-prompt', 42, null]) assert.equal(isMenuCommand(bad), false, String(bad));
 });

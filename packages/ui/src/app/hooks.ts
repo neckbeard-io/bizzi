@@ -3,6 +3,7 @@ import type { RefObject } from 'react';
 import { parseHash, routeHref } from '../lib/router.ts';
 import type { Route } from '../lib/router.ts';
 import type { ModePref } from '../lib/theme/types.ts';
+import { tabsStore } from './tabs.ts';
 import { useThemeMode } from './theme.ts';
 
 function subscribeHash(cb: () => void): () => void {
@@ -18,6 +19,8 @@ export function useRoute(): Route {
 export function navigate(r: Route, opts: { replace?: boolean } = {}): void {
   const href = routeHref(r);
   if (opts.replace) {
+    // The page takes the active tab's place (app/tabs.ts); a push opens or focuses its own tab.
+    tabsStore.replaceActive(href);
     const url = new URL(window.location.href);
     url.hash = href;
     window.history.replaceState(null, '', url);

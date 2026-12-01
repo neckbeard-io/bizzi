@@ -320,6 +320,11 @@
   scrollbar-width: thin;
 }
 
+/* Scrolls (the tab strip with many tabs) without showing a scrollbar. */
+.scrollbar-none {
+  scrollbar-width: none;
+}
+
 /* ---------------------------------------------------------------- markdown */
 
 .md {
