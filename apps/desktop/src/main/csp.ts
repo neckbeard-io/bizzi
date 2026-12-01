@@ -1,13 +1,14 @@
 // Content-Security-Policy for the renderer. Electron-free so it can be unit-tested.
 //
-// Production: only the app's own origin for code, plus the local core over ws/http on 127.0.0.1.
+// Production: only the app's own origin for code, plus the local core over ws/http on 127.0.0.1 and the
+// hubs the user paired with (by origin, never a whole scheme).
 // Dev (Vite): additionally the dev server origin and its HMR websocket, and inline scripts for the
 // React Refresh preamble Vite injects.
 
 export interface CspOptions {
   /** Origin of the Vite dev server when loading BIZZI_UI_URL, e.g. http://localhost:5173. */
   devOrigin?: string;
-  /** Extra connect-src entries (e.g. a hub URL for connected mode, later). */
+  /** Extra connect-src entries: the paired hubs (shared/hubs.ts `hubConnectSources`). */
   connect?: string[];
 }
 

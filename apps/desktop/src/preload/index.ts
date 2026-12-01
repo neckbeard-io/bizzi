@@ -1,10 +1,10 @@
 // Sandboxed preload: exposes exactly `window.bizzi = { connection, coreStarting, platform, versions,
-// accentColor, titleBar, setChrome, updates }`, applies menu navigation (a hash route) to the page's location
+// accentColor, titleBar, setChrome, updates, hubs }`, applies menu navigation (a hash route) to the page's location
 // and passes menu commands on as `bizzi:command` window events.
 // Nothing else from Electron or Node reaches the page.
 
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_NAVIGATE, isMenuCommand, isMenuRoute, type Bootstrap } from '../shared/ipc.ts';
+import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_HUB_ALLOW, IPC_HUB_FORGET, IPC_NAVIGATE, isMenuCommand, isMenuRoute, type Bootstrap, type HubAllowResult } from '../shared/ipc.ts';
 import { IPC_UPDATE_ACTION, IPC_UPDATE_STATE, type UpdateAction, type UpdateState } from '../shared/update.ts';
 
 const boot = (ipcRenderer.sendSync(IPC_BOOTSTRAP) as Bootstrap | null) ?? { connection: null, appVersion: '0.0.0' };
@@ -27,6 +27,11 @@ contextBridge.exposeInMainWorld('bizzi', {
       ipcRenderer.on(IPC_UPDATE_STATE, listener);
       return () => ipcRenderer.removeListener(IPC_UPDATE_STATE, listener);
     },
+  },
+  // Hubs the window may connect to (main keeps the list and builds the CSP from it).
+  hubs: {
+    allow: (url: string): Promise<HubAllowResult> => ipcRenderer.invoke(IPC_HUB_ALLOW, String(url)),
+    forget: (url: string): Promise<void> => ipcRenderer.invoke(IPC_HUB_FORGET, String(url)),
   },
   versions: {
     app: boot.appVersion,

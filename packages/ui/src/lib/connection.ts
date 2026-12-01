@@ -1,3 +1,4 @@
+import { hubHttpBase } from '@bizzi/client';
 import type { HubCredentials } from '@bizzi/client';
 import type { MachineRole } from '@bizzi/protocol';
 import { loadJson, loadString, remove, saveJson, saveString } from './storage.ts';
@@ -38,6 +39,29 @@ export interface BizziBridge {
   accentColor?: string;
   /** The desktop app's self-updater (Settings › Updates). */
   updates?: UpdateBridge;
+  /**
+   * Desktop app: the window may only connect to hubs it was told about (its CSP). `allow` answers 'allowed'
+   * when the hub already was, 'reload' when it was just added (reload the page to use it), null when invalid.
+   */
+  hubs?: {
+    allow(url: string): Promise<'allowed' | 'reload' | null>;
+    forget(url: string): Promise<void>;
+  };
+}
+
+/**
+ * Desktop app: make sure the window may connect to this hub. Resolves true when it can go ahead; false when
+ * the page is about to reload (to `resumeHash`, if given) so the new CSP applies. Browsers and phones: true.
+ */
+export async function allowHubInDesktop(hubUrl: string, resumeHash?: string): Promise<boolean> {
+  const hubs = typeof window === 'undefined' ? undefined : window.bizzi?.hubs;
+  if (!hubs || isMockHub(hubUrl)) return true;
+  const r = await hubs.allow(hubUrl);
+  if (r === null) throw new Error(`Not a hub URL: ${hubUrl}`);
+  if (r === 'allowed') return true;
+  if (resumeHash) window.location.hash = resumeHash;
+  window.location.reload();
+  return false;
 }
 
 declare global {
@@ -161,7 +185,20 @@ export function rememberHub(h: HubCredentials): void {
   saveString(MODE_KEY, 'hub');
 }
 
+/** `#/pair?code=…&hub=…&name=…&resume=1`: the pairing form the desktop reloaded to after allowing a hub. */
+export function resumedPair(hash: string): { hubUrl: string; name?: string } | null {
+  const i = hash.indexOf('?');
+  if (!hash.replace(/^#\/?/, '').startsWith('pair') || i < 0) return null;
+  const q = new URLSearchParams(hash.slice(i + 1));
+  const hub = q.get('hub');
+  if (q.get('resume') !== '1' || !hub) return null;
+  const name = q.get('name');
+  return name ? { hubUrl: hubHttpBase(hub), name } : { hubUrl: hubHttpBase(hub) };
+}
+
 export function forgetHub(): void {
+  const h = savedHub();
+  if (h && typeof window !== 'undefined') void window.bizzi?.hubs?.forget(h.hubUrl).catch(() => {});
   remove(HUB_KEY);
   if (loadString(MODE_KEY) === 'hub') remove(MODE_KEY);
 }
