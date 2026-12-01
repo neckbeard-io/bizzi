@@ -70,6 +70,20 @@ check "asset names match release.yml" '
   [ "$(asset_name 0.1.0 Linux aarch64)" = "bizzi-0.1.0-linux-arm64.AppImage" ] &&
   ! asset_name 0.1.0 FreeBSD amd64 >/dev/null'
 
+check "--node names: letters, digits, dot, dash, underscore" '
+  load
+  valid_node_name compy && valid_node_name compy-host.2 && valid_node_name a_b &&
+  ! valid_node_name "" && ! valid_node_name "has space" && ! valid_node_name "-lead" && ! valid_node_name "a;rm"'
+
+check "--node unit: runs bizzi-node serve as the user, with the installer PATH, draining on stop" '
+  load
+  p="${HOME}/.local/bin:$PATH:/my tools/bin"
+  unit=$(PATH="$p" node_unit compy-host)
+  printf "%s" "$unit" | grep -qx "ExecStart=${HOME}/.local/bin/bizzi-node serve --name compy-host" &&
+  printf "%s" "$unit" | grep -qxF "Environment=\"PATH=$p\"" &&
+  printf "%s" "$unit" | grep -qx "KillMode=mixed" &&
+  printf "%s" "$(node_unit "")" | grep -qx "ExecStart=${HOME}/.local/bin/bizzi-node serve"'
+
 check "the checksum check accepts a match and refuses a mismatch" '
   load
   printf "hello" > "$work/a.zip"

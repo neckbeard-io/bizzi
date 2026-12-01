@@ -275,7 +275,8 @@ function ContainerHint(props: { name: string }): ReactNode {
       <Icon name="machine" size={14} className="mt-0.5 shrink-0" />
       <span>
         {props.name} runs bizzi inside a container. Agents are found, installed and signed in there, in the container's own home folder,
-        so tools installed on the host don't show up here. Install and sign in from these cards even if the host already has them.
+        so tools installed on the host don't show up here. Install and sign in from these cards even if the host already has them. For agents
+        that should work on the host itself (its Docker, logs and files), run a host node there too: <code className="font-mono text-xs">install.sh --node</code>.
       </span>
     </p>
   );
