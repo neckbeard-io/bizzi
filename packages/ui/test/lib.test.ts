@@ -158,3 +158,15 @@ test('desktop hub allow: resumed pairing form and the allow/reload decision', as
     g.window = prev;
   }
 });
+
+test('demo: offered in the apps and on local dev servers, not on a hub at a real address', async () => {
+  const { demoAvailable } = await import('../src/lib/connection.ts');
+  assert.equal(demoAvailable({ protocol: 'app:', hostname: 'bizzi' }), true, 'desktop app');
+  assert.equal(demoAvailable({ protocol: 'capacitor:', hostname: 'localhost' }), true, 'iOS app');
+  assert.equal(demoAvailable({ protocol: 'https:', hostname: 'localhost' }), true, 'Android app');
+  assert.equal(demoAvailable({ protocol: 'http:', hostname: '127.0.0.1' }), true, 'local dev server');
+  assert.equal(demoAvailable({ protocol: 'https:', hostname: 'bizzi.example.com' }), false, 'hub');
+  assert.equal(demoAvailable({ protocol: 'http:', hostname: '192.168.1.5' }), false, 'hub on the LAN');
+  assert.equal(resolveInitialTarget({ search: '?mock=1', demo: false }), null, '?mock is ignored on a hub');
+  assert.equal(resolveInitialTarget({ search: '?mock=1', demo: true })?.source, 'mock');
+});
