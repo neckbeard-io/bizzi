@@ -37,6 +37,35 @@ export interface TurnItem extends ItemBase {
 export interface SteerItem extends ItemBase {
   kind: 'steer';
   input: InputBlock[];
+  steerId?: string;
+  /** When the agent's model took it in (`turn.steer.delivered`), on agents with `steerReceipts`. */
+  deliveredAt?: string;
+}
+
+/**
+ * Whether the agent has read a steered message:
+ * 'read' — the model took it in; 'waiting' — its turn still runs and it hasn't yet;
+ * 'unread' — the turn ended before the agent took it in; 'sent' — the agent doesn't report it.
+ */
+export type SteerState = 'read' | 'waiting' | 'unread' | 'sent';
+
+export function steerState(item: SteerItem, tl: Pick<Timeline, 'activeTurnId'>, receipts: boolean): SteerState {
+  if (item.deliveredAt) return 'read';
+  if (!receipts || !item.steerId) return 'sent';
+  return tl.activeTurnId === item.turnId ? 'waiting' : 'unread';
+}
+
+/** Steered messages of the running turn the agent hasn't read yet (item ids, oldest first). */
+export function waitingSteers(tl: Timeline | undefined): string[] {
+  if (!tl?.activeTurnId) return [];
+  const out: string[] = [];
+  for (let i = tl.order.length - 1; i >= 0; i--) {
+    const item = tl.items[tl.order[i]!];
+    if (!item) continue;
+    if (item.kind === 'turn' && item.turnId === tl.activeTurnId) break;
+    if (item.kind === 'steer' && item.turnId === tl.activeTurnId && item.steerId && !item.deliveredAt) out.unshift(item.id);
+  }
+  return out;
 }
 
 export interface TurnEndItem extends ItemBase {
@@ -396,7 +425,15 @@ function applyEvent(d: Draft, ev: SessionEvent): void {
       return;
     }
     case 'turn.steered': {
-      d.put({ ...base(d, `steer:${ev.seq}`, ev), turnId: ev.data.turnId, kind: 'steer', input: ev.data.input });
+      const { steerId } = ev.data;
+      const item: SteerItem = { ...base(d, steerId ? `steer:${steerId}` : `steer:${ev.seq}`, ev), turnId: ev.data.turnId, kind: 'steer', input: ev.data.input };
+      if (steerId) item.steerId = steerId;
+      d.put(item);
+      return;
+    }
+    case 'turn.steer.delivered': {
+      const item = d.get(`steer:${ev.data.steerId}`);
+      if (item?.kind === 'steer' && !item.deliveredAt) d.put({ ...item, deliveredAt: ev.ts });
       return;
     }
     case 'turn.completed': {

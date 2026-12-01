@@ -307,7 +307,8 @@ export class MockCore implements MockHost {
     this.emitS(s, { type: 'tool.started', data: { toolId: 'tc_seed1', kind: 'read', name: 'Read', title: 'src/checkout/checkout.spec.ts', input: { file_path: 'src/checkout/checkout.spec.ts' } } }, at());
     this.emitS(s, { type: 'tool.completed', data: { toolId: 'tc_seed1', status: 'ok', output: FILES['src/checkout/checkout.spec.ts'] ?? '' } }, at());
     this.emitS(s, { type: 'tool.started', data: { toolId: 'tc_seed2', kind: 'shell', name: 'Bash', title: 'for i in $(seq 50); do npx vitest run checkout || break; done', input: { command: 'for i in $(seq 50); do npx vitest run checkout || break; done' } } }, at());
-    this.emitS(s, { type: 'turn.steered', data: { turnId: 't_seed1', input: [{ type: 'text', text: 'Only run the checkout spec, not the whole suite.' }] } }, at());
+    this.emitS(s, { type: 'turn.steered', data: { turnId: 't_seed1', input: [{ type: 'text', text: 'Only run the checkout spec, not the whole suite.' }], steerId: 'st_seed1' } }, at());
+    this.emitS(s, { type: 'turn.steer.delivered', data: { steerId: 'st_seed1' } }, at());
     this.emitS(s, { type: 'tool.completed', data: { toolId: 'tc_seed2', status: 'error', output: ' ✓ checkout.spec.ts (1 test) 41ms\n ✓ checkout.spec.ts (1 test) 39ms\n ✗ checkout.spec.ts > marks the order paid\n   AssertionError: expected "pending" to be "paid"\n', error: 'exit code 1' } }, at());
     this.emitS(s, { type: 'message.completed', data: { messageId: 'msg_seed1', role: 'assistant', text: 'Reproduced on run 3: the assertion sees `pending`. The spec sleeps 50 ms instead of waiting for the payment mock to settle. Next I will look at how the mock resolves.' } }, at());
     this.emitS(s, { type: 'plan.updated', data: { items: [{ text: 'Reproduce the flake locally', status: 'completed' }, { text: 'Find the race', status: 'in_progress' }, { text: 'Fix and verify 100×', status: 'pending' }] } }, at());
@@ -725,7 +726,12 @@ export class MockCore implements MockHost {
         if (!CAPS_BY_AGENT[s.agent]?.steer) throw new BizziError('unsupported', 'steer not supported');
         const run = this.runs.get(s.id);
         if (!run) throw new BizziError('conflict', 'no turn is running');
-        this.emitS(s.id, { type: 'turn.steered', data: { turnId: run.turnId, input: p.input as InputBlock[] } });
+        const steerId = `st_${Date.now().toString(36)}`;
+        this.emitS(s.id, { type: 'turn.steered', data: { turnId: run.turnId, input: p.input as InputBlock[], steerId } });
+        // The agent takes it in at its next step, a little later.
+        setTimeout(() => {
+          if (this.runs.get(s.id) === run) this.emitS(s.id, { type: 'turn.steer.delivered', data: { steerId } });
+        }, 2500);
         return {};
       }
       case 'session.interrupt': {

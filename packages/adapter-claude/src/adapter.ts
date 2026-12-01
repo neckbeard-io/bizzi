@@ -63,6 +63,7 @@ const STRUCTURED_CAPABILITIES: AgentCapabilities = {
   modes: ['structured'],
   streaming: 'token',
   steer: true,
+  steerReceipts: true,
   interrupt: true,
   fork: true,
   resume: true,

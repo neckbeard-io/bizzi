@@ -54,6 +54,10 @@ interface TurnState {
   executing: boolean;
   interruptRequested: boolean;
   fallback?: NodeJS.Timeout;
+  /** inboxID -> bizzi steerId of steers the execution hasn't taken in yet. */
+  steers?: Map<string, string>;
+  /** inboxIDs delivered before their prompt request answered (steer receipts can beat it). */
+  delivered?: Set<string>;
 }
 
 interface TextState {
@@ -115,7 +119,6 @@ const IGNORED = new Set([
   'session.tool.input.ended',
   'session.instructions.updated',
   'session.inbox.enqueued',
-  'session.inbox.delivered',
   'session.inbox.cancelled',
   'session.inbox.delivery.changed',
   'session.message.content.updated',
@@ -215,11 +218,30 @@ export class OpenCodeSession implements AdapterSession, ServerListener {
     }
   }
 
-  async steer(input: InputBlock[]): Promise<void> {
+  async steer(input: InputBlock[], steerId?: string): Promise<void> {
     if (this.#stopped) throw new BizziError('conflict', 'session is stopped');
-    if (!this.#turn) throw new BizziError('conflict', 'no turn in progress to steer');
+    const turn = this.#turn;
+    if (!turn) throw new BizziError('conflict', 'no turn in progress to steer');
     const client = await this.#client();
-    await client.prompt(this.#ref, { ...this.#promptBody(input), delivery: 'steer' });
+    const inbox = await client.prompt(this.#ref, { ...this.#promptBody(input), delivery: 'steer' });
+    if (!steerId || !inbox?.id) return;
+    // The execution takes the steer in at its next step (`session.inbox.delivered`).
+    if (turn.delivered?.delete(inbox.id)) this.#emit({ type: 'turn.steer.delivered', data: { steerId } });
+    else (turn.steers ??= new Map()).set(inbox.id, steerId);
+  }
+
+  #inboxDelivered(inboxID: string): void {
+    const turn = this.#turn;
+    if (!turn) return;
+    const steerId = turn.steers?.get(inboxID);
+    if (steerId) {
+      turn.steers!.delete(inboxID);
+      this.#emit({ type: 'turn.steer.delivered', data: { steerId } });
+    } else {
+      const early = (turn.delivered ??= new Set());
+      if (early.size >= 32) early.clear(); // only steers still in flight need it; the turn's own prompt lands here too
+      early.add(inboxID);
+    }
   }
 
   async interrupt(): Promise<void> {
@@ -476,6 +498,9 @@ export class OpenCodeSession implements AdapterSession, ServerListener {
       }
       case 'session.renamed':
         this.#emit({ type: 'session.info', data: { title: dataOf(ev, 'session.renamed').title } });
+        return;
+      case 'session.inbox.delivered':
+        this.#inboxDelivered(dataOf(ev, 'session.inbox.delivered').inboxID);
         return;
       case 'session.usage.updated': {
         const d = dataOf(ev, 'session.usage.updated');

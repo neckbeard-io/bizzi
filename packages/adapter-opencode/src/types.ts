@@ -240,6 +240,7 @@ export interface OcEventMap {
   'session.deleted': SessionScoped;
   'session.agent.selected': SessionScoped & { agent: string; previous?: string };
   'session.model.selected': SessionScoped & { model: ModelRef; previous?: ModelRef };
+  'session.inbox.delivered': SessionScoped & { inboxID: string };
   'session.execution.started': SessionScoped;
   'session.execution.succeeded': SessionScoped;
   'session.execution.failed': SessionScoped & { error?: StructuredError };

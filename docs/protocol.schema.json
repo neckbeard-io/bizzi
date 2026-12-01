@@ -925,9 +925,15 @@
         }
       },
       "turn.steered": {
-        "description": "Emitted by the core when input is steered into the in-flight turn.",
+        "description": "Emitted by the core when input is steered into the in-flight turn. `steerId` pairs it with the `turn.steer.delivered` that follows on agents with capability `steerReceipts`.",
         "data": {
           "$ref": "#/$defs/session:turn.steered"
+        }
+      },
+      "turn.steer.delivered": {
+        "description": "Emitted by the adapter when steered input reaches the agent's model (capability `steerReceipts`). The core holds it back until the matching `turn.steered` is in the stream, so it always follows it. A steer that never gets one before its turn ends was not read.",
+        "data": {
+          "$ref": "#/$defs/session:turn.steer.delivered"
         }
       },
       "turn.completed": {
@@ -1286,6 +1292,10 @@
           ]
         },
         "steer": {
+          "type": "boolean"
+        },
+        "steerReceipts": {
+          "description": "The adapter emits `turn.steer.delivered` when steered input reaches the model.",
           "type": "boolean"
         },
         "interrupt": {
@@ -7125,6 +7135,21 @@
           ],
           "properties": {
             "type": {
+              "const": "turn.steer.delivered"
+            },
+            "data": {
+              "$ref": "#/$defs/session:turn.steer.delivered"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "data"
+          ],
+          "properties": {
+            "type": {
               "const": "turn.completed"
             },
             "data": {
@@ -7576,6 +7601,7 @@
         "session.info",
         "turn.started",
         "turn.steered",
+        "turn.steer.delivered",
         "turn.completed",
         "message.delta",
         "message.completed",
@@ -12297,6 +12323,17 @@
         "input"
       ]
     },
+    "session:turn.steer.delivered": {
+      "type": "object",
+      "properties": {
+        "steerId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "steerId"
+      ]
+    },
     "session:turn.steered": {
       "type": "object",
       "properties": {
@@ -12308,6 +12345,9 @@
           "items": {
             "$ref": "#/$defs/InputBlock"
           }
+        },
+        "steerId": {
+          "type": "string"
         }
       },
       "required": [

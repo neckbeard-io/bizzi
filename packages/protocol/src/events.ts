@@ -81,8 +81,17 @@ export interface SessionEventMap {
    * up when a background task finishes). Emitted by the adapter; `input` is empty.
    */
   'turn.started': { turnId: string; input: InputBlock[]; auto?: true; agent?: true };
-  /** Emitted by the core when input is steered into the in-flight turn. */
-  'turn.steered': { turnId: string; input: InputBlock[] };
+  /**
+   * Emitted by the core when input is steered into the in-flight turn. `steerId` pairs it with the
+   * `turn.steer.delivered` that follows on agents with capability `steerReceipts`.
+   */
+  'turn.steered': { turnId: string; input: InputBlock[]; steerId?: string };
+  /**
+   * Emitted by the adapter when steered input reaches the agent's model (capability `steerReceipts`).
+   * The core holds it back until the matching `turn.steered` is in the stream, so it always follows it.
+   * A steer that never gets one before its turn ends was not read.
+   */
+  'turn.steer.delivered': { steerId: string };
   /** Emitted by the adapter when the turn finishes, with the same turnId. */
   'turn.completed': { turnId: string; stopReason: StopReason; usage?: Usage; error?: string };
   /** `parentToolId` set when the text comes from a subagent started by that tool call. */

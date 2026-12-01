@@ -96,6 +96,8 @@ interface ActiveTurn {
   lastSum?: TokenUsageBreakdown;
   sawUsage: boolean;
   openTools: Set<string>;
+  /** bizzi steerIds (sent as clientUserMessageId) whose userMessage item hasn't appeared yet. */
+  steers?: Set<string>;
 }
 
 type ApprovalMethod =
@@ -540,15 +542,21 @@ export class CodexSession implements AdapterSession {
     this.#adoptTurnId(turn, resp.turn.id);
   }
 
-  async steer(input: InputBlock[]): Promise<void> {
+  async steer(input: InputBlock[], steerId?: string): Promise<void> {
     this.#assertAlive();
     const turn = this.#turn;
     if (!turn) throw new BizziError('conflict', 'no codex turn in progress to steer');
     const expectedTurnId = turn.codexTurnId ?? (await this.#waitForTurnId(turn));
     const params: TurnSteerParams = { threadId: this.#threadId as string, input: toUserInput(input), expectedTurnId };
+    if (steerId) {
+      // Codex records the input as a userMessage item carrying this id once the model takes it in.
+      params.clientUserMessageId = steerId;
+      (turn.steers ??= new Set()).add(steerId);
+    }
     try {
       await this.#proc.rpc.request('turn/steer', params, this.#cfg.requestTimeoutMs);
     } catch (e) {
+      if (steerId) turn.steers?.delete(steerId);
       if (e instanceof RpcError) throw new BizziError('conflict', `turn/steer rejected: ${e.message}`, { rpcCode: e.code });
       throw toBizziError(e, 'turn/steer failed');
     }
@@ -1029,11 +1037,18 @@ export class CodexSession implements AdapterSession {
 
   #onItemStarted(item: ThreadItem): void {
     this.#items.set(item.id, item);
+    if (item.type === 'userMessage') this.#steerDelivered(item.clientId);
     const tool = toolStartFor(item);
     if (tool) this.#startTool(item.id, tool);
   }
 
-  #startTool(id: string, tool: ToolStart): void {
+  #steerDelivered(clientId: string | null): void {
+    const steers = this.#turn?.steers;
+    if (!clientId || !steers?.delete(clientId)) return;
+    this.#emit({ type: 'turn.steer.delivered', data: { steerId: clientId } });
+  }
+
+    #startTool(id: string, tool: ToolStart): void {
     const turn = this.#turn;
     if (turn?.openTools.has(id)) return;
     turn?.openTools.add(id);
@@ -1053,6 +1068,7 @@ export class CodexSession implements AdapterSession {
         return;
       }
       case 'userMessage':
+        this.#steerDelivered(item.clientId);
         return;
       case 'contextCompaction':
         this.#noteCompaction(this.#turn?.codexTurnId ?? `item:${item.id}`);
