@@ -32,6 +32,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - Sessions you don't name get a short title from the gist of your first message ("I'd like shorter titles for sessions instead of…" becomes "shorter titles for sessions") instead of staying "Untitled session". This includes sessions started from the one-pane composer, which used to take the whole first line. A moment later it is replaced by a few-word summary of the task ("Short titles for sessions"), written by Claude Haiku through your own Claude Code login, so there is nothing to set up; choose a different title model with `utilityModel` in `api-providers.json` or `BIZZI_AUTO_TITLE_MODEL` (`off` turns summaries off). Your own names, and titles the agent picks, always win.
 
 ### Changed
+- A hub's web page no longer offers the demo: no **Try the demo** link or demo hub on its sign-in screen, and `?mock=1` is ignored there. The desktop and phone apps keep it.
 - The context bar at the top of a session now looks like the usage meters in the bottom bar: a green, amber or red fill with the percentage in bold, and ⚠ when it gets close to compacting.
 - The usage panel is easier to read at a glance: each login shows its agent's colored tile, meters and percentages use the same bright colors as the bottom bar with ⚠ near a limit and ✕ when limited, and reset times stand out.
 - Long lines in code blocks now wrap instead of making you scroll sideways. To scroll instead, switch it in Settings › Appearance (per device).

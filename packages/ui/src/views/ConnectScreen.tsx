@@ -14,6 +14,7 @@ import {
   resumedPair,
   MOCK_URL,
   defaultDeviceName,
+  demoAvailable,
   defaultHubUrl,
   defaultUrl,
   forgetHub,
@@ -108,18 +109,20 @@ export function ConnectScreen(props: { error: string | null; pairCode?: string |
               Back
             </button>
           )}
-          <button
-            type="button"
-            className="underline-offset-2 hover:underline"
-            onClick={() => {
-              const u = new URL(window.location.href);
-              u.searchParams.set('mock', '1');
-              window.history.replaceState(null, '', u);
-              props.onConnect({ url: MOCK_URL, source: 'mock', mock: { role: 'hub', demo: [] } });
-            }}
-          >
-            Try the demo
-          </button>
+          {demoAvailable(window.location) ? (
+            <button
+              type="button"
+              className="underline-offset-2 hover:underline"
+              onClick={() => {
+                const u = new URL(window.location.href);
+                u.searchParams.set('mock', '1');
+                window.history.replaceState(null, '', u);
+                props.onConnect({ url: MOCK_URL, source: 'mock', mock: { role: 'hub', demo: [] } });
+              }}
+            >
+              Try the demo
+            </button>
+          ) : null}
         </div>
       </Card>
     </div>
@@ -173,7 +176,7 @@ function SavedHub(props: { hubUrl: string; name: string; onConnect: () => void; 
 }
 
 async function hubFetch(hubUrl: string): Promise<FetchLike | undefined> {
-  if (!isMockHub(hubUrl)) return undefined;
+  if (!isMockHub(hubUrl) || !demoAvailable(window.location)) return undefined;
   const mock = await import('../mock/index.ts');
   return mock.createMockHubFetch(mock.sharedMockHub());
 }
@@ -274,8 +277,13 @@ function PairForm(props: { initialCode: string; onPaired: (creds: Awaited<Return
         Pair and connect
       </Button>
       <p className="text-center text-[11px] text-muted">
-        This device creates its own key; the hub only learns the public half. Demo hub: <span className="font-mono">{MOCK_HUB_URL}</span>, code{' '}
-        <span className="font-mono">DEMO-1234</span>.
+        This device creates its own key; the hub only learns the public half.
+        {demoAvailable(window.location) ? (
+          <>
+            {' '}
+            Demo hub: <span className="font-mono">{MOCK_HUB_URL}</span>, code <span className="font-mono">DEMO-1234</span>.
+          </>
+        ) : null}
       </p>
     </form>
   );

@@ -95,6 +95,16 @@ export function staleDesktopKeys(all: string[]): string[] {
   return all.filter((k) => /^bizzi\.(cache|machine|route)\.node:ws:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+\//.test(k));
 }
 
+/**
+ * Whether the built-in demo (mock data, `?mock=1`, the `mock://hub` pairing) is offered here: in the desktop
+ * and phone apps and on local dev servers, but not when a hub serves the UI at a real address, where it
+ * would only get in the way (and look like part of the hub).
+ */
+export function demoAvailable(loc: { protocol: string; hostname: string }): boolean {
+  if (loc.protocol !== 'http:' && loc.protocol !== 'https:') return true;
+  return ['localhost', '127.0.0.1', '[::1]', '::1'].includes(loc.hostname);
+}
+
 export function isMockQuery(search: string): boolean {
   const q = new URLSearchParams(search);
   const v = q.get('mock');
@@ -127,6 +137,8 @@ export interface StartupEnv {
   savedHub?: HubCredentials | null;
   savedManual?: { url: string; token?: string } | null;
   mode?: string | null;
+  /** `demoAvailable` for this page (default true); false ignores `?mock`. */
+  demo?: boolean;
 }
 
 /**
@@ -134,7 +146,7 @@ export interface StartupEnv {
  * a remembered hub pairing or node URL, or nothing (connect screen).
  */
 export function resolveInitialTarget(env: StartupEnv): ConnectionTarget | null {
-  if (isMockQuery(env.search)) return mockTarget(env.search);
+  if (env.demo !== false && isMockQuery(env.search)) return mockTarget(env.search);
   const hub = env.savedHub ?? null;
   if (env.mode === 'hub' && hub) return hubTarget(hub);
   const c = env.bridge?.connection;
@@ -153,6 +165,7 @@ export function loadStartupEnv(): StartupEnv {
     savedHub: savedHub(),
     savedManual: savedTarget(),
     mode: loadString(MODE_KEY),
+    demo: demoAvailable(window.location),
   };
 }
 
