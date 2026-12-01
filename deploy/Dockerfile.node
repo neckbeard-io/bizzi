@@ -67,6 +67,7 @@ RUN if [ -f apps/cli/package.json ]; then \
 
 ENV NODE_ENV=production \
     BIZZI_DATA_DIR=/data \
+    BIZZI_CONTAINER=1 \
     DISPLAY=:99
 
 VOLUME ["/data", "/home/bizzi"]

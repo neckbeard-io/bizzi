@@ -68,7 +68,7 @@ export interface KnowledgeDigest {
 }
 
 /** What the machine card is built from: facts the node has plus the user's tags and description. */
-export type MachineCardFacts = Pick<MachineInfo, 'name' | 'os' | 'arch' | 'headful' | 'alwaysOn' | 'tags' | 'description'>;
+export type MachineCardFacts = Pick<MachineInfo, 'name' | 'os' | 'arch' | 'headful' | 'container' | 'alwaysOn' | 'tags' | 'description'>;
 
 const LEVEL_TITLE: Record<ScopeLevel, string> = {
   global: 'Global (everywhere)',
@@ -151,6 +151,7 @@ const OS_NAME: Record<MachineInfo['os'], string> = { darwin: 'macOS', linux: 'Li
  */
 export function renderMachineCard(m: MachineCardFacts): string {
   const facts = [`${OS_NAME[m.os]} (${m.arch})`, m.headful ? 'has a GUI session (apps, simulators, headed browsers)' : 'headless (no GUI)'];
+  if (m.container) facts.push("inside a container (its own home folder and installed tools, not the host's)");
   if (m.alwaysOn) facts.push('always on');
   const out = ['## This machine', `You are running on **${oneLine(m.name)}**: ${facts.join(', ')}.`];
   if (m.tags.length > 0) out.push(`Tags: ${m.tags.map((t) => `\`${t}\``).join(', ')}.`);

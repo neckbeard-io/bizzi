@@ -330,6 +330,8 @@ export interface HelperMachine {
   self: boolean;
   os: MachineInfo['os'];
   headful: boolean;
+  /** The node runs in a container: its agents use the container's home and tools, not the host's. */
+  container?: boolean;
   tags: string[];
   description?: string;
   lastSeenAt?: string;
@@ -570,6 +572,7 @@ export class Orchestrator {
       self: isSelf,
       os: m.os,
       headful: m.headful,
+      ...(m.container ? { container: true } : {}),
       tags: [...(m.tags ?? [])],
       ...(m.description ? { description: m.description } : {}),
       ...(m.lastSeenAt && !isSelf ? { lastSeenAt: m.lastSeenAt } : {}),

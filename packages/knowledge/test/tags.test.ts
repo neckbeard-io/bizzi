@@ -80,6 +80,8 @@ test('machine card: facts, tags and description; never claims the machine sleeps
   assert.ok(server.includes('Linux (x64), headless (no GUI), always on.'));
   assert.ok(!server.includes('Tags'));
   assert.ok(!server.includes('What the user says'));
+  const boxed = renderMachineCard({ name: 'box', os: 'linux', arch: 'x64', headful: false, container: true, alwaysOn: false, tags: [] });
+  assert.ok(boxed.includes("headless (no GUI), inside a container (its own home folder and installed tools, not the host's)."));
 });
 
 test('the machine card comes first in the digest, before the rules', () => {

@@ -3734,6 +3734,10 @@
           "description": "A display/GUI session is available to agents (macOS Aqua session, or a virtual X display).",
           "type": "boolean"
         },
+        "container": {
+          "description": "The node runs inside a container (Docker, Podman). Agents are detected, installed and signed in inside it, in the container's own home, never the host's. Absent from nodes that predate it.",
+          "type": "boolean"
+        },
         "alwaysOn": {
           "type": "boolean"
         },
