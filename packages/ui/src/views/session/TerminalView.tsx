@@ -65,6 +65,14 @@ export function TerminalView(props: { sessionId: string }): ReactNode {
       scrollback: 10_000,
       allowProposedApi: false,
       theme: xtermTheme(themeStore.get().resolved.terminal),
+      // OSC 8 hyperlinks (e.g. a CLI's sign-in URL). xterm's default handler confirms, then calls
+      // window.open() with no URL and sets the location afterwards; the desktop shell only hands
+      // http(s) URLs to the system browser, so it sees about:blank and nothing opens.
+      linkHandler: {
+        activate: (_event, uri) => {
+          if (/^https?:\/\//i.test(uri)) window.open(uri, '_blank', 'noopener,noreferrer');
+        },
+      },
     });
     termRef.current = term;
     const fit = new FitAddon();

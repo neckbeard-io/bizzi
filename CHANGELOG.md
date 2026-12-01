@@ -58,6 +58,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - When bizzi has to restart while an agent is mid-turn, the agent picks its work back up on its own once bizzi is back, instead of waiting for your next message. After three crashes in a row with no message from you it waits for you instead; a run of ordinary restarts (updates, local installs) gets ten.
 
 ### Fixed
+- Clicking a link in a terminal, such as the sign-in link `claude` prints when you log in on another machine, opens it in your default browser again instead of doing nothing after the confirmation popup.
 - A hub no longer lets a machine's credential sign in as a device. Before, anything running on a machine connected to a hub, such as an agent, could use that machine's hub credential to start sessions and terminals on your other machines.
 - Someone repeatedly failing to sign in to your hub from many addresses can no longer lock your own devices and machines out of it: the hub-wide limit on failed attempts now applies only to devices and codes it doesn't know.
 - A hub can no longer be run out of memory by connections that never sign in: they may send only a little before signing in, and each address may hold only a few such connections open.
