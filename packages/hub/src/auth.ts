@@ -38,7 +38,11 @@ export class RateLimitedError extends BizziError {
   }
 }
 
-/** Sliding-window counter of failures per key plus a global cap. */
+/**
+ * Sliding-window counter of failures per key plus a global cap. The global cap stops a guessing attack
+ * spread over many addresses; callers skip it for requests that name a paired device, so such an attack
+ * can't lock the user's own devices and machines out.
+ */
 export class FailureLimiter {
   readonly #max: number;
   readonly #maxGlobal: number;
@@ -54,15 +58,16 @@ export class FailureLimiter {
     this.#now = now;
   }
 
-  /** Throws RateLimitedError when `key` (or everyone) is over budget. */
-  check(key: string): void {
+  /** Throws RateLimitedError when `key` (or, unless `global` is false, everyone) is over budget. */
+  check(key: string, opts: { global?: boolean } = {}): void {
     const now = this.#now();
     const cutoff = now - this.#windowMs;
     this.#global = this.#global.filter((t) => t > cutoff);
     const hits = (this.#hits.get(key) ?? []).filter((t) => t > cutoff);
     if (hits.length) this.#hits.set(key, hits);
     else this.#hits.delete(key);
-    const oldest = hits.length >= this.#max ? hits[0] : this.#global.length >= this.#maxGlobal ? this.#global[0] : undefined;
+    const overGlobal = opts.global !== false && this.#global.length >= this.#maxGlobal;
+    const oldest = hits.length >= this.#max ? hits[0] : overGlobal ? this.#global[0] : undefined;
     if (oldest !== undefined) throw new RateLimitedError(Math.max(1, Math.ceil((oldest + this.#windowMs - now) / 1000)));
   }
 
@@ -179,10 +184,13 @@ export class Auth {
   }
 
   challenge(body: unknown, clientKey: string): ChallengeResponse {
-    this.#tokenLimiter.check(clientKey);
     const deviceId = (body as { deviceId?: unknown } | null)?.deviceId;
-    if (typeof deviceId !== 'string') throw new BizziError('bad_request', 'deviceId is required');
+    if (typeof deviceId !== 'string' || deviceId.length > 64) {
+      this.#tokenLimiter.check(clientKey);
+      throw new BizziError('bad_request', 'deviceId is required');
+    }
     const device = this.#store.getDevice(deviceId);
+    this.#tokenLimiter.check(clientKey, { global: !isActive(device) });
     if (!device || device.revoked) {
       this.#tokenLimiter.fail(clientKey);
       throw new BizziError('unauthorized', 'unknown or revoked device');
@@ -196,11 +204,12 @@ export class Auth {
   }
 
   token(body: unknown, clientKey: string): TokenResponse & { device: DeviceRow } {
-    this.#tokenLimiter.check(clientKey);
     const req = (body && typeof body === 'object' ? body : {}) as Partial<TokenRequest>;
-    if (typeof req.deviceId !== 'string' || typeof req.nonce !== 'string' || typeof req.signature !== 'string') {
+    if (typeof req.deviceId !== 'string' || typeof req.nonce !== 'string' || typeof req.signature !== 'string' || req.deviceId.length > 64) {
+      this.#tokenLimiter.check(clientKey);
       throw new BizziError('bad_request', 'deviceId, nonce and signature are required');
     }
+    this.#tokenLimiter.check(clientKey, { global: !isActive(this.#store.getDevice(req.deviceId)) });
     const fail = (message: string): never => {
       this.#tokenLimiter.fail(clientKey);
       throw new BizziError('unauthorized', message);
@@ -227,4 +236,8 @@ export class Auth {
     if (!device || device.revoked) throw new BizziError('unauthorized', 'device revoked');
     return device;
   }
+}
+
+function isActive(device: DeviceRow | undefined): boolean {
+  return Boolean(device && !device.revoked);
 }

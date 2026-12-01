@@ -12,6 +12,9 @@
 //   GET  /healthz                               → { ok: true, role: 'hub' }
 // Errors: HTTP 4xx/5xx with body { error: ErrorObject }.
 //
+// /ws takes tokens of kind 'device' only; a node's token works only on /ws/node (anything running on a
+// machine can read its credential, and must not get a device's reach over every other machine).
+//
 // The setup code: on first start (no devices paired yet) the hub prints a one-time setup code to its log
 // and writes it to <dataDir>/setup-code. The first device paired with it becomes the owner. Later codes
 // come from `pairing.create`, called by an already-paired device.

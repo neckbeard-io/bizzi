@@ -34,6 +34,8 @@ export interface NodeLinkOptions {
   helloTimeoutMs: number;
   requestTimeoutMs: number;
   remote?: string;
+  /** Called once when node.hello succeeds (the server lifts its pre-auth limits). */
+  onAuthenticated?: () => void;
 }
 
 interface Pending {
@@ -180,6 +182,7 @@ export class NodeLink implements LinkHandle {
     }
     if (device.machineId && device.machineId !== machine.id) return this.#reject('machine id does not match the paired node');
     clearTimeout(this.#helloTimer);
+    this.#o.onAuthenticated?.();
     this.#device = device;
     this.#machine = machine;
     this.#log = this.#log.child({ machineId: machine.id });

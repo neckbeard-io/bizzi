@@ -70,6 +70,11 @@ export interface BizziHub {
 }
 
 const MAX_BODY = 64 * 1024;
+/** Bytes a WebSocket may send before its hello succeeds (a hello is a few hundred bytes). */
+const PRE_AUTH_MAX_BYTES = 64 * 1024;
+/** WebSockets still waiting for hello, per client and in total. */
+const MAX_PRE_AUTH_PER_CLIENT = 16;
+const MAX_PRE_AUTH_TOTAL = 256;
 
 export async function startHub(opts: HubOptions): Promise<BizziHub> {
   const logger = (opts.logger ?? nullLogger).child({ component: 'hub' });
@@ -181,14 +186,22 @@ export async function startHub(opts: HubOptions): Promise<BizziHub> {
           const body = await readJson(req);
           sendJson(res, 200, await handler(body, req));
         } catch (err) {
+          if (err instanceof RateLimitedError) logger.log('debug', 'auth rate-limited', { path, client: clientKey(req) });
+          else if (err instanceof BizziError && err.code === 'unauthorized') {
+            // Bounded by the failure limiter, so this can't flood the log.
+            logger.log('warn', 'auth failed', { path, client: clientKey(req), reason: err.message });
+          }
           sendError(res, err, logger);
         }
         return;
       }
       if (req.method === 'GET' && path === '/healthz') {
-        return sendJson(res, 200, { ok: true, role: 'hub', version: opts.version });
+        // No version here: it is public, and clients learn it from hello once authenticated.
+        return sendJson(res, 200, { ok: true, role: 'hub' });
       }
-      if (opts.uiDir && (req.method === 'GET' || req.method === 'HEAD')) return serveStatic(opts.uiDir, path, req, res);
+      if (opts.uiDir && (req.method === 'GET' || req.method === 'HEAD')) {
+        return serveStatic(opts.uiDir, path, req, res, uiCsp(relay.publicUrl ?? requestBase(req)));
+      }
       sendJson(res, 404, { error: { code: 'not_found', message: 'not found' } });
     }
 
@@ -219,14 +232,48 @@ export async function startHub(opts: HubOptions): Promise<BizziHub> {
     const conns = new Set<ClientConn>();
     const links = new Set<NodeLink>();
     const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 * 1024 });
+    const preAuth = new Map<string, number>();
+    let preAuthTotal = 0;
     http.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
       const path = new URL(req.url ?? '/', 'http://x').pathname;
       if (path !== '/ws' && path !== '/ws/node') {
         socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
         return;
       }
+      // Until hello succeeds a socket is anyone's: cap how many each client (and everyone) may hold open
+      // and how much each may send, so unauthenticated sockets can't exhaust the hub's memory.
+      const remote = clientKey(req);
+      if (preAuthTotal >= MAX_PRE_AUTH_TOTAL || (preAuth.get(remote) ?? 0) >= MAX_PRE_AUTH_PER_CLIENT) {
+        logger.log('warn', 'too many unauthenticated connections; refusing', { client: remote });
+        socket.end('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 10\r\nConnection: close\r\n\r\n');
+        return;
+      }
       wss.handleUpgrade(req, socket, head, (ws) => {
-        const remote = clientKey(req);
+        let pending = true;
+        let received = head.length;
+        preAuthTotal++;
+        preAuth.set(remote, (preAuth.get(remote) ?? 0) + 1);
+        const countBytes = (chunk: Buffer) => {
+          if (!pending) return;
+          received += chunk.length;
+          if (received > PRE_AUTH_MAX_BYTES) {
+            logger.log('warn', 'unauthenticated connection sent too much; dropping', { client: remote, path });
+            ws.terminate();
+          }
+        };
+        const settle = () => {
+          if (!pending) return;
+          pending = false;
+          preAuthTotal--;
+          const n = (preAuth.get(remote) ?? 1) - 1;
+          if (n > 0) preAuth.set(remote, n);
+          else preAuth.delete(remote);
+          socket.off('data', countBytes);
+        };
+        // ws reads the socket through its own 'data' listener, added before this one, so a chunk that
+        // carries hello is parsed (and lifts the limit) before it is counted here.
+        socket.on('data', countBytes);
+        ws.on('close', settle);
         if (path === '/ws') {
           const conn = new ClientConn(ws, relay, {
             logger,
@@ -234,6 +281,7 @@ export async function startHub(opts: HubOptions): Promise<BizziHub> {
             helloTimeoutMs: opts.helloTimeoutMs ?? 10_000,
             remote,
             baseUrl: requestBase(req),
+            onAuthenticated: settle,
           });
           conns.add(conn);
           ws.on('close', () => {
@@ -246,6 +294,7 @@ export async function startHub(opts: HubOptions): Promise<BizziHub> {
             helloTimeoutMs: opts.helloTimeoutMs ?? 10_000,
             requestTimeoutMs: opts.requestTimeoutMs ?? 60_000,
             remote,
+            onAuthenticated: settle,
           });
           links.add(link);
           ws.on('close', () => {
@@ -392,10 +441,52 @@ const MIME: Record<string, string> = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
+/**
+ * Content-Security-Policy for the web UI the hub serves. Same rules as the desktop app's renderer
+ * (apps/desktop/src/main/csp.ts), except that the only server it talks to is this hub. Every paired
+ * browser can drive every machine, so a script injected into the page must not run or phone home.
+ */
+export function uiCsp(base: string): string {
+  let ws = '';
+  try {
+    const u = new URL(base);
+    ws = `${u.protocol === 'https:' ? 'wss:' : 'ws:'}//${u.host}`;
+  } catch {
+    // 'self' alone; browsers with CSP 3 match same-origin WebSockets with it
+  }
+  const directives: Record<string, string[]> = {
+    'default-src': ["'self'"],
+    'script-src': ["'self'", "'wasm-unsafe-eval'"],
+    // Inline styles: CSS-in-JS from CodeMirror/xterm and React style props.
+    'style-src': ["'self'", "'unsafe-inline'"],
+    'img-src': ["'self'", 'data:', 'blob:'],
+    'font-src': ["'self'", 'data:'],
+    'connect-src': ["'self'", ...(ws ? [ws] : [])],
+    'worker-src': ["'self'", 'blob:'],
+    'media-src': ["'self'", 'blob:'],
+    'manifest-src': ["'self'"],
+    'object-src': ["'none'"],
+    'frame-src': ["'none'"],
+    'base-uri': ["'none'"],
+    'form-action': ["'none'"],
+    'frame-ancestors': ["'none'"],
+  };
+  return Object.entries(directives)
+    .map(([k, v]) => `${k} ${v.join(' ')}`)
+    .join('; ');
+}
+
 /** Static files with SPA fallback to index.html. */
-function serveStatic(dir: string, path: string, req: IncomingMessage, res: ServerResponse): void {
+function serveStatic(dir: string, path: string, req: IncomingMessage, res: ServerResponse, csp: string): void {
   const root = resolve(dir);
-  let file = normalize(join(root, decodeURIComponent(path)));
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    res.writeHead(400).end();
+    return;
+  }
+  let file = normalize(join(root, decoded));
   if (file !== root && !file.startsWith(root + sep)) {
     res.writeHead(400).end();
     return;
@@ -418,6 +509,9 @@ function serveStatic(dir: string, path: string, req: IncomingMessage, res: Serve
     'content-type': MIME[extname(file)] ?? 'application/octet-stream',
     'content-length': body.length,
     'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+    'content-security-policy': csp,
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
   });
   res.end(req.method === 'HEAD' ? undefined : body);
 }

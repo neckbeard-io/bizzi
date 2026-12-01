@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createNode } from '@bizzi/core';
 import { FakeAdapter } from '@bizzi/core/testing';
-import type { SessionInfo, WebPushPayload, WorkspaceInfo } from '@bizzi/protocol';
+import { PROTOCOL_VERSION, type SessionInfo, type WebPushPayload, type WorkspaceInfo } from '@bizzi/protocol';
 import {
   VAPID_FILE,
   connectToHub,
@@ -161,9 +161,10 @@ test('hub: Web Push to subscribed devices, expired subscriptions dropped, Approv
   await client.call('push.register', { subscription: { endpoint: `${ps.origin}/push/ok-1`, keys: ua.keys }, name: 'Chrome' });
   await client.call('push.register', { subscription: { endpoint: `${ps.origin}/push/gone-1`, keys: gone.keys } });
 
-  // A node can't touch push.*.
-  const nodeClient = await TestClient.connect(hub.clientUrl, await tokenFor(hub, credential));
-  assert.equal((await nodeClient.request('push.config')).error?.code, 'unauthorized');
+  // A node can't touch push.* (it can't even open the client endpoint).
+  const nodeClient = new TestClient(hub.clientUrl);
+  const refused = await nodeClient.request('hello', { protocol: PROTOCOL_VERSION, client: { name: 'x', version: '0' }, token: await tokenFor(hub, credential) });
+  assert.equal(refused.error?.code, 'unauthorized');
   nodeClient.close();
 
   const { workspace } = await client.call<{ workspace: WorkspaceInfo }>('workspace.create', { machineId: node.machine.id, path: join(wsDir.path, 'p'), create: true });
