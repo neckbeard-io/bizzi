@@ -19,7 +19,8 @@ Billing classes (`metered` / `plan` / `budgetless`) are defined in spec §12.3 a
 | Claude (Agent SDK) | `getContextUsage()` → `totalTokens`, `percentage` | `maxTokens` / `rawMaxTokens`; `modelUsage[].contextWindow` on results | yes: categories with `id` (system_prompt, system_tools, mcp_tools, memory_files, skills, messages, autocompact_buffer, free_space, …) and `kind` (used / free / buffer / deferred) | compact-boundary messages |
 | Codex (app-server) | `ThreadTokenUsage.last` (the latest turn's input = what's in the window) | `modelContextWindow` | no | context-compaction events (verify) |
 | OpenCode v2 | latest assistant message tokens | model `limit.context` (models.dev) | no | `compaction` config (`keep.tokens`, `buffer`) |
-| agy / terminal mode | none | none | none | none |
+| agy (ACP) | `usage_update.used` (after each model call, on start, reload and model change) | `usage_update.size` | no | `compaction_update` (reported as `context.compacted`) |
+| terminal mode | none | none | none | none |
 
 Today `Usage` (`packages/protocol/src/model.ts`) carries `contextWindow` but not occupancy, and `usage.updated` is the running session total. A running total is not context: summing tokens over turns overcounts, and compaction resets occupancy.
 

@@ -147,6 +147,33 @@ const OPENCODE_CAPS: AgentCapabilities = {
 
 const TERMINAL_CAPS: AgentCapabilities = { ...NO_CAPABILITIES, modes: ['terminal'], interrupt: true, terminal: true };
 
+/** agy: structured over ACP (`agy acp`), terminal mode for its TUI. */
+const AGY_CAPS: AgentCapabilities = {
+  ...NO_CAPABILITIES,
+  modes: ['structured', 'terminal'],
+  streaming: 'token',
+  steer: true,
+  interrupt: true,
+  resume: true,
+  resumeAfterNodeRestart: true,
+  approvals: 'per-tool',
+  permissionModes: ['default', 'accept-edits', 'auto', 'plan'],
+  models: 'dynamic',
+  setModelMidSession: true,
+  effort: ['low', 'medium', 'high', 'xhigh'],
+  planMode: true,
+  todos: true,
+  slashCommands: true,
+  skills: true,
+  images: true,
+  mcpInjection: 'launch',
+  instructionInjection: 'system-append',
+  usage: 'tokens',
+  terminal: true,
+  questions: true,
+  context: true,
+};
+
 export const AGENTS: AgentListing[] = [
   {
     agent: 'claude',
@@ -246,7 +273,7 @@ export const CAPS_BY_AGENT: Record<string, AgentCapabilities> = {
   claude: CLAUDE_CAPS,
   codex: CODEX_CAPS,
   opencode: OPENCODE_CAPS,
-  agy: TERMINAL_CAPS,
+  agy: AGY_CAPS,
   shell: TERMINAL_CAPS,
 };
 

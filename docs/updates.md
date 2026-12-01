@@ -31,7 +31,7 @@ Observed 2026-11-09: `/upgrade` inside an OpenCode session moved the CLI to 2.2.
 | **Codex** | script: re-run installer or `codex update` | `~/.codex/packages/standalone/releases/<v>`, `current` flips | keep running | **one `codex app-server` per session** | `thread/resume { threadId }` |
 | | Homebrew cask, npm | as above | keep running / verify (npm) | | |
 | **OpenCode v2** | `opencode upgrade [--method brew\|curl\|npm]`, or `/upgrade` in the TUI (picks the method itself) | Homebrew core `opencode` formula; script: `~/.opencode/bin`; npm `@opencode/cli` | **nothing restarts** the servers | **a server**: bizzi's private `opencode serve` (one per node, shared by all bizzi OpenCode sessions), or your shared background service | OpenCode session id; sessions live in OpenCode's database, and the adapter already re-applies runtime state after a server restart (`reapply`) |
-| **agy** | script only: remove the binary and re-run the installer (bizzi's recipe) | `~/.local/bin/agy` replaced | keep running (unlinked) | one PTY per session | unknown (verify); if none, restart loses the conversation |
+| **agy** | script: remove the binary and re-run the installer (bizzi's recipe); `agy update`; Homebrew cask | `~/.local/bin/agy` replaced | keep running (unlinked) | **one `agy acp` per structured session**; one PTY per terminal session | ACP `session/resume { sessionId }` (structured); `agy --conversation <id>` (terminal) |
 
 Per-method recipe steps live in `packages/provision/recipes/*.yaml`. The OpenCode `brew` method installs fresh copies through `anomalyco/tap/opencode-v2`, while most installs (this Mac's included) come from Homebrew core's `opencode` formula. Adopted installs are updated and uninstalled through the formula the binary actually came from (its `Cellar/<formula>` path and `INSTALL_RECEIPT.json`); casks and npm prefixes work the same way.
 
@@ -130,4 +130,4 @@ When bizzi does have to restart mid-turn (a core change, a crash, the drain runn
 3. **Resuming across versions:** Claude transcripts and Codex rollouts under `thread/resume`. Pin a contract test per adapter: resume a session created on N-1.
 4. **OpenCode database:** an old service (2.0.25) and a new CLI (2.2.6) share `~/.local/share/opencode`. If the new version migrates the schema, the old process may fail or write the old shape, which is a reason to restart stale servers promptly. Check whether v2 guards against this.
 5. **OpenCode `/upgrade`:** does any version restart the background service itself?
-6. **agy:** does it have a resume flag?
+6. **agy:** does it have a resume flag? Yes: `--conversation <id>` (`-r`) in the TUI and `session/resume` over ACP (checked on 1.5.20).

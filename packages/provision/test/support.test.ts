@@ -68,7 +68,10 @@ test('support: OpenCode v1 is unsupported with upgrade remedies; newer than test
   assert.equal(newer?.support, 'untested');
   assert.match(newer?.reason ?? '', /newer than the versions bizzi was tested with/);
   assert.equal(assessSupport(oc, undefined)?.support, 'untested', 'unknown version is never refused');
-  assert.equal(assessSupport(recipes.require('agy'), '1.0.0'), undefined, 'no support block: not checked');
+  assert.equal(assessSupport(recipes.require('agy'), '1.5.0')?.support, 'unsupported');
+  assert.equal(assessSupport(recipes.require('agy'), '1.5.20')?.support, 'ok');
+  assert.equal(assessSupport(recipes.require('agy'), '1.6.0')?.support, 'untested');
+  assert.equal(assessSupport(recipes.require('node'), '24.0.0'), undefined, 'no support block: not checked');
   assert.equal(assessSupport(recipes.require('claude'), '1.0.128')?.support, 'unsupported');
   assert.equal(assessSupport(recipes.require('claude'), '2.1.311')?.support, 'ok');
   assert.equal(assessSupport(recipes.require('codex'), '0.167.0')?.support, 'ok');

@@ -96,7 +96,7 @@ export function mockPlan(agent: AgentKind, action: InstallAction, m: MachineInfo
             step('brew', 'Install with Homebrew', 'brew install antigravity-cli'),
             step('verify', 'Verify the binary', 'agy --version'),
           ],
-          ['agy runs in terminal mode only (no structured events yet).'],
+          ['Structured sessions run `agy acp`; terminal sessions run the agy TUI.'],
         );
       if (action === 'update') return plan('brew', [step('brew', 'Upgrade with Homebrew', 'brew upgrade antigravity-cli'), step('verify', 'Verify the binary', 'agy --version')]);
       return plan('brew', [step('brew', 'Uninstall with Homebrew', 'brew uninstall antigravity-cli')]);

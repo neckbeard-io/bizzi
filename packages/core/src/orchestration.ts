@@ -171,10 +171,13 @@ export const PERMISSION_LEVELS: Partial<Record<AgentKind, Record<string, number>
   claude: { plan: 0, default: 1, dontAsk: 1, acceptEdits: 2, bypassPermissions: 3 },
   codex: { 'read-only': 0, untrusted: 1, auto: 2, 'full-access': 3 },
   opencode: { plan: 0, build: 2 },
+  // agy's plan mode plans before acting but isn't read-only, so it ranks with default (asks per the
+  // user's agy permission settings); auto still asks before irreversible commands.
+  agy: { default: 1, plan: 1, 'accept-edits': 2, auto: 2 },
 };
 
 /** The mode an agent runs in when none is given. */
-export const DEFAULT_PERMISSION_MODE: Partial<Record<AgentKind, string>> = { claude: 'default', codex: 'auto', opencode: 'build' };
+export const DEFAULT_PERMISSION_MODE: Partial<Record<AgentKind, string>> = { claude: 'default', codex: 'auto', opencode: 'build', agy: 'default' };
 
 /** Level of a mode, or undefined when the agent or mode isn't known. */
 export function permissionLevel(agent: AgentKind, mode: string | undefined): number | undefined {
@@ -193,8 +196,8 @@ export interface ClampResult {
  * counts as level 1 (asks). With no mode requested, a helper of the parent's own agent starts in the
  * parent's mode (or the closest one at that level its adapter offers); another agent starts at its
  * default, capped. An unknown requested mode inherits the parent's. Agents without a known
- * permission model (agy, shell) run at their own defaults, which ask, so they are refused under a
- * read-only parent.
+ * permission model (shell) run at their own defaults, which ask, so they are refused under a
+ * read-only parent; so is agy, which has no read-only mode.
  */
 export function clampPermission(o: {
   parentAgent: AgentKind;

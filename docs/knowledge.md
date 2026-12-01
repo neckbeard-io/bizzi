@@ -9,7 +9,7 @@ Goal: a rule or memory saved once reaches every agent (Claude, Codex, OpenCode, 
 | Project instructions | `CLAUDE.md`; reads `AGENTS.md` when no `CLAUDE.md` exists (≥ 2.1.277, configurable) | `AGENTS.md` (+ nested, `AGENTS.override.md`) | `AGENTS.md` (falls back to `CLAUDE.md`) | `AGENTS.md` + `GEMINI.md`, `.agents/rules/` |
 | User instructions | `~/.claude/CLAUDE.md` | `~/.codex/AGENTS.md` | `~/.config/opencode/AGENTS.md` | `~/.gemini/GEMINI.md` |
 | Skills (`SKILL.md`) | `.claude/skills/`, `~/.claude/skills/` | `.agents/skills/`, `~/.agents/skills/` | `.opencode/skills/`, `.claude/skills/`, `.agents/skills/` | `.agents/skills/`, `~/.gemini/antigravity-cli/skills/` |
-| MCP servers | `.mcp.json`, `~/.claude.json`, SDK `mcpServers` | `config.toml` `[mcp_servers.*]` | `opencode.json` | `agy mcp add`, settings |
+| MCP servers | `.mcp.json`, `~/.claude.json`, SDK `mcpServers` | `config.toml` `[mcp_servers.*]` | `opencode.json` | `agy mcp add`, settings, ACP `mcpServers` |
 | Learned memory | auto-memory `~/.claude/projects/<repo>/memory/` (per repo, machine-local) | `~/.codex/memories/` (opt-in, machine-local) | none native | unclear |
 
 Instructions have converged on `AGENTS.md`, and skills mostly on `.agents/skills/`. **Memory and scoped rules haven't converged at all**, and nothing native shares them across agents or machines. That's bizzi's job.
@@ -122,11 +122,13 @@ bizzi never writes into native memory directories (that would loop).
 
 The adapter injects at launch; nothing is written to the repo:
 
-| | Claude (SDK) | Codex (app-server) | OpenCode (serve) | agy (PTY) |
+| | Claude (SDK) | Codex (app-server) | OpenCode (serve) | agy (ACP) |
 |---|---|---|---|---|
-| rules + memory digest | `systemPrompt.append` | per-session instructions config override | `instructions` → generated file | `.agents/rules/bizzi.md` (excluded file) |
-| bizzi-memory MCP | `mcpServers` | `-c mcp_servers.bizzi…` | config | `agy mcp add` (session-scoped if supported) |
+| rules + memory digest | `systemPrompt.append` | per-session instructions config override | `instructions` → generated file | `_meta.antigravity.systemPrompt.append` on `session/new` / `session/resume` |
+| bizzi-memory MCP | `mcpServers` | `-c mcp_servers.bizzi…` | config | ACP `mcpServers` (stdio; bizzi-agents over HTTP) |
 | skills (`.agents/skills`) | symlink into `.claude/skills/` (excluded) | native | native | native |
+
+agy in terminal mode (its TUI) gets neither: its launch flags take no instructions or MCP servers. Use a structured agy session when it should see bizzi's rules and tools.
 
 ### 4.2 Ambient mode (opt-in): agent sessions bizzi didn't start
 
@@ -290,7 +292,7 @@ Every node has its own knowledge store; the hub replicates it, so a global rule 
 1. Claude via the SDK: `systemPrompt.append` + injected MCP + skills symlink; what auto-memory files look like for the harvester.
 2. Codex: per-session instruction + MCP injection without touching `~/.codex` (`-c` overrides vs a `CODEX_HOME` overlay).
 3. Ambient MCP: does each agent spawn user-level MCP servers with the project cwd, or send MCP roots, so scope resolution works?
-4. agy: `.agents/rules/*.md` pickup; per-project MCP.
+4. agy: answered for structured sessions (2026-11-30): instructions through `_meta.antigravity.systemPrompt.append` and MCP through ACP `mcpServers`, both checked live (`smoke:live agy`). Open for terminal mode: `.agents/rules/*.md` pickup or `--settings`.
 5. Adoption: how often each agent calls `memory_search` / `memory_add` unprompted, and which tool-description wording works best.
 6. Claude Agent SDK: with `settingSources: ['user', 'project', 'local']`, does a session load the project `AGENTS.md` fallback (no `CLAUDE.md`) and nested `sub/AGENTS.md` on read? Codeword test, `BIZZI_LIVE=1`. **To verify:** the test is written (`live: AGENTS.md fallback without CLAUDE.md, root and nested` in `packages/adapter-claude/test/live.test.ts`, 2026-11-25) but not run yet. It logs `agents.md spike: {root, nested, …}`; record the answer and the Claude Code version here.
 7. OpenCode: does it expand `@path` imports in `~/.claude/CLAUDE.md` (e.g. `@RTK.md`) when it uses that file as its global fallback?
