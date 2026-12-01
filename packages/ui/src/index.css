@@ -498,3 +498,18 @@
     animation: none;
   }
 }
+
+/* Find in session (⌘F): every match in the rows in view, and the current one. A match that isn't on screen
+   as text (inside a tool input shown as JSON, say) outlines its row instead. */
+::highlight(bizzi-find) {
+  background-color: color-mix(in srgb, var(--warn) 30%, transparent);
+}
+::highlight(bizzi-find-current) {
+  background-color: var(--warn);
+  color: var(--background);
+}
+[data-find-current] {
+  outline: 2px solid var(--warn);
+  outline-offset: 2px;
+  border-radius: 8px;
+}

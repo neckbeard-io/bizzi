@@ -29,7 +29,7 @@ test('hotkeys: ⌘ on macOS, Ctrl elsewhere, exactly that modifier', () => {
 
 test('hotkeys: switched off per device; Ctrl+letter in a terminal stays with the shell (not ⌘)', () => {
   const prefs = readHotkeyPrefs({ newSession: false, junk: 1 });
-  assert.deepEqual(prefs, { newWorkspace: true, newSession: false, closeSession: true, groupByState: true });
+  assert.deepEqual(prefs, { newWorkspace: true, newSession: false, closeSession: true, groupByState: true, findInSession: true, quickSwitch: true });
   assert.equal(matchHotkey(key('t', { metaKey: true }), { mac: true, prefs }), null);
   assert.equal(matchHotkey(key('t', { ctrlKey: true }), { mac: false, prefs: on, inTerminal: true }), null);
   assert.equal(matchHotkey(key('w', { ctrlKey: true }), { mac: false, prefs: on, inTerminal: true }), null, 'Ctrl+W deletes a word in the shell');

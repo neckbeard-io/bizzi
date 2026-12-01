@@ -13,6 +13,7 @@ import { loadJson, saveJson } from '../lib/storage.ts';
 import { openAddWorkspace } from './addWorkspace.ts';
 import { showToast } from './contextMenu.ts';
 import { navigate } from './hooks.ts';
+import { quickSwitchStore, requestFind } from './find.ts';
 import { closeSessionFlow } from './sessionActions.ts';
 import { sidebarGroupStore } from './sidebar.ts';
 
@@ -154,16 +155,24 @@ export async function closeSessionHere(store: BizziStore, route: Route): Promise
   }
 }
 
+/** ⌘F: the open session's find bar; on a narrow window showing a side tab, the chat comes back first. */
+export function findHere(route: Route): void {
+  if (route.name !== 'session') return;
+  if (!requestFind({ sessionId: route.sessionId }) && route.tab !== 'chat') navigate({ name: 'session', sessionId: route.sessionId, tab: 'chat' }, { replace: true });
+}
+
 function run(id: HotkeyId, store: BizziStore, route: Route): void {
   if (id === 'newWorkspace') newWorkspaceHere(store, route);
   else if (id === 'newSession') newSessionHere(store, route);
   else if (id === 'groupByState') sidebarGroupStore.toggle();
+  else if (id === 'findInSession') findHere(route);
+  else if (id === 'quickSwitch') quickSwitchStore.toggle();
   else void closeSessionHere(store, route);
 }
 
 /**
  * The shell's listener: hotkeys switched on in Settings › Hotkeys, and desktop menu commands (always).
- * Capture phase, so editors and terminals that handle keys themselves don't swallow ⌘N / ⌘T / ⌘W / ⌘G first.
+ * Capture phase, so editors and terminals that handle keys themselves don't swallow ⌘N / ⌘T / ⌘W / ⌘G / ⌘F / ⌘K first.
  */
 export function useGlobalHotkeys(store: BizziStore, route: Route): void {
   const routeRef = useRef(route);
@@ -176,6 +185,8 @@ export function useGlobalHotkeys(store: BizziStore, route: Route): void {
       if (!id) return;
       // ⌘W off a session page in a browser tab: the browser's (close tab), not ours.
       if (id === 'closeSession' && routeRef.current.name !== 'session' && !inDesktop()) return;
+      // ⌘F off a session page: the browser's own find, where there is one.
+      if (id === 'findInSession' && routeRef.current.name !== 'session') return;
       // A dialog is open: leave it alone rather than stack another one on top.
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       e.preventDefault();

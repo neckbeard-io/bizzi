@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { SearchAddon } from '@xterm/addon-search';
 import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { themeStore, useThemeState } from '../../app/theme.ts';
 import { codeFontStack } from '../../lib/fonts.ts';
-import { xtermTheme } from '../../lib/theme/terminal.ts';
+import { searchDecorations, xtermTheme } from '../../lib/theme/terminal.ts';
+import { FindBar, statusText, useFindBarState } from './FindBar.tsx';
 
 function wantsWebgl(): boolean {
   if (new URLSearchParams(location.search).get('term') === 'webgl') return true;
@@ -52,6 +54,9 @@ export function TerminalView(props: { sessionId: string }): ReactNode {
   const exited = useBizzi((s) => s.timelines[sessionId]?.terminalExit ?? null);
   const status = useBizzi((s) => s.timelines[sessionId]?.status ?? s.sessions[sessionId]?.status);
   const [renderer, setRenderer] = useState<'webgl' | 'dom'>('dom');
+  const searchRef = useRef<SearchAddon | null>(null);
+  const find = useFindBarState(sessionId);
+  const [found, setFound] = useState<{ index: number; count: number }>({ index: -1, count: 0 });
 
   useEffect(() => {
     const host = hostRef.current;
@@ -63,12 +68,17 @@ export function TerminalView(props: { sessionId: string }): ReactNode {
       fontSize: 13,
       cursorBlink: true,
       scrollback: 10_000,
-      allowProposedApi: false,
+      // Find in the terminal (@xterm/addon-search) paints its matches with decorations, still a proposed API.
+      allowProposedApi: true,
       theme: xtermTheme(themeStore.get().resolved.terminal),
     });
     termRef.current = term;
     const fit = new FitAddon();
     term.loadAddon(fit);
+    const search = new SearchAddon();
+    term.loadAddon(search);
+    searchRef.current = search;
+    const onFound = search.onDidChangeResults(({ resultIndex, resultCount }) => setFound({ index: resultIndex, count: resultCount }));
     term.open(host);
     // Renderer: DOM by default. With @xterm/xterm 6.0.0 + @xterm/addon-webgl 0.19.0 in Electron 45 /
     // Chromium 156 (2x display) the WebGL glyph atlas rasterizes glyphs at roughly the canvas default
@@ -152,8 +162,10 @@ export function TerminalView(props: { sessionId: string }): ReactNode {
       unsubOut();
       onData.dispose();
       onResize.dispose();
+      onFound.dispose();
       term.dispose();
       termRef.current = null;
+      searchRef.current = null;
       fitRef.current = null;
     };
   }, [store, sessionId]);
@@ -178,8 +190,39 @@ export function TerminalView(props: { sessionId: string }): ReactNode {
     };
   }, [fontFamily]);
 
+  // ⌘F: find in the scrollback. Typing searches from the current match on (incremental); Enter / ⇧Enter step.
+  const { open: findOpen, query: findQuery } = find;
+  const decorations = searchDecorations(theme);
+  const searchOpts = { decorations, incremental: false };
+  useEffect(() => {
+    const search = searchRef.current;
+    if (!search) return;
+    if (!findOpen || !findQuery) {
+      search.clearDecorations();
+      setFound({ index: -1, count: 0 });
+      return;
+    }
+    search.findNext(findQuery, { ...searchOpts, incremental: true });
+  }, [findOpen, findQuery, decorations.activeMatchBackground, decorations.matchBackground]);
+  const closeFind = (): void => {
+    find.close();
+    find.setQuery('');
+    termRef.current?.focus();
+  };
+
   return (
     <div className="flex h-full flex-col bg-panel">
+      {findOpen ? (
+        <FindBar
+          query={findQuery}
+          onQuery={find.setQuery}
+          status={found.count > 0 && found.index < 0 ? `${found.count}+ matches` : statusText(found.index, found.count, findQuery)}
+          onNext={() => findQuery && searchRef.current?.findNext(findQuery, searchOpts)}
+          onPrev={() => findQuery && searchRef.current?.findPrevious(findQuery, searchOpts)}
+          onClose={closeFind}
+          inputRef={find.inputRef}
+        />
+      ) : null}
       <div ref={hostRef} className="term-host min-h-0 flex-1 overflow-hidden" style={{ background: theme.background }} />
       <div className="flex h-6 shrink-0 items-center gap-3 border-t border-border px-3 text-[11px] text-muted">
         <span>{renderer === 'webgl' ? 'WebGL renderer' : 'DOM renderer'}</span>
