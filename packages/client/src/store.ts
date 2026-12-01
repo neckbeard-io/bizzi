@@ -402,7 +402,7 @@ export class BizziStore {
 
   private maybeWatch(s: SessionInfo): void {
     // Waiting sessions (inbox details) and finished-but-unseen ones (the sidebar shows their final message).
-    const unseen = s.status === 'idle' && s.seenThrough !== undefined && s.lastSeq > s.seenThrough;
+    const unseen = s.status === 'idle' && s.seenThrough !== undefined && (s.doneSeq ?? s.lastSeq) > s.seenThrough;
     if (this.watchAttention && (ATTENTION.has(s.status) || unseen) && !this.opened.has(s.id)) {
       this.openSession(s.id).catch((e) => this.logger.log('warn', 'watch session failed', { sessionId: s.id, error: String(e) }));
     }

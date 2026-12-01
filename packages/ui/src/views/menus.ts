@@ -103,7 +103,7 @@ export function sessionMenu(store: BizziStore, s: SessionInfo, online: boolean):
   const offline = online ? {} : { hint: OFFLINE };
   const ended = s.status === 'ended';
   const canFork = (st.capabilities[s.id] ?? st.agents[s.machineId]?.find((a) => a.agent === s.agent)?.capabilities)?.fork ?? false;
-  const unread = s.lastSeq > (s.seenThrough ?? 0);
+  const unread = (s.doneSeq ?? s.lastSeq) > (s.seenThrough ?? 0);
   const items: MenuItem[] = [
     { label: 'Open', icon: s.mode === 'terminal' ? 'terminal' : 'chat', onSelect: () => navigate({ name: 'session', sessionId: s.id, tab: 'chat' }) },
     { label: 'Rename…', icon: 'edit', disabled: !online, ...offline, onSelect: () => openDialog({ kind: 'renameSession', sessionId: s.id }) },

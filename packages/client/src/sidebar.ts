@@ -62,14 +62,24 @@ export function sessionLastSeq(s: BizziState, sessionId: string): number {
 }
 
 /**
- * "Done, not yet seen" (spec §4): idle with events past `seenThrough`. Sessions without a `seenThrough`
- * (older servers) never count, so the sidebar doesn't light up every idle session.
+ * Seq of a session's latest finished turn: its own channel when watched, else the list's `doneSeq`. Older
+ * servers don't send `doneSeq`; for them any event counts, as before.
+ */
+export function sessionDoneSeq(s: BizziState, session: SessionInfo): number {
+  if (session.doneSeq === undefined) return sessionLastSeq(s, session.id);
+  return Math.max(session.doneSeq, s.timelines[session.id]?.doneSeq ?? 0);
+}
+
+/**
+ * "Done, not yet seen" (spec §4): idle with a turn finished past `seenThrough`. Events between turns (an agent
+ * restart, status or context reports) don't count. Sessions without a `seenThrough` (older servers) never
+ * count, so the sidebar doesn't light up every idle session.
  */
 export function isDoneUnseen(s: BizziState, session: SessionInfo): boolean {
   if (session.seenThrough === undefined) return false;
   const st = selectSessionStatus(s, session.id);
   if (st !== 'idle') return false;
-  return sessionLastSeq(s, session.id) > session.seenThrough;
+  return sessionDoneSeq(s, session) > session.seenThrough;
 }
 
 /**

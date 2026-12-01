@@ -217,6 +217,8 @@ export interface Timeline {
   order: readonly string[];
   items: Readonly<Record<string, TimelineItem>>;
   lastSeq: number;
+  /** Seq of the latest `turn.completed` seen on the channel (0 before one). */
+  doneSeq: number;
   /** Status derived from the session's own events (null until one is seen). */
   status: SessionStatus | null;
   statusReason?: string;
@@ -249,6 +251,7 @@ export function emptyTimeline(sessionId: string): Timeline {
     order: [],
     items: {},
     lastSeq: 0,
+    doneSeq: 0,
     status: null,
     prompt: null,
     info: {},
@@ -408,6 +411,7 @@ function applyEvent(d: Draft, ev: SessionEvent): void {
       if (ev.data.usage) tl.usage = { ...tl.usage, ...ev.data.usage };
       finalizeTurn(d, turnId, stopReason);
       if (tl.activeTurnId === turnId) tl.activeTurnId = null;
+      tl.doneSeq = ev.seq;
       tl.status = 'idle';
       tl.prompt = null;
       return;
