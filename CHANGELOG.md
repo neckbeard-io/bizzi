@@ -52,6 +52,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - When bizzi has to restart while an agent is mid-turn, the agent picks its work back up on its own once bizzi is back, instead of waiting for your next message. After three crashes in a row with no message from you it waits for you instead; a run of ordinary restarts (updates, local installs) gets ten.
 
 ### Fixed
+- The hub's Docker image (`bizzi-hub`) serves the web UI again: recent images were built without it, so opening the hub in a browser returned "not found".
 - The sidebar no longer marks a session as done when nothing new happened in it: an agent restarting or reporting status after you'd looked no longer brings the checkmark back, and a session you never sent a message in never gets one.
 - The empty part of usage and context meters stays visible when you hover the usage bar at the bottom of the window, instead of blending into the highlight.
 - Opening a session, new or not, puts the cursor straight in the message box on desktop, so you can start typing without clicking into it first. The same goes for the one-pane prompt.

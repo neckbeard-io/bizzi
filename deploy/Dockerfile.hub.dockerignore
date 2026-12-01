@@ -2,6 +2,7 @@
 *
 !package.json
 !package-lock.json
+!tsconfig.base.json
 !packages/
 !apps/
 apps/desktop
