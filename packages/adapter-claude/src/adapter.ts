@@ -279,6 +279,7 @@ export class ClaudeAdapter implements AgentAdapter {
       ...(sessionUuid ? { sessionId: sessionUuid } : {}),
       ...(opts.mcpServers && Object.keys(opts.mcpServers).length ? { mcpServers: toSdkMcpServers(opts.mcpServers) } : {}),
       ...this.#opts.sdkOptions,
+      hooks: mergeHooks(session.hooks, this.#opts.sdkOptions?.hooks),
     };
 
     const queryFn = this.#opts.queryFn ?? (await loadSdkQuery());
@@ -333,6 +334,15 @@ export function launchThrough(launcher: ProcessLauncher, cwd: string, onStderr: 
     child.on('error', () => {});
     return child;
   };
+}
+
+/** The session's own hooks plus any configured in `sdkOptions`, per event. */
+export function mergeHooks(own: Options['hooks'], extra: Options['hooks']): Options['hooks'] {
+  const out: NonNullable<Options['hooks']> = { ...own };
+  for (const [event, matchers] of Object.entries(extra ?? {}) as [keyof NonNullable<Options['hooks']>, NonNullable<Options['hooks']>[keyof NonNullable<Options['hooks']>]][]) {
+    out[event] = [...(out[event] ?? []), ...(matchers ?? [])];
+  }
+  return out;
 }
 
 /** An SDK model row as a ModelOption; the `default` row is the CLI's choice when no model is given. */

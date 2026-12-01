@@ -31,11 +31,15 @@ export function useAgentModels(machineId: string | null | undefined, agent: Agen
   return { models, loading: loading || (!!key && models === undefined), refresh: () => load(true) };
 }
 
-/** The agent's own default row ("default" in Claude Code, `isDefault` elsewhere), for the first option's label. */
+/**
+ * The model the agent's default row stands for ("default" in Claude Code, `isDefault` elsewhere), for the
+ * first option's label. Claude Code's row describes it as "Opus 5.5 · Best for everyday, complex tasks":
+ * only the name is kept.
+ */
 export function defaultModelHint(models: readonly ModelOption[] | undefined): string | undefined {
   const d = models?.find((m) => m.isDefault);
   if (!d) return undefined;
-  if (d.id === 'default') return d.description;
+  if (d.id === 'default') return d.description?.split(' · ')[0]?.trim() || undefined;
   return d.label ?? d.id;
 }
 
