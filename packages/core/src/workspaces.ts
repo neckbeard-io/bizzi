@@ -58,7 +58,7 @@ export class Workspaces {
    * workspace. With `container` the workspace is of kind 'container' (topology.md §7); a directory is one
    * workspace, so a container workspace of a directory that is already a host workspace is a conflict.
    */
-  async create(opts: { path: string; name?: string; create?: boolean; container?: WorkspaceContainer }): Promise<WorkspaceInfo> {
+  async create(opts: { path: string; name?: string; create?: boolean; container?: WorkspaceContainer; hidden?: boolean }): Promise<WorkspaceInfo> {
     const raw = expandHome(opts.path);
     if (!isAbsolute(raw)) throw new BizziError('bad_request', 'path must be absolute');
     const abs = resolve(raw);
@@ -77,6 +77,15 @@ export class Workspaces {
         workspaceId: existing.id,
       });
     }
+    if (existing?.hidden && !opts.hidden) {
+      // bizzi registered this directory for its own use (agent.login); the user adding it makes it theirs.
+      const { hidden: _, ...rest } = existing;
+      const next: WorkspaceInfo = { ...rest, name: opts.name?.trim() || basename(real) || real };
+      this.#store.putWorkspace(next);
+      this.#byId.set(next.id, next);
+      this.#bus.append(GLOBAL_CHANNEL, { type: 'workspace.updated', data: { workspace: next } });
+      return next;
+    }
     if (existing) return existing;
 
     const ws: WorkspaceInfo = {
@@ -88,6 +97,7 @@ export class Workspaces {
       createdAt: new Date().toISOString(),
     };
     if (opts.container) ws.container = opts.container;
+    if (opts.hidden) ws.hidden = true;
     this.#store.putWorkspace(ws);
     this.#byId.set(ws.id, ws);
     this.#bus.append(GLOBAL_CHANNEL, { type: 'workspace.created', data: { workspace: ws } });

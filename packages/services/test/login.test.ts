@@ -31,7 +31,7 @@ describe('login extension', () => {
       `echo "Open this URL to sign in:"\necho "${URL_}"\nsleep 0.2\necho "Enter code: WXYZ-1234"\nsleep 0.2\ntouch $STATE\nexit 0`,
     );
     const { session } = await h.call(ext, 'agent.login', { agent: 'claude' });
-    assert.deepEqual([session.agent, session.mode, session.title], ['claude', 'terminal', 'Log in to claude']);
+    assert.deepEqual([session.agent, session.mode, session.title, session.purpose], ['claude', 'terminal', 'Log in to claude', 'login']);
 
     const events = () => h.sessionEvents(session.id);
     await waitFor(() => events().some((e) => e.type === 'login.completed'), 'login.completed');
@@ -42,9 +42,10 @@ describe('login extension', () => {
     assert.deepEqual(pty.starts[0]!.command, [join(dir, 'login.sh')]);
     assert.equal(pty.starts[0]!.cwd, dir);
     const { workspaces } = await h.node.call('workspaces.list', {});
+    // Hidden: registered for the login only, so it doesn't show up as a workspace.
     assert.deepEqual(
-      workspaces.map((w) => [w.path, w.name]),
-      [[dir, 'Home']],
+      workspaces.map((w) => [w.path, w.name, w.hidden]),
+      [[dir, 'Home', true]],
     );
 
     const prompts = events()
@@ -62,11 +63,20 @@ describe('login extension', () => {
     const types = events().map((e) => e.type);
     assert.ok(types.indexOf('term.exited') < types.indexOf('login.completed'));
     assert.ok(existsSync(state));
+    // The finished login session is closed, so a keystroke can't rerun the command.
+    assert.equal((await h.node.call('session.get', { sessionId: session.id })).session.status, 'ended');
 
-    // A second login reuses the workspace.
-    await h.call(ext, 'agent.login', { agent: 'claude' });
+    // A second login reuses the workspace and removes the finished login session.
+    const second = await h.call(ext, 'agent.login', { agent: 'claude' });
     assert.equal((await h.node.call('workspaces.list', {})).workspaces.length, 1);
     await waitFor(() => pty.starts.length === 2, 'second login start');
+    const ids = (await h.node.call('sessions.list', {})).sessions.map((s) => s.id);
+    assert.deepEqual(ids, [second.session.id]);
+
+    // Adding the hidden directory as a workspace makes it a regular one.
+    const { workspace } = await h.node.call('workspace.create', { path: dir });
+    assert.deepEqual([workspace.name, workspace.hidden], [dir.split('/').at(-1), undefined]);
+    assert.equal((await h.node.call('workspaces.list', {})).workspaces.length, 1);
   });
 
   it('reports a failed device-code login', async () => {

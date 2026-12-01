@@ -93,8 +93,22 @@ export function createLoginExtension(opts: LoginOptions = {}): LoginExtension {
     const { workspaces } = await ctx.node.call('workspaces.list', {});
     const existing = workspaces.find((w) => w.path === path);
     if (existing) return existing.id;
-    const { workspace } = await ctx.node.call('workspace.create', { path, name: 'Home' });
+    // Hidden: the login only needs a directory to run in; it shouldn't add a workspace to the sidebar.
+    const { workspace } = await ctx.node.call('workspace.create', { path, name: 'Home', hidden: true });
     return workspace.id;
+  }
+
+  /** Remove earlier login sessions that have finished, so they don't pile up out of sight. */
+  async function pruneFinished(ctx: ExtensionContext): Promise<void> {
+    try {
+      const { sessions } = await ctx.node.call('sessions.list', {});
+      for (const s of sessions) {
+        if (s.purpose !== 'login' || (s.status !== 'ended' && s.status !== 'failed')) continue;
+        await ctx.node.call('session.delete', { sessionId: s.id }).catch(() => {});
+      }
+    } catch (err) {
+      ctx.logger.log('debug', 'pruning old login sessions failed', { err: String(err) });
+    }
   }
 
   function watch(session: SessionInfo, agent: AgentKind, mode: LoginMode, cmd: LoginCommand, cols: number, ctx: ExtensionContext): void {
@@ -185,6 +199,14 @@ export function createLoginExtension(opts: LoginOptions = {}): LoginExtension {
         }
         ctx.emitSession(session.id, { type: 'login.completed', data: { ok, ...(account ? { account } : {}), message } });
         log.log(ok ? 'info' : 'warn', 'login finished', { ok, mode, account });
+        // The login session has served its purpose: close it, so a keystroke doesn't rerun the command.
+        if (exit) {
+          try {
+            await ctx.node.call('session.stop', { sessionId: session.id });
+          } catch (err) {
+            log.log('debug', 'closing login session failed', { err: String(err) });
+          }
+        }
         try {
           await ctx.node.call('agents.list', { refresh: true });
         } catch (err) {
@@ -232,6 +254,7 @@ export function createLoginExtension(opts: LoginOptions = {}): LoginExtension {
         if (!spec) throw new BizziError('unsupported', `${agent} has no login recipe`);
         const cmd = loginCommand(agent, spec, mode);
         const argv = resolveArgv(cmd.argv);
+        await pruneFinished(ctx);
         const workspaceId = optString(p, 'workspaceId') || (await loginWorkspace(ctx));
         const cols = optInt(p, 'cols', 20, 1000) ?? DEFAULT_COLS;
         const rows = optInt(p, 'rows', 5, 1000) ?? DEFAULT_ROWS;
@@ -240,6 +263,7 @@ export function createLoginExtension(opts: LoginOptions = {}): LoginExtension {
           agent,
           mode: 'terminal',
           title: `Log in to ${agent}`,
+          purpose: 'login',
           command: argv,
           cols,
           rows,

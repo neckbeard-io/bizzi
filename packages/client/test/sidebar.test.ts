@@ -50,6 +50,7 @@ function state(sessions: SessionInfo[], over: Partial<BizziState> = {}): BizziSt
     machineErrors: {},
     workspaces: { w1: ws('w1') },
     sessions: Object.fromEntries(sessions.map((s) => [s.id, s])),
+    loginSessions: {},
     sessionsLoaded: true,
     capabilities: {},
     timelines: {},

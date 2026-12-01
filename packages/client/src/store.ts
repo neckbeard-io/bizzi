@@ -97,6 +97,8 @@ export interface BizziState {
   /** null until loaded. */
   workspaces: Readonly<Record<string, WorkspaceInfo>> | null;
   sessions: Readonly<Record<string, SessionInfo>>;
+  /** `agent.login` sessions, kept apart from `sessions` so no list shows them (LoginView reads them here). */
+  loginSessions: Readonly<Record<string, SessionInfo>>;
   sessionsLoaded: boolean;
   /** Per session, from `session.get`. */
   capabilities: Readonly<Record<string, AgentCapabilities>>;
@@ -307,6 +309,7 @@ export class BizziStore {
       machineErrors: {},
       workspaces: null,
       sessions: {},
+      loginSessions: {},
       sessionsLoaded: false,
       capabilities: {},
       timelines: {},
@@ -418,8 +421,22 @@ export class BizziStore {
   }
 
   private upsertSession(s: SessionInfo): void {
+    if (s.purpose === 'login') {
+      this.patch({ loginSessions: { ...this.state.loginSessions, [s.id]: s } });
+      return;
+    }
     this.patch({ sessions: { ...this.state.sessions, [s.id]: keepSeen(this.state.sessions[s.id], s) } });
     this.maybeWatch(s);
+  }
+
+  /** Add or replace a workspace; hidden ones (bizzi's own, `WorkspaceInfo.hidden`) stay out of the list. */
+  private putWorkspace(w: WorkspaceInfo): void {
+    const cur = this.state.workspaces;
+    if (w.hidden) {
+      if (cur && w.id in cur) this.patch({ workspaces: withoutKey(cur, w.id) });
+      return;
+    }
+    this.patch({ workspaces: { ...cur, [w.id]: w } });
   }
 
   private maybeWatch(s: SessionInfo): void {
@@ -641,7 +658,7 @@ export class BizziStore {
       }
       case 'workspace.created':
       case 'workspace.updated':
-        this.patch({ workspaces: { ...this.state.workspaces, [ev.data.workspace.id]: ev.data.workspace } });
+        this.putWorkspace(ev.data.workspace);
         return;
       case 'workspace.removed': {
         if (!this.state.workspaces) return;
@@ -927,7 +944,7 @@ export class BizziStore {
     const rec: Record<string, WorkspaceInfo> = {};
     // Replace only this machine's workspaces.
     for (const w of Object.values(this.state.workspaces ?? {})) if (t.machineId && w.machineId !== t.machineId) rec[w.id] = w;
-    for (const w of workspaces) rec[w.id] = w;
+    for (const w of workspaces) if (!w.hidden) rec[w.id] = w;
     this.patch({ workspaces: rec });
   }
 
@@ -940,9 +957,11 @@ export class BizziStore {
       const replaced = opts.workspaceId ? s.workspaceId === opts.workspaceId : !t.machineId || s.machineId === t.machineId;
       if (!replaced) rec[s.id] = s;
     }
-    for (const s of sessions) rec[s.id] = keepSeen(this.state.sessions[s.id], s);
-    this.patch({ sessions: rec });
-    for (const s of sessions) this.maybeWatch(s);
+    const listed = sessions.filter((s) => s.purpose !== 'login');
+    for (const s of listed) rec[s.id] = keepSeen(this.state.sessions[s.id], s);
+    const logins = sessions.filter((s) => s.purpose === 'login');
+    this.patch(logins.length > 0 ? { sessions: rec, loginSessions: { ...this.state.loginSessions, ...Object.fromEntries(logins.map((s) => [s.id, s])) } } : { sessions: rec });
+    for (const s of listed) this.maybeWatch(s);
   }
 
   /** Per-login usage; servers without `usage.list` leave `usageState` 'unsupported' (accounts may still come as events). */
@@ -1029,7 +1048,7 @@ export class BizziStore {
 
   async createWorkspace(params: MethodParams<'workspace.create'>): Promise<WorkspaceInfo> {
     const { workspace } = await this.client.request('workspace.create', { ...this.target(params.machineId), ...params });
-    this.patch({ workspaces: { ...this.state.workspaces, [workspace.id]: workspace } });
+    this.putWorkspace(workspace);
     return workspace;
   }
 
@@ -1057,14 +1076,14 @@ export class BizziStore {
   /** Rename a workspace or set its identity color and icon (spec §11.1; `''` clears); `workspace.updated` follows. */
   async setWorkspace(params: MethodParams<'workspace.set'>): Promise<WorkspaceInfo> {
     const { workspace } = await this.client.request('workspace.set', params);
-    this.patch({ workspaces: { ...this.state.workspaces, [workspace.id]: workspace } });
+    this.putWorkspace(workspace);
     return workspace;
   }
 
   /** `git worktree add` + a workspace of kind 'worktree' under the repo workspace. */
   async createWorktree(params: MethodParams<'worktree.create'>): Promise<WorkspaceInfo> {
     const { workspace } = await this.client.request('worktree.create', params);
-    this.patch({ workspaces: { ...this.state.workspaces, [workspace.id]: workspace } });
+    this.putWorkspace(workspace);
     return workspace;
   }
 
@@ -1116,9 +1135,10 @@ export class BizziStore {
     this.client.resetChannel(sessionChannel(sessionId));
     this.terminal.clear(sessionId);
     const s = this.state;
-    if (!(sessionId in s.sessions) && !(sessionId in s.timelines)) return;
+    if (!(sessionId in s.sessions) && !(sessionId in s.timelines) && !(sessionId in s.loginSessions)) return;
     this.patch({
       sessions: withoutKey(s.sessions, sessionId),
+      loginSessions: withoutKey(s.loginSessions, sessionId),
       timelines: withoutKey(s.timelines, sessionId),
       capabilities: withoutKey(s.capabilities, sessionId),
     });
@@ -1140,7 +1160,7 @@ export class BizziStore {
         this.upsertSession(session);
         return session;
       });
-      const info = this.state.sessions[sessionId] ?? (await get);
+      const info = this.state.sessions[sessionId] ?? this.state.loginSessions[sessionId] ?? (await get);
       const fresh = this.client.lastSeq(ch) === 0 && !this.client.isSubscribed(ch);
       const sub = info.mode === 'terminal' && fresh ? this.lateJoinTerminal(sessionId) : this.client.subscribe(ch);
       await Promise.all([sub, get]);

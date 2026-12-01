@@ -1,5 +1,5 @@
 // What the mock feature modules (knowledge, provisioning) may use from the MockCore.
-import type { AgentKind, GlobalEventBody, MachineInfo, SessionEventBody, SessionInfo, SessionMode, SessionStatus, WorkspaceInfo } from '@bizzi/protocol';
+import type { AgentKind, GlobalEventBody, MachineInfo, SessionEventBody, SessionInfo, SessionMode, SessionPurpose, SessionStatus, WorkspaceInfo } from '@bizzi/protocol';
 
 export interface MockHost {
   /** Delay multiplier (0 in tests). */
@@ -15,7 +15,7 @@ export interface MockHost {
   machines(): MachineInfo[];
   workspaces(): WorkspaceInfo[];
   sessions(): SessionInfo[];
-  createSession(init: { id?: string; machineId: string; workspaceId: string; agent: AgentKind; mode: SessionMode; title: string; status?: SessionStatus }): SessionInfo;
+  createSession(init: { id?: string; machineId: string; workspaceId: string; agent: AgentKind; mode: SessionMode; title: string; status?: SessionStatus; purpose?: SessionPurpose }): SessionInfo;
   setSessionStatus(sessionId: string, status: SessionStatus): void;
   /** Write text to a terminal session (as term.output). */
   termWrite(sessionId: string, text: string): void;

@@ -200,6 +200,7 @@ function state(sessions: SessionInfo[], over: Partial<BizziState> = {}): BizziSt
       wb: ws('wb', { kind: 'worktree', parentWorkspaceId: 'w1', branch: 'main-fanout-2-codex' }),
     },
     sessions: Object.fromEntries(sessions.map((s) => [s.id, s])),
+    loginSessions: {},
     sessionsLoaded: true,
     capabilities: {},
     timelines: {},

@@ -234,6 +234,11 @@ export interface WorkspaceInfo {
   color?: LabelColor;
   /** User-chosen icon in place of the name's first letter: one or two characters or an emoji (`isLabelIcon`). */
   icon?: string;
+  /**
+   * Registered by bizzi for its own use (the home directory `agent.login` runs in), not added by the user.
+   * Lists leave it out; adding the same path with `workspace.create` makes it a regular workspace.
+   */
+  hidden?: boolean;
 }
 
 /**
@@ -267,6 +272,9 @@ export interface ImportedHistoryItem {
   toolKind?: ToolKind;
 }
 
+/** What a session is for when it isn't a conversation you started: 'login' = an `agent.login` flow. */
+export type SessionPurpose = 'login';
+
 export interface SessionInfo {
   id: string;
   machineId: string;
@@ -299,6 +307,8 @@ export interface SessionInfo {
   budget?: SessionBudget;
   /** Fan-out group (spec §12): sessions you started together on the same task share this id. */
   group?: string;
+  /** Set for sessions bizzi runs for its own flows (`agent.login`): lists leave them out; their own page shows them. */
+  purpose?: SessionPurpose;
   /** Highest seq viewed on any device (spec §4); "done, not yet seen" = idle with doneSeq > seenThrough. */
   seenThrough?: number;
   /**
