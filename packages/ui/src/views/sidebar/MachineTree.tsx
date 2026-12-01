@@ -20,7 +20,7 @@ import {
 import type { ContextView, SessionBreakdownLine, WorkspaceRowModel } from '@bizzi/client';
 import type { MachineInfo } from '@bizzi/protocol';
 import { openAddWorkspace } from '../../app/addWorkspace.ts';
-import { contextMenuHandler, menuButtonHandler } from '../../app/contextMenu.ts';
+import { contextMenuHandler } from '../../app/contextMenu.ts';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { isMac, startDefaultSession } from '../../app/hotkeys.ts';
 import { navigate, useAge, useLongPress, useMediaQuery } from '../../app/hooks.ts';
@@ -33,12 +33,11 @@ import { formatAgeShort, formatRelative, keepAwakeSummary } from '../../lib/form
 import { HOTKEYS, hotkeyLabel } from '../../lib/hotkeys.ts';
 import { LABEL_COLOR_NAME, labelVar, machineTagsLabel } from '../../lib/labels.ts';
 import { routeHref } from '../../lib/router.ts';
-import { AGENT_LABEL, MARK_LABEL, MARK_TEXT, aheadBehind, pendingUpdatesLabel, visibleMarks } from '../../lib/states.ts';
+import { AGENT_LABEL, MARK_LABEL, MARK_TEXT, pendingUpdatesLabel, visibleMarks } from '../../lib/states.ts';
 import { MAX_NEST_INDENT, groupWorkspaces, layoutSessionTree, readCollapsed } from '../../lib/sidebarTree.ts';
 import type { WorkspaceGroup } from '../../lib/sidebarTree.ts';
 import { loadJson, saveJson } from '../../lib/storage.ts';
 import { machineMenu, sessionMenu, workspaceMenu } from '../menus.ts';
-import { removeWorkspaceFlow } from '../workspaces/WorkspaceDialogs.tsx';
 
 type Variant = 'desktop' | 'phone';
 
@@ -271,10 +270,9 @@ function WorkspaceNode(props: {
   // its parent, not under the worktree).
   const lines = useBizzi((s) => selectWorkspaceBreakdown(s, w.id), breakdownEqual);
   // Worktrees get a node only for sessions started there; ones only helpers use are shown on the helpers' rows,
-  // and unused ones (leftovers) are summed up in one muted line.
+  // and unused ones (leftovers) stay off the tree (the workspace's page lists every worktree).
   const uses = useBizzi((s) => group.worktrees.map((t) => selectWorktreeUse(s, t.id)), shallowEqual);
   const shownWorktrees = group.worktrees.filter((t, i) => uses[i] === 'sessions' || t.id === props.activeWorkspaceId);
-  const idleWorktrees = group.worktrees.filter((t, i) => uses[i] === 'empty' && t.id !== props.activeWorkspaceId);
   const git = useBizzi((s) => s.gitStatus[w.id] ?? null);
   const iconsFit = useMediaQuery('(min-width: 1024px)');
   const phone = variant === 'phone';
@@ -282,13 +280,13 @@ function WorkspaceNode(props: {
   const [sheet, setSheet] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ref = useRef<HTMLDivElement>(null);
-  const hasChildren = lines.length > 0 || shownWorktrees.length > 0 || idleWorktrees.length > 0;
+  const hasChildren = lines.length > 0 || shownWorktrees.length > 0;
   const open = hasChildren && !folded[w.id];
   const longPress = useLongPress(() => {
     if (!open) setSheet(true);
   });
 
-  // Repo state for the row (branch, dirty) and the line under it (ahead/behind); refreshed while mounted.
+  // Repo state for the row (branch, dirty); refreshed while mounted.
   useEffect(() => {
     if (!online || w.kind === 'dir') return;
     const load = (): void => void store.loadGitStatus(w.id).catch(() => {});
@@ -305,7 +303,6 @@ function WorkspaceNode(props: {
   );
 
   const branch = git?.branch ?? w.branch;
-  const ab = git ? aheadBehind(git.ahead, git.behind) : '';
   // Folded rows summarize their sessions: marks, the urgent line and the hover breakdown.
   const onEnter = (): void => {
     if (phone || open || row.marks.length === 0) return;
@@ -400,7 +397,6 @@ function WorkspaceNode(props: {
           </span>
         </a>
       ) : null}
-      {!phone && ab ? <div data-fit-ignore className="h-5 truncate pl-10 font-mono text-[11px] leading-5 text-muted">{ab}</div> : null}
       {open ? (
         // The guide line runs down from the chevron; sessions first, then the repo's worktrees.
         <div className={cx('flex flex-col border-l border-sidebar-border', phone ? 'ml-3.5 pl-1' : 'ml-[9px] pl-0.5')}>
@@ -433,7 +429,7 @@ function WorkspaceNode(props: {
               )}
             </div>
           ) : null}
-          {shownWorktrees.length > 0 || idleWorktrees.length > 0 ? (
+          {shownWorktrees.length > 0 ? (
             // A heading of its own, so worktrees don't read as children of the session row above them.
             <div data-fit-ignore className={cx('mt-2 flex items-center gap-1 pl-1.5 text-[10px] font-semibold tracking-wider text-muted uppercase', phone ? 'h-7' : 'h-5')}>
               <Icon name="branch" size={10} />
@@ -453,29 +449,6 @@ function WorkspaceNode(props: {
               nest={nest}
             />
           ))}
-          {idleWorktrees.length > 0 ? (
-            <button
-              type="button"
-              data-fit-ignore
-              className={cx('flex items-center gap-1 rounded-md pr-2 pl-1.5 text-left text-[11px] text-muted hover:text-fg', phone ? 'min-h-11 active:bg-panel-2' : `h-6 ${ROW_HOVER}`)}
-              title={`Worktrees with no sessions: ${idleWorktrees.map((t) => t.branch ?? t.name).join(', ')}. Click to remove them.`}
-              onClick={menuButtonHandler(
-                () =>
-                  idleWorktrees.map((t) => ({
-                    label: `Remove ${t.branch ?? t.name}…`,
-                    icon: 'trash' as const,
-                    danger: true,
-                    disabled: !online,
-                    onSelect: async () => {
-                      await removeWorkspaceFlow(store, t);
-                    },
-                  })),
-                'Unused worktrees',
-              )}
-            >
-              {idleWorktrees.length} unused worktree{idleWorktrees.length === 1 ? '' : 's'}
-            </button>
-          ) : null}
         </div>
       ) : null}
       {hover ? <BreakdownPopover workspaceId={w.id} rect={hover} /> : null}
