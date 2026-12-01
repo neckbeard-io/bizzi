@@ -157,6 +157,8 @@ Navigation follows the model: **machine → workspace → session**. The project
 
 Closing is not deleting: an ended session keeps its history, and `session.reopen` makes it `idle` again, so its next message starts the agent and resumes the conversation when the agent can (a terminal session starts again on its next keystroke). Helpers that ended with it stay ended. `session.delete` removes a session and its events for good.
 
+**Resuming the agent's own conversations.** `sessions.native { workspaceId, agent? }` lists the conversations an agent recorded in a workspace's folder, newest first, including ones started outside bizzi: Claude Code transcripts (`<config>/projects/<dir>/<id>.jsonl`, read directly) and Codex threads (`thread/list` filtered by `cwd`). Each one has the agent's ref, its title, its first prompt and the bizzi session that already resumes it, if any. `session.create { resumeRef }` opens one. Before the agent starts, the core reads the conversation's earlier history (`readNativeHistory`: prompts, replies, one line per tool call, the last 500 entries) and appends it as one `history.imported` event. It is for display only: it adds no turns, status or usage. Container workspaces have none, because their agents keep their records inside the container. Agents use the same thing through `native_sessions_list` and `session_start { resume }`.
+
 ## 5. Protocols
 
 Two protocols (client↔hub/node, node↔hub), one shared schema package, JSON envelopes over WebSocket (or in-process), versioned `bizzi/1`. Transport rationale: tech-choices D1.
@@ -182,7 +184,7 @@ Two protocols (client↔hub/node, node↔hub), one shared schema package, JSON e
 | Machines | `machines.list`, `machine.get`, `machine.pair`, `machine.rename`, `machine.set` (tags, description) |
 | Provisioning | `agents.list { machineId }`, `agent.install`, `agent.update`, `agent.uninstall`, `agent.login` (opens a login PTY, §7), `agent.logout`, `agent.probe` |
 | Workspaces | `workspaces.list { machineId }`, `workspace.create` (clone / new dir / adopt existing path), `workspace.linkProject`, `fs.list/read/write`, `git.status/diff/commit/push`, `worktree.*`; workspace picker: `fs.browse { machineId, path?, showHidden? }` (directories only), `fs.complete { machineId, prefix }` (shell-like directory completion, `~` expanded), `fs.suggest { machineId }` (home, source roots, recent parents, repos not yet added) |
-| Sessions | `session.create { workspaceId, agent, mode }`, `send`, `steer`, `interrupt`, `stop`, `fork`, `resume`, `set` (model/effort/mode) |
+| Sessions | `session.create { workspaceId, agent, mode, resumeRef? }`, `sessions.native`, `send`, `steer`, `interrupt`, `stop`, `fork`, `resume`, `set` (model/effort/mode) |
 | Approvals | `approval.respond { approvalId, decision: allow\|allow_always\|deny, message?, editedInput? }` |
 | Terminal | `term.open`, `input`, `resize`, `close` |
 | Knowledge | `knowledge.list/search/add/update/forget`, `knowledge.suggestions` + `accept/reject`, `knowledge.policy.get/set`, `knowledge.sync` |

@@ -116,6 +116,15 @@
         "$ref": "#/$defs/result:worktree.remove"
       }
     },
+    "sessions.native": {
+      "description": "The agent's own conversations in the workspace's directory that `session.create` can resume (`resumeRef`), newest first, including ones started outside bizzi. `agent`: only that agent's.",
+      "params": {
+        "$ref": "#/$defs/params:sessions.native"
+      },
+      "result": {
+        "$ref": "#/$defs/result:sessions.native"
+      }
+    },
     "sessions.list": {
       "description": "`spawnedBy`: only that parent's helpers.",
       "params": {
@@ -1037,6 +1046,12 @@
         "description": "`session.clear` started a fresh conversation; `previousRef` is the agent session it left.",
         "data": {
           "$ref": "#/$defs/session:context.cleared"
+        }
+      },
+      "history.imported": {
+        "description": "The conversation's history from before bizzi resumed it (`session.create` with `resumeRef`), read from the agent's own records. Display only: it doesn't affect status, turns or usage. `omitted`: how many earlier entries were left out to keep it small.",
+        "data": {
+          "$ref": "#/$defs/session:history.imported"
         }
       },
       "account.usage": {
@@ -2899,6 +2914,10 @@
         },
         "title": {
           "type": "string"
+        },
+        "resumeRef": {
+          "description": "Resume this agent-native session (`NativeSession.ref`) instead of starting fresh.",
+          "type": "string"
         }
       },
       "required": [
@@ -3042,6 +3061,39 @@
       "required": [
         "hits",
         "fullText"
+      ]
+    },
+    "ImportedHistoryItem": {
+      "description": "One entry of a conversation's history from before bizzi resumed it (`history.imported`).",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "user",
+            "assistant",
+            "tool"
+          ]
+        },
+        "text": {
+          "description": "user/assistant: the message text (may be cut short). tool: a one-line summary, e.g. the command.",
+          "type": "string"
+        },
+        "at": {
+          "description": "ISO time, when the agent recorded one.",
+          "type": "string"
+        },
+        "name": {
+          "description": "tool only: the native tool name and its kind.",
+          "type": "string"
+        },
+        "toolKind": {
+          "$ref": "#/$defs/ToolKind"
+        }
+      },
+      "required": [
+        "kind",
+        "text"
       ]
     },
     "InputBlock": {
@@ -3824,6 +3876,7 @@
         "workspace.remove",
         "worktree.create",
         "worktree.remove",
+        "sessions.native",
         "sessions.list",
         "session.get",
         "session.create",
@@ -3947,6 +4000,43 @@
       },
       "required": [
         "id"
+      ]
+    },
+    "NativeSession": {
+      "description": "A conversation the agent keeps on its own (a Claude Code transcript, a Codex thread) in a workspace's directory, which `session.create` can resume with `resumeRef` (`sessions.native`).",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentKind"
+        },
+        "ref": {
+          "description": "The agent's own id: pass it as `session.create` `resumeRef`.",
+          "type": "string"
+        },
+        "title": {
+          "description": "The agent's title or summary for it, when it has one.",
+          "type": "string"
+        },
+        "preview": {
+          "description": "The first thing the user asked, trimmed.",
+          "type": "string"
+        },
+        "startedAt": {
+          "description": "ISO times.",
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "The bizzi session that already resumes it, if any.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "ref",
+        "updatedAt"
       ]
     },
     "NodeCaller": {
@@ -4682,6 +4772,25 @@
             },
             "params": {
               "$ref": "#/$defs/params:worktree.remove"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "sessions.native"
+            },
+            "params": {
+              "$ref": "#/$defs/params:sessions.native"
             }
           }
         },
@@ -7435,6 +7544,21 @@
           ],
           "properties": {
             "type": {
+              "const": "history.imported"
+            },
+            "data": {
+              "$ref": "#/$defs/session:history.imported"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "data"
+          ],
+          "properties": {
+            "type": {
               "const": "account.usage"
             },
             "data": {
@@ -7621,6 +7745,7 @@
         "context.compacted",
         "background.updated",
         "context.cleared",
+        "history.imported",
         "account.usage",
         "session.restarting",
         "session.restarted",
@@ -10345,6 +10470,23 @@
         }
       ]
     },
+    "params:sessions.native": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        },
+        "agent": {
+          "$ref": "#/$defs/AgentKind"
+        },
+        "limit": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "workspaceId"
+      ]
+    },
     "params:subscribe": {
       "type": "object",
       "properties": {
@@ -11555,6 +11697,20 @@
         "sessions"
       ]
     },
+    "result:sessions.native": {
+      "type": "object",
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NativeSession"
+          }
+        }
+      },
+      "required": [
+        "sessions"
+      ]
+    },
     "result:subscribe": {
       "type": "object",
       "properties": {
@@ -11828,6 +11984,31 @@
       "required": [
         "path",
         "change"
+      ]
+    },
+    "session:history.imported": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentKind"
+        },
+        "ref": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImportedHistoryItem"
+          }
+        },
+        "omitted": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "agent",
+        "ref",
+        "items"
       ]
     },
     "session:login.completed": {

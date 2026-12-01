@@ -105,7 +105,7 @@ test('bizzi-agents MCP: Claude asks Codex to review in a worktree, waits, reads 
   const { session: parent, workspace, client } = await parentWithClient(t, h, { permissionMode: 'acceptEdits' });
 
   const tools = (await client.listTools()).tools.map((x) => x.name).sort();
-  assert.deepEqual(tools, ['machines_list', 'session_answer', 'session_interrupt', 'session_peek', 'session_read', 'session_send', 'session_start', 'session_stop', 'session_wait', 'sessions_list', 'sessions_overview']);
+  assert.deepEqual(tools, ['machines_list', 'native_sessions_list', 'session_answer', 'session_interrupt', 'session_peek', 'session_read', 'session_send', 'session_start', 'session_stop', 'session_wait', 'sessions_list', 'sessions_overview']);
 
   const started = await call(client, 'session_start', {
     agent: 'codex',

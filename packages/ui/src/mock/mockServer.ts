@@ -11,12 +11,14 @@ import type {
   DeviceKind,
   Ed25519PublicJwk,
   GlobalEventBody,
+  ImportedHistoryItem,
   InputBlock,
   KeepAwakeSettings,
   KeepAwakeState,
   MachineInfo,
   MachineRole,
   MethodName,
+  NativeSession,
   PlanItem,
   QuestionAnswers,
   RequestMsg,
@@ -622,6 +624,16 @@ export class MockCore implements MockHost {
         this.emit(GLOBAL_CHANNEL, { type: 'workspace.removed', data: { workspaceId: w.id } });
         return {};
       }
+      case 'sessions.native': {
+        const ws = this.workspaceMap.get(String(p.workspaceId));
+        if (!ws) throw new BizziError('not_found', 'no such workspace');
+        const byRef = new Map(this.sessions().filter((x) => x.agentSessionRef).map((x) => [`${x.agent}:${x.agentSessionRef}`, x.id]));
+        const list = MOCK_NATIVE.filter((n) => p.agent === undefined || n.agent === p.agent).map((n) => {
+          const known = byRef.get(`${n.agent}:${n.ref}`);
+          return known ? { ...n, sessionId: known } : { ...n };
+        });
+        return { sessions: list };
+      }
       case 'sessions.list': {
         const m = this.targetMachine(p.machineId);
         let all = this.sessions()
@@ -673,7 +685,13 @@ export class MockCore implements MockHost {
         if (typeof p.permissionMode === 'string' && p.permissionMode) s.permissionMode = p.permissionMode;
         if (typeof p.effort === 'string' && p.effort) s.effort = p.effort;
         if (typeof p.group === 'string' && p.group) s.group = p.group;
+        if (typeof p.resumeRef === 'string' && p.resumeRef) s.agentSessionRef = p.resumeRef;
         this.sessionMap.set(s.id, s);
+        const resumed = s.agentSessionRef ? MOCK_NATIVE.find((n) => n.agent === agent && n.ref === s.agentSessionRef) : undefined;
+        if (resumed) {
+          // Like the core: the conversation's earlier history comes first (`history.imported`).
+          this.emitS(s.id, { type: 'history.imported', data: { agent, ref: resumed.ref, items: mockHistory(resumed.preview ?? ''), omitted: 12 } });
+        }
         this.emit(GLOBAL_CHANNEL, { type: 'session.created', data: { session: { ...s } } });
         if (mode === 'terminal') {
           this.emitS(s.id, { type: 'term.output', data: { dataBase64: stringToBase64(`bizzi mock terminal (${agent}) in ${ws.path}\r\n`) } });
@@ -1276,4 +1294,44 @@ export function createMockHubFetch(core: MockCore): FetchLike {
       return reply(err.code === 'unauthorized' ? 401 : 400, { error: err });
     }
   };
+}
+
+/** Conversations the mock's agents "recorded" in every workspace (`sessions.native`). */
+const MOCK_NATIVE: NativeSession[] = [
+  {
+    agent: 'claude',
+    ref: '0b6d2c1e-7f4a-4c55-9d1e-2a9f3b6c8e01',
+    title: 'Flaky checkout test on CI',
+    preview: 'the checkout test fails about one run in five on CI but never locally, can you find out why?',
+    startedAt: new Date(Date.now() - 26 * 3600_000).toISOString(),
+    updatedAt: new Date(Date.now() - 3 * 3600_000).toISOString(),
+  },
+  {
+    agent: 'codex',
+    ref: '01a22f51-4ae0-7be0-b5a3-042ad4c75aea',
+    preview: 'Review the payment retry logic and list anything that could double-charge',
+    startedAt: new Date(Date.now() - 4 * 86400_000).toISOString(),
+    updatedAt: new Date(Date.now() - 4 * 86400_000).toISOString(),
+  },
+  {
+    agent: 'claude',
+    ref: '7c1e9a40-2b3d-4e5f-8a6b-9c0d1e2f3a4b',
+    title: 'Upgrade to React 20',
+    preview: 'upgrade the app to React 20 and fix whatever breaks',
+    startedAt: new Date(Date.now() - 9 * 86400_000).toISOString(),
+    updatedAt: new Date(Date.now() - 8 * 86400_000).toISOString(),
+  },
+];
+
+function mockHistory(prompt: string): ImportedHistoryItem[] {
+  return [
+    { kind: 'user', text: prompt },
+    { kind: 'assistant', text: "I'll look at the recent CI runs and the test itself." },
+    { kind: 'tool', name: 'Bash', toolKind: 'shell', text: 'gh run list --workflow ci --limit 20' },
+    { kind: 'tool', name: 'Read', toolKind: 'read', text: 'tests/checkout.spec.ts' },
+    { kind: 'assistant', text: 'The test waits a fixed 200 ms for the payment iframe. On a busy CI runner it sometimes takes longer, so the click lands before the iframe is ready.' },
+    { kind: 'user', text: 'makes sense, fix it' },
+    { kind: 'tool', name: 'Edit', toolKind: 'edit', text: 'tests/checkout.spec.ts' },
+    { kind: 'assistant', text: 'Done: the test now waits for the iframe to report ready instead of sleeping.' },
+  ];
 }

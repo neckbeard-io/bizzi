@@ -25,6 +25,7 @@ import { FanoutDialog } from './fanout/FanoutDialog.tsx';
 import { PipelineDialog } from './pipelines/PipelineDialog.tsx';
 import { sessionMenu, workspaceMenu } from './menus.ts';
 import { PIPELINE_TONE } from './pipelines/PipelineGateCard.tsx';
+import { ResumeSessions } from './workspaces/ResumeSessions.tsx';
 import { WorkspaceIdentityDialog, WorktreeDialog, removeWorkspaceFlow } from './workspaces/WorkspaceDialogs.tsx';
 import { OrchestrationPanel } from './settings/OrchestrationPanel.tsx';
 
@@ -37,6 +38,7 @@ export function WorkspaceView(props: { workspaceId: string }): ReactNode {
   const worktrees = useBizzi((s) => Object.values(s.workspaces ?? {}).filter((w) => w.parentWorkspaceId === props.workspaceId), shallowEqual);
   const git = useBizzi((s) => s.gitStatus[props.workspaceId] ?? null);
   const [creating, setCreating] = useNewSessionRequest(props.workspaceId);
+  const [resuming, setResuming] = useState(false);
   const [newWorktree, setNewWorktree] = useState(false);
   const [fanout, setFanout] = useState(false);
   const groups = useBizzi((s) => selectFanoutGroups(s, props.workspaceId), fanoutGroupsEqual);
@@ -100,6 +102,9 @@ export function WorkspaceView(props: { workspaceId: string }): ReactNode {
                   <span className="hidden sm:inline">New worktree</span>
                 </Button>
               ) : null}
+              <Button size="sm" variant="ghost" icon="refresh" disabled={!online} onClick={() => setResuming((r) => !r)} title="Resume a Claude Code or Codex conversation recorded in this folder, including ones started outside bizzi">
+                <span className="hidden sm:inline">Resume</span>
+              </Button>
               <Button variant="primary" size="sm" icon="plus" disabled={!online} onClick={() => setCreating((c) => !c)}>
                 New session
               </Button>
@@ -111,6 +116,7 @@ export function WorkspaceView(props: { workspaceId: string }): ReactNode {
       <OfflineMachineBanner machineId={ws.machineId} className="mb-3" />
       {editing ? <WorkspaceIdentityDialog workspace={ws} onClose={() => setEditing(false)} /> : null}
       {creating && online ? <NewSessionForm workspaceId={ws.id} onCancel={() => setCreating(false)} /> : null}
+      {resuming && online ? <ResumeSessions workspaceId={ws.id} onCancel={() => setResuming(false)} /> : null}
       <RepoLine workspace={ws} git={git} worktrees={worktrees} />
       <WidgetRow placement="workspace" machineId={ws.machineId} className="mb-3" />
       {groups.length > 0 ? (

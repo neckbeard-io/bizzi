@@ -38,6 +38,7 @@ import type {
   MachineInfo,
   MachineRole,
   ModelOption,
+  NativeSession,
   OrchestrationSettings,
   PipelineInfo,
   PipelineSpec,
@@ -155,6 +156,14 @@ export interface Methods {
   /** Removes the worktree and its workspace. Never deletes the branch; refuses on uncommitted changes unless `force`. */
   'worktree.remove': { params: { workspaceId: string; force?: boolean }; result: Empty };
 
+  /**
+   * The agent's own conversations in the workspace's directory that `session.create` can resume
+   * (`resumeRef`), newest first, including ones started outside bizzi. `agent`: only that agent's.
+   */
+  'sessions.native': {
+    params: { workspaceId: string; agent?: AgentKind; limit?: number };
+    result: { sessions: NativeSession[] };
+  };
   /** `spawnedBy`: only that parent's helpers. */
   'sessions.list': {
     params: MachineTarget & { workspaceId?: string; spawnedBy?: string };

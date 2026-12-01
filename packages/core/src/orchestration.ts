@@ -27,6 +27,7 @@ import {
   type HelperWaitResult,
   type HelperWaitUntil,
   type InputBlock,
+  type NativeSession,
   type Logger,
   type MachineInfo,
   type NodeCaller,
@@ -266,6 +267,8 @@ export interface StartHelperRequest {
   scope?: 'child' | 'detached';
   budget?: SessionBudget;
   title?: string;
+  /** Resume this agent-native conversation (a `sessions.native` ref) instead of starting fresh. */
+  resumeRef?: string;
 }
 
 export type StartHelperResult = HelperStartResult;
@@ -490,6 +493,16 @@ export class Orchestrator {
     );
   }
 
+  /**
+   * The agents' own conversations in a workspace on this machine (default: the caller's) that
+   * session_start can resume (`resume`), newest first (`sessions.native`).
+   */
+  async nativeSessions(callerId: string, opts: { workspace?: string; agent?: AgentKind; limit?: number } = {}): Promise<{ workspace: WorkspaceInfo; sessions: NativeSession[] }> {
+    const caller = this.#d.sessions.get(callerId).session;
+    const workspace = this.#resolveWorkspace(caller, opts.workspace);
+    return { workspace, sessions: await this.#d.sessions.native(workspace.id, opts.agent, opts.limit) };
+  }
+
   async send(parentId: string, helperId: string, input: InputBlock[]): Promise<{ turnId: string }> {
     const remote = this.#remoteFor(parentId, helperId);
     if (remote) return this.#hubCall<{ turnId: string }>(remote, 'helper.send', { input });
@@ -690,6 +703,7 @@ export class Orchestrator {
     if (req.effort) params.effort = req.effort;
     params.title = req.title?.trim() || titleFromText(req.prompt) || titleFrom(req.prompt);
     if (req.budget) params.budget = req.budget;
+    if (req.resumeRef) params.resumeRef = req.resumeRef;
     if (settings.parentAnswersApprovals) notes.push('you may answer some of its approvals and questions with session_answer; the user can still answer first');
     const session = await sessions.create(params, {
       spawnedBy: parent.id,
@@ -1478,7 +1492,7 @@ function callerMachine(caller: NodeCaller | undefined): string {
 /** The fields of a start request that travel to another machine. */
 function pickStart(req: StartHelperRequest | HelperStartRequest): HelperStartRequest {
   const out: HelperStartRequest = { agent: req.agent, prompt: req.prompt };
-  for (const k of ['workspace', 'worktree', 'model', 'permissionMode', 'effort', 'title'] as const) {
+  for (const k of ['workspace', 'worktree', 'model', 'permissionMode', 'effort', 'title', 'resumeRef'] as const) {
     const v = req[k];
     if (v !== undefined && v !== null && v !== '') {
       if (typeof v !== 'string') throw new BizziError('bad_request', `${k} must be a string`);
