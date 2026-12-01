@@ -80,7 +80,8 @@ async function parentWithClient(t: import('node:test').TestContext, h: Harness, 
   const spec = opts.mcpServers?.[MCP_SERVER_NAME] as Extract<McpServerSpec, { type: 'http' }> | undefined;
   assert.ok(spec, 'bizzi-agents injected');
   assert.equal(spec.type, 'http');
-  assert.match(opts.systemPromptAppend ?? '', /bizzi-agents tools/);
+  // Claude reads the server's own instructions; the tools note is only for other agents.
+  assert.doesNotMatch(opts.systemPromptAppend ?? '', /bizzi-agents tools/);
   const client = await connect(spec);
   t.after(() => client.close());
   return { session, workspace, spec, client };

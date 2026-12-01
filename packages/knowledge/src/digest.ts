@@ -7,6 +7,7 @@ import { BizziError, inheritedImportArgs } from '@bizzi/protocol';
 import type { MachineInfo, McpServerSpec, StartSessionOptions } from '@bizzi/protocol';
 import { rankMemories, resolveRules } from './resolver.ts';
 import { scopeLabel } from './scope.ts';
+import { contentWords } from './similar.ts';
 import type { RankedMemory } from './resolver.ts';
 import type { KnowledgeStore } from './store.ts';
 import type { KnowledgeContext, KnowledgeItem, ScopeLevel } from './types.ts';
@@ -32,7 +33,10 @@ export interface DigestOptions {
   maxMemories?: number;
   /** Max characters of each memory body in the digest. Default 240. */
   memoryExcerptChars?: number;
-  /** Include the paragraph about the bizzi-memory tools. Default true. */
+  /**
+   * Include the paragraph about the bizzi-memory tools. Default: true, except for Claude, which
+   * already shows the MCP server's own instructions (they say the same).
+   */
   includeToolsNote?: boolean;
   /** The machine the session runs on: adds the machine card (knowledge.md §9.2). */
   machine?: MachineCardFacts;
@@ -69,6 +73,9 @@ export interface KnowledgeDigest {
 
 /** What the machine card is built from: facts the node has plus the user's tags and description. */
 export type MachineCardFacts = Pick<MachineInfo, 'name' | 'os' | 'arch' | 'headful' | 'container' | 'alwaysOn' | 'tags' | 'description'>;
+
+/** Scopes that span projects: their memories need to match the session's prompt to be in the digest. */
+const WIDE_LEVELS: ReadonlySet<ScopeLevel> = new Set(['global', 'tag', 'machine', 'team']);
 
 const LEVEL_TITLE: Record<ScopeLevel, string> = {
   global: 'Global (everywhere)',
@@ -166,12 +173,19 @@ export function buildKnowledgeDigest(context: KnowledgeContext, opts: DigestOpti
   const maxMemories = opts.maxMemories ?? 15;
   const excerptChars = opts.memoryExcerptChars ?? 240;
   const rules = resolveRules(store, context);
+  // Content words only: "how", "the" and the like would make nearly every memory "match".
+  const words = opts.query ? [...contentWords(opts.query)].join(' ') : '';
+  const query = words || undefined;
   const ranked = rankMemories(store, context, {
-    ...(opts.query !== undefined ? { query: opts.query } : {}),
+    ...(query !== undefined ? { query } : {}),
     requireMatch: false,
     limit: 1000,
     ...(opts.now !== undefined ? { now: opts.now } : {}),
-  }).filter((m) => opts.includeNative === true || !isNativeToSession(m.item, context));
+  })
+    .filter((m) => opts.includeNative === true || !isNativeToSession(m.item, context))
+    // With something to match (the session's first prompt), memories from scopes wider than the
+    // project (machine, tag, global: every project) come in only when they match it.
+    .filter((m) => query === undefined || m.relevance > 0 || !WIDE_LEVELS.has(m.item.scope.level));
 
   const memHeader = ['## Memory digest', 'What bizzi remembers about this context, most relevant first (search for more with `memory_search`):'];
   const included: RankedMemory[] = [];
@@ -197,7 +211,7 @@ export function buildKnowledgeDigest(context: KnowledgeContext, opts: DigestOpti
     memoryTokens = approxTokens(text);
     sections.push(text);
   }
-  if (opts.includeToolsNote !== false) sections.push(`## bizzi-memory tools\n${TOOLS_NOTE}`);
+  if (opts.includeToolsNote ?? context.agent !== 'claude') sections.push(`## bizzi-memory tools\n${TOOLS_NOTE}`);
   const text = sections.length ? `# bizzi knowledge\n\n${sections.join('\n\n')}\n` : '';
   return {
     text,
@@ -262,7 +276,10 @@ export function knowledgeForSession(
   opts: SessionKnowledgeOptions,
 ): Required<Pick<StartSessionOptions, 'systemPromptAppend'>> & Pick<StartSessionOptions, 'mcpServers'> {
   const withMcp = opts.withMcp !== false;
-  const systemPromptAppend = buildSystemPromptAppend(context, { ...opts, includeToolsNote: withMcp && opts.includeToolsNote !== false });
+  const systemPromptAppend = buildSystemPromptAppend(context, {
+    ...opts,
+    includeToolsNote: withMcp && (opts.includeToolsNote ?? context.agent !== 'claude'),
+  });
   if (!withMcp) return { systemPromptAppend };
   const spec = mcpServerSpec(context, {
     dbPath: opts.dbPath ?? opts.store.path,

@@ -214,7 +214,7 @@ function RouteComposer(props: { sessionId?: string; onMakeRule: (workspaceId: st
       : chooseAgent({ explicit: sug.agent, agents: st.agents[t.machineId], sessions: Object.values(st.sessions), workspaceId: t.workspaceId, machineName: m?.name ?? t.label });
     if ('error' in picked) throw new Error(picked.error);
     // No title: the node names the session from this first message (and its title model, if any).
-    const created = await store.createSession({ workspaceId: t.workspaceId, agent: picked.agent, mode: 'structured' });
+    const created = await store.createSession({ workspaceId: t.workspaceId, agent: picked.agent, mode: 'structured', ...(sug.text.trim() ? { promptHint: sug.text } : {}) });
     await store.send(created.id, input);
     const decision = decisionFor(typed, sug, t, picked.agent, created.id);
     // A server without route.record (older) still routes; the label is just not kept.

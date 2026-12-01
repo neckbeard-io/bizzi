@@ -248,6 +248,8 @@ const MACHINE_TARGET_METHODS: ReadonlySet<string> = new Set([
 ] satisfies DispatchMethod[]);
 
 const DISPOSE_TIMEOUT_MS = 10_000;
+/** `session.create` `promptHint`: only the start of it is used. */
+const PROMPT_HINT_MAX = 4000;
 
 /** Meta key for the machine's user-owned fields (tags, description), which survive restarts. */
 const MACHINE_USER_META = 'machineUser';
@@ -736,6 +738,8 @@ class Node implements BizziNode {
           const v = optString(p, k);
           if (v) params[k] = v;
         }
+        const hint = optString(p, 'promptHint')?.trim();
+        if (hint) params.promptHint = hint.slice(0, PROMPT_HINT_MAX);
         const cols = optInt(p, 'cols', 1, 10_000);
         const rows = optInt(p, 'rows', 1, 10_000);
         if (cols) params.cols = cols;

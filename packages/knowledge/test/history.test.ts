@@ -10,7 +10,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { HistorySearchResult, SessionBrief } from '@bizzi/protocol';
-import { HISTORY_TOKEN_ENV, HISTORY_URL_ENV, KnowledgeStore, httpHistorySource, knowledgeForSession } from '../src/index.ts';
+import { HISTORY_TOKEN_ENV, HISTORY_URL_ENV, KnowledgeStore, httpHistorySource, knowledgeForSession, serverInstructions } from '../src/index.ts';
 import type { KnowledgeContext } from '../src/index.ts';
 import { M1, P1, S1, W1, tempDir } from './helpers.ts';
 
@@ -74,7 +74,7 @@ test('history_search and handoff_brief over stdio, through the env bizzi sets', 
   assert.ok(spec.type === 'stdio');
   assert.deepEqual(spec.env, { [HISTORY_URL_ENV]: node.url, [HISTORY_TOKEN_ENV]: 'tok' });
   assert.ok(!(spec.args ?? []).includes('tok'), 'the token never goes on the command line');
-  assert.match(k.systemPromptAppend, /history_search/);
+  assert.match(serverInstructions(CTX), /history_search/);
 
   const env = Object.fromEntries(Object.entries({ ...process.env, ...spec.env }).filter((e): e is [string, string] => typeof e[1] === 'string'));
   const client = new Client({ name: 'bizzi-test', version: '0.0.0' });

@@ -64,20 +64,30 @@ import type { Workspaces } from './workspaces.ts';
 
 export type PrepareStartResult = Partial<Pick<StartSessionOptions, 'env' | 'mcpServers' | 'systemPromptAppend' | 'launcher'>>;
 
+/** What bizzi knows about why an agent process is starting. */
+export interface StartHints {
+  /** Text of the user message that starts it (absent for resumes bizzi starts on its own). */
+  prompt?: string;
+}
+
 /** Extra start options contributed by the host (knowledge injection, env, …). */
-export type PrepareStart = (session: SessionInfo, workspace: WorkspaceInfo) => PrepareStartResult | Promise<PrepareStartResult>;
+export type PrepareStart = (
+  session: SessionInfo,
+  workspace: WorkspaceInfo,
+  hints?: StartHints,
+) => PrepareStartResult | Promise<PrepareStartResult>;
 
 /**
  * Run several hooks in order and merge their results: env and mcpServers are merged (later wins on a
  * key clash), systemPromptAppend texts are joined with a blank line, the last launcher wins.
  */
 export function composePrepareStart(hooks: readonly PrepareStart[] | (() => readonly PrepareStart[])): PrepareStart {
-  return async (session, workspace) => {
+  return async (session, workspace, hints) => {
     const list = typeof hooks === 'function' ? hooks() : hooks;
     const out: PrepareStartResult = {};
     const prompts: string[] = [];
     for (const hook of list) {
-      const r = await hook({ ...session }, workspace);
+      const r = await hook({ ...session }, workspace, hints ? { ...hints } : undefined);
       if (!r) continue;
       if (r.env) out.env = { ...out.env, ...r.env };
       if (r.mcpServers) out.mcpServers = { ...out.mcpServers, ...r.mcpServers };
@@ -213,6 +223,8 @@ interface StartOpts {
   /** Restart fallback: run this (previous) executable, which ran `version` (AgentAdapter.acceptsExecutable). */
   executable?: string;
   version?: string;
+  /** The user message that starts it, for PrepareStart (StartHints.prompt). */
+  prompt?: string;
 }
 
 /** What an agent process ran before a restart (updates.md §5). */
@@ -220,6 +232,18 @@ interface Before {
   ref: string;
   version?: string;
   path?: string;
+}
+
+function hintsFor(prompt: string | undefined): StartHints {
+  return prompt ? { prompt } : {};
+}
+
+/** The text blocks of a message, joined. */
+function inputText(input: InputBlock[]): string {
+  return input
+    .flatMap((b) => (b.type === 'text' ? [b.text] : []))
+    .join('\n')
+    .trim();
 }
 
 type FromTo = { fromVersion?: string; toVersion?: string };
@@ -237,6 +261,8 @@ interface Runtime {
   recent?: string[];
   /** The current turn's latest top-level assistant text, for `SessionInfo.asks` (not persisted). */
   lastReply?: string;
+  /** `session.create` `promptHint`, for PrepareStart (not persisted). */
+  promptHint?: string;
   adapter?: AgentAdapter;
   handle?: AdapterSession;
   starting?: Promise<AdapterSession>;
@@ -682,6 +708,7 @@ export class Sessions {
     if (p.rows) rt.state.rows = p.rows;
     if (p.command) rt.state.command = [...p.command];
     if (helper?.queued) rt.state.queued = true;
+    if (p.promptHint?.trim()) rt.promptHint = p.promptHint.trim();
     this.#register(rt);
     // Before the agent starts, so the earlier conversation sits above anything the resumed session adds.
     if (p.resumeRef && ws.kind !== 'container') await this.#importHistory(rt, ws.path, p.resumeRef);
@@ -969,7 +996,7 @@ export class Sessions {
     rt.reservedTurn = turnId;
     let handle: AdapterSession;
     try {
-      handle = await this.#ensureStarted(rt, this.#resumeFor(rt));
+      handle = await this.#ensureStarted(rt, this.#resumeFor(rt), auto ? {} : { prompt: inputText(input) });
       this.#assertOpen(rt);
     } finally {
       rt.reservedTurn = undefined;
@@ -1469,7 +1496,7 @@ export class Sessions {
       }
       const ws = this.#d.workspaces.get(rt.info.workspaceId);
       this.#d.workspaces.assertPresent(ws);
-      const extra = this.#d.prepareStart ? await this.#d.prepareStart({ ...rt.info }, ws) : {};
+      const extra = this.#d.prepareStart ? await this.#d.prepareStart({ ...rt.info }, ws, hintsFor(o.prompt || rt.promptHint)) : {};
       const agentEnv = this.#d.agentEnv ? await this.#d.agentEnv(rt.info.agent) : {};
       const opts: StartSessionOptions = { ...extra, sessionId, mode: rt.info.mode, cwd: ws.path };
       const env = { ...extra.env, ...agentEnv };

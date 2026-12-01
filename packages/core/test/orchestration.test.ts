@@ -400,6 +400,29 @@ test('budget holds survive a restart', async (t) => {
   await rejects(node2.call('session.send', { sessionId: session.id, input: [{ type: 'text', text: 'x' }] }), 'conflict', /budget/);
 });
 
+test('prepareStart hooks get the first message: session.create promptHint', async (t) => {
+  const tmp = tempDir();
+  const fake = new FakeAdapter();
+  const seen: Array<string | undefined> = [];
+  const node = await createNode({
+    dataDir: join(tmp.path, 'data'),
+    adapters: [fake],
+    version: '0',
+    prepareStart: () => ({}),
+    extensions: [{ methods: {}, prepareStart: (_s, _w, hints) => (seen.push(hints?.prompt), {}) }],
+  });
+  t.after(async () => {
+    await node.close();
+    tmp.cleanup();
+  });
+  const { workspace } = await node.call('workspace.create', { path: join(tmp.path, 'ws'), create: true });
+  const a = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude', promptHint: '  fix the parser  ' });
+  await idle(node, a.session.id);
+  const b = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
+  await idle(node, b.session.id);
+  assert.deepEqual(seen, ['fix the parser', undefined]);
+});
+
 test('extensions contribute prepareStart hooks, merged after NodeOptions.prepareStart', async (t) => {
   const tmp = tempDir();
   const fake = new FakeAdapter();

@@ -429,6 +429,7 @@ export class Pipelines {
       if (spec.permissionMode) params.permissionMode = spec.permissionMode;
       if (spec.effort) params.effort = spec.effort;
       if (spec.budget) params.budget = spec.budget;
+      params.promptHint = prompt;
       const session = await this.#d.sessions.create(params);
       stage.sessionId = session.id;
       run.seqs[i] = this.#d.bus.lastSeq(sessionChannel(session.id));
