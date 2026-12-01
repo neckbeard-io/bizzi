@@ -334,6 +334,8 @@ export class Sessions {
       }
       for (const questionId of row.state.pendingQuestions ?? []) rt.pendingQuestions.set(questionId, { questionId, text: '' });
       rt.info.lastSeq = this.#d.bus.lastSeq(sessionChannel(rt.info.id));
+      // Sessions saved before doneSeq existed: find their last finished turn once.
+      rt.info.doneSeq ??= this.#d.store.lastSeqOfType(sessionChannel(rt.info.id), 'turn.completed');
       this.#byId.set(rt.info.id, rt);
       const caps = this.#caps(rt);
       const ref = rt.info.agentSessionRef ?? (caps.fork ? rt.state.forkOf : undefined);
@@ -1268,6 +1270,7 @@ export class Sessions {
       createdAt: now,
       updatedAt: now,
       lastSeq: 0,
+      doneSeq: 0,
     };
   }
 
@@ -1924,6 +1927,7 @@ export class Sessions {
         if (!body.data.auto && !body.data.agent) this.#noteUserTurn(rt, body.data.input);
         break;
       case 'turn.completed':
+        info.doneSeq = ev.seq;
         rt.state.currentTurnId = undefined;
         rt.state.spent = addTurn(rt.state.spent ?? zeroSpent(), body.data.usage as Usage | undefined, info.billing);
         rt.responders.clear();

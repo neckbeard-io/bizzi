@@ -130,6 +130,22 @@ test('done-unseen clears once seenThrough catches up; the timeline lastSeq count
   assert.equal(selectWorkspaceRow(s3, 'w1').urgent, null);
 });
 
+test('done-unseen counts finished turns only: events after a seen turn (an agent restart) do not', () => {
+  // Seen through 5, then a restart added events 6..9 with no new turn.
+  const s1 = state([sess('a', { lastSeq: 9, seenThrough: 5, doneSeq: 4 }), sess('fresh', { lastSeq: 7, seenThrough: 3, doneSeq: 0 })]);
+  assert.equal(isDoneUnseen(s1, s1.sessions.a as SessionInfo), false);
+  assert.equal(isDoneUnseen(s1, s1.sessions.fresh as SessionInfo), false, 'never prompted: never done');
+  const s2 = state([sess('a', { lastSeq: 9, seenThrough: 5, doneSeq: 8 })]);
+  assert.equal(isDoneUnseen(s2, s2.sessions.a as SessionInfo), true);
+  // The open session's channel saw a turn finish before the list caught up.
+  const t = tl('a', [
+    { type: 'turn.started', data: { turnId: 't1', input: [] } },
+    { type: 'turn.completed', data: { turnId: 't1', stopReason: 'end_turn' } },
+  ]);
+  const s3 = state([sess('a', { lastSeq: 1, seenThrough: 1, doneSeq: 0 })], { timelines: { a: t } });
+  assert.equal(isDoneUnseen(s3, s3.sessions.a as SessionInfo), true);
+});
+
 test('row 2 shows the waiting reason from the pending approval (shell command in backticks)', () => {
   const t = tl('w', [
     { type: 'turn.started', data: { turnId: 't', input: [] } },

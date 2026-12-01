@@ -210,8 +210,14 @@ export interface SessionInfo {
   budget?: SessionBudget;
   /** Fan-out group (spec §12): sessions you started together on the same task share this id. */
   group?: string;
-  /** Highest seq viewed on any device (spec §4); "done, not yet seen" = idle with lastSeq > seenThrough. */
+  /** Highest seq viewed on any device (spec §4); "done, not yet seen" = idle with doneSeq > seenThrough. */
   seenThrough?: number;
+  /**
+   * Seq of the session's latest `turn.completed` (0 before its first turn ends). "Done, not yet seen" compares
+   * this, not `lastSeq`, so events between turns (agent restarts, status and context reports) don't count as
+   * new output. Absent from older servers; clients then fall back to `lastSeq`.
+   */
+  doneSeq?: number;
   /**
    * Latest context-window occupancy the agent reported (`context.updated`), without the breakdown, so lists
    * (the sidebar tree) can show it for sessions nobody has open. Absent until the agent reports one.

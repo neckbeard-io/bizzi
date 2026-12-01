@@ -7689,7 +7689,11 @@
           "type": "string"
         },
         "seenThrough": {
-          "description": "Highest seq viewed on any device (spec §4); \"done, not yet seen\" = idle with lastSeq > seenThrough.",
+          "description": "Highest seq viewed on any device (spec §4); \"done, not yet seen\" = idle with doneSeq > seenThrough.",
+          "type": "number"
+        },
+        "doneSeq": {
+          "description": "Seq of the session's latest `turn.completed` (0 before its first turn ends). \"Done, not yet seen\" compares this, not `lastSeq`, so events between turns (agent restarts, status and context reports) don't count as new output. Absent from older servers; clients then fall back to `lastSeq`.",
           "type": "number"
         },
         "context": {

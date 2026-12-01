@@ -60,6 +60,35 @@ test('session.markSeen is monotonic, clamped to lastSeq, persisted and emits ses
   assert.equal(node2.sessions.get(session.id).session.seenThrough, s.lastSeq);
 });
 
+test('doneSeq tracks the last finished turn, not later events, and is backfilled for older sessions', async (t) => {
+  const { node, workspace, tmp } = await setup(t);
+  const { session } = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
+  assert.equal(session.doneSeq, 0, 'no turn yet');
+  await idle(node, session.id);
+  await node.call('session.send', { sessionId: session.id, input: [{ type: 'text', text: 'hi' }] });
+  const s = await idle(node, session.id);
+  const done = node.bus.replay(sessionChannel(session.id)).filter((e) => e.type === 'turn.completed').at(-1);
+  assert.ok(done);
+  assert.equal(s.doneSeq, done.seq);
+  // Events between turns (here an agent restart marker) move lastSeq but not doneSeq.
+  node.bus.append(sessionChannel(session.id), { type: 'session.restarted', data: { toVersion: '9.9.9', ok: true } });
+  await node.close();
+
+  // A session saved before doneSeq existed gets it from its event log on load.
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(join(tmp.path, 'data', 'node.db'));
+  const row = db.prepare('SELECT info FROM sessions WHERE id = ?').get(session.id) as { info: string };
+  const info = JSON.parse(row.info) as SessionInfo;
+  delete info.doneSeq;
+  db.prepare('UPDATE sessions SET info = ? WHERE id = ?').run(JSON.stringify(info), session.id);
+  db.close();
+  const node2 = await makeNode(join(tmp.path, 'data'));
+  t.after(() => node2.close());
+  const loaded = node2.sessions.get(session.id).session;
+  assert.equal(loaded.doneSeq, done.seq);
+  assert.ok(loaded.lastSeq > done.seq);
+});
+
 test('helpers: spawnedBy/scope/depth, sessions.list filter, child cascade on stop and delete, detached survives', async (t) => {
   const { node, workspace } = await setup(t);
   const { session: parent } = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude' });

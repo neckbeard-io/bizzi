@@ -192,6 +192,7 @@ export class Store {
   readonly #replay: StatementSync;
   readonly #maxSeq: StatementSync;
   readonly #lastOfType: StatementSync;
+  readonly #lastSeqOfType: StatementSync;
   readonly #upsertSession: StatementSync;
   readonly #termTail: StatementSync;
 
@@ -217,6 +218,7 @@ export class Store {
     );
     this.#maxSeq = this.#db.prepare('SELECT MAX(seq) AS seq FROM events WHERE ch = ?');
     this.#lastOfType = this.#db.prepare('SELECT data FROM events WHERE ch = ? AND type = ? ORDER BY seq DESC LIMIT 1');
+    this.#lastSeqOfType = this.#db.prepare('SELECT MAX(seq) AS seq FROM events WHERE ch = ? AND type = ?');
     this.#upsertSession = this.#db.prepare(
       `INSERT INTO sessions (id, workspace_id, info, state) VALUES (?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET workspace_id = excluded.workspace_id, info = excluded.info, state = excluded.state`,
@@ -330,6 +332,12 @@ export class Store {
 
   maxSeq(ch: string): number {
     const row = this.#maxSeq.get(ch) as { seq: number | null } | undefined;
+    return row?.seq ?? 0;
+  }
+
+  /** Seq of the newest event of `type` on a channel, 0 when there is none. */
+  lastSeqOfType(ch: string, type: string): number {
+    const row = this.#lastSeqOfType.get(ch, type) as { seq: number | null } | undefined;
     return row?.seq ?? 0;
   }
 
