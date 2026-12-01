@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import os from 'node:os';
 import { BizziError, LABEL_COLORS, MAX_MACHINE_DESCRIPTION, MAX_WORKSPACE_NAME, isLabelColor, isLabelIcon, isMachineTag } from '@bizzi/protocol';
 import type { LabelColor, MachineInfo } from '@bizzi/protocol';
@@ -30,6 +31,22 @@ export function detectHeadful(platform: string = process.platform, env: NodeJS.P
   return false;
 }
 
+/**
+ * Does this process run inside a container? `BIZZI_CONTAINER=1|0` decides when set (the node image
+ * sets 1); otherwise Linux looks for Docker's `/.dockerenv` or Podman's `/run/.containerenv`.
+ */
+export function detectContainer(
+  platform: string = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  exists: (path: string) => boolean = existsSync,
+): boolean {
+  const flag = env.BIZZI_CONTAINER?.trim();
+  if (flag === '1' || flag === 'true') return true;
+  if (flag === '0' || flag === 'false') return false;
+  if (platform !== 'linux') return false;
+  return exists('/.dockerenv') || exists('/run/.containerenv');
+}
+
 export function buildMachineInfo(opts: { id: string; name?: string; version: string }): MachineInfo {
   const hostname = os.hostname();
   return {
@@ -39,6 +56,7 @@ export function buildMachineInfo(opts: { id: string; name?: string; version: str
     os: detectOs(),
     arch: process.arch,
     headful: detectHeadful(),
+    ...(detectContainer() ? { container: true } : {}),
     alwaysOn: false,
     tags: [],
     online: true,

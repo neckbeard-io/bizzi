@@ -28,6 +28,11 @@ export interface MachineInfo {
   arch: string;
   /** A display/GUI session is available to agents (macOS Aqua session, or a virtual X display). */
   headful: boolean;
+  /**
+   * The node runs inside a container (Docker, Podman). Agents are detected, installed and signed in
+   * inside it, in the container's own home, never the host's. Absent from nodes that predate it.
+   */
+  container?: boolean;
   alwaysOn: boolean;
   /** User-set labels (`gui`, `prod-access`, …); see `isMachineTag`. Set with `machine.set`. */
   tags: string[];

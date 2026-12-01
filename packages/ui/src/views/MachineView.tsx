@@ -89,6 +89,7 @@ export function MachineView(props: { machineId?: string }): ReactNode {
       <MachineWorkspaces machineId={machineId} online={online} />
 
       <SectionTitle>Agents</SectionTitle>
+      {machine?.container ? <ContainerHint name={name} /> : null}
       <ErrorText error={refresh.error ?? (online ? loadError : null)} className="mb-2" />
       {agents === null ? (
         online ? (
@@ -236,6 +237,7 @@ function MachineCard(props: { machine: MachineInfo; online: boolean }): ReactNod
         <Fact label="Host">{m.hostname}</Fact>
         <Fact label="Platform">
           {m.os} / {m.arch}
+          {m.container ? ' · container' : ''}
         </Fact>
         <Fact label="Display">{m.headful ? 'headful (GUI)' : 'headless'}</Fact>
         <Fact label="Power">
@@ -255,6 +257,19 @@ function MachineCard(props: { machine: MachineInfo; online: boolean }): ReactNod
       </div>
       <MachinePurpose machine={m} online={props.online} />
     </Card>
+  );
+}
+
+/** Agents on a containerized node live in the container, so the host's installs don't count. */
+function ContainerHint(props: { name: string }): ReactNode {
+  return (
+    <p className="mb-3 flex items-start gap-2 rounded-lg border border-border bg-panel px-3 py-2 text-sm text-muted">
+      <Icon name="machine" size={14} className="mt-0.5 shrink-0" />
+      <span>
+        {props.name} runs bizzi inside a container. Agents are found, installed and signed in there, in the container's own home folder,
+        so tools installed on the host don't show up here. Install and sign in from these cards even if the host already has them.
+      </span>
+    </p>
   );
 }
 

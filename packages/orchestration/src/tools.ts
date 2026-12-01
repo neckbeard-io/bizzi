@@ -404,7 +404,7 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
       try {
         const r = await orch.machines();
         const lines = r.machines.map((m) => {
-          const facts = [m.online ? 'online' : `offline${m.lastSeenAt ? ` since ${m.lastSeenAt}` : ''}`, m.os, m.headful ? 'GUI' : 'headless', ...m.tags.map((t) => `#${t}`)];
+          const facts = [m.online ? 'online' : `offline${m.lastSeenAt ? ` since ${m.lastSeenAt}` : ''}`, m.os, m.headful ? 'GUI' : 'headless', ...(m.container ? ['container'] : []), ...m.tags.map((t) => `#${t}`)];
           const ws = m.workspaces.length ? `\n  workspaces: ${m.workspaces.map((w) => `${w.name} (${w.path})`).join(', ')}` : '';
           return `${m.name}${m.self ? ' (this machine)' : ''} [${m.id}]: ${facts.join(', ')}${m.description ? ` — ${m.description}` : ''}${ws}`;
         });
