@@ -274,6 +274,11 @@ export class HubStore {
     return (this.#db.prepare('SELECT COUNT(*) AS n FROM devices').get() as { n: number }).n;
   }
 
+  /** Paired phones, browsers and desktops: every device except nodes. */
+  countClientDevices(): number {
+    return (this.#db.prepare("SELECT COUNT(*) AS n FROM devices WHERE kind != 'node'").get() as { n: number }).n;
+  }
+
   /** Active node devices serving a machine. */
   nodeDevicesFor(machineId: string): DeviceRow[] {
     return (
