@@ -182,7 +182,9 @@ jobs:
           file: deploy/Dockerfile.hub
           platforms: linux/amd64,linux/arm64
           push: true
-          build-args: BIZZI_NODE_IMAGE=${{ env.NODE_IMAGE }}:${{ env.VERSION }}
+          build-args: |
+            BIZZI_NODE_IMAGE=${{ env.NODE_IMAGE }}:${{ env.VERSION }}
+            BIZZI_REQUIRE_UI=1
           tags: |
             ${{ env.HUB_IMAGE }}:${{ env.VERSION }}
             ${{ env.HUB_IMAGE }}:${{ env.MOVING }}

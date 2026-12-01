@@ -13,12 +13,16 @@ ARG NODE_IMAGE=node:26-trixie-slim
 # ---- ui: build the React UI (packages/ui) -------------------------------------------------------
 FROM ${NODE_IMAGE} AS ui
 WORKDIR /src
-COPY package.json package-lock.json ./
+# tsconfig.base.json: the UI's tsconfig extends it, and Vite fails without it.
+COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/ packages/
 COPY apps/ apps/
-# A failed UI build must not block the hub: it then serves the API only (pair from the CLI instead).
+# A failed UI build doesn't block a local hub build: it then serves the API only (pair from the CLI
+# instead). Release builds pass BIZZI_REQUIRE_UI=1, so a published image always carries the UI.
+ARG BIZZI_REQUIRE_UI=0
 RUN (npm ci --no-audit --no-fund --workspace @bizzi/ui && npm run build --workspace @bizzi/ui) \
- || (echo "warning: UI build failed; the hub will serve the API only" >&2 && mkdir -p packages/ui/dist)
+ || ([ "$BIZZI_REQUIRE_UI" != "1" ] \
+     && echo "warning: UI build failed; the hub will serve the API only" >&2 && mkdir -p packages/ui/dist)
 
 # ---- hub --------------------------------------------------------------------------------------
 FROM ${BIZZI_NODE_IMAGE}

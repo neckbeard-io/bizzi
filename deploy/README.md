@@ -149,8 +149,9 @@ docker build -f deploy/Dockerfile.hub  -t bizzi/hub:latest  .          # uses bi
 
 `npm ci --omit=dev --workspace @bizzi/cli` installs only the CLI's production dependency tree (which
 includes `@bizzi/hub`), and native addons compile in the image against Node 26. The node image is about
-1.2 GB, almost all of it the base toolset (build-essential, python3, Xvfb). If the UI build stage fails,
-the hub image is still built and serves the API only.
+1.2 GB, almost all of it the base toolset (build-essential, python3, Xvfb). If the UI build stage fails in a
+local build, the hub image is still built and serves the API only; release builds
+(`BIZZI_REQUIRE_UI=1`) fail instead.
 
 ## Reverse proxy
 
