@@ -54,6 +54,10 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - When bizzi has to restart while an agent is mid-turn, the agent picks its work back up on its own once bizzi is back, instead of waiting for your next message. After three crashes in a row with no message from you it waits for you instead; a run of ordinary restarts (updates, local installs) gets ten.
 
 ### Fixed
+- A hub no longer lets a machine's credential sign in as a device. Before, anything running on a machine connected to a hub, such as an agent, could use that machine's hub credential to start sessions and terminals on your other machines.
+- Someone repeatedly failing to sign in to your hub from many addresses can no longer lock your own devices and machines out of it: the hub-wide limit on failed attempts now applies only to devices and codes it doesn't know.
+- A hub can no longer be run out of memory by connections that never sign in: they may send only a little before signing in, and each address may hold only a few such connections open.
+- A hub's web page now carries a strict Content Security Policy, the same rules as the desktop app, so the page can only load its own code and only talk to the hub. The hub also logs failed sign-in attempts with the client address, and its public health check no longer reveals its version.
 - A hub whose first pairing was a machine (with a code from `bizzi hub code --kind node`) still offers its setup code, so you can pair your first phone or browser as the owner afterwards. Before, it stopped offering one and no device could become the owner.
 - The hub's Docker image (`bizzi-hub`) serves the web UI again: recent images were built without it, so opening the hub in a browser returned "not found".
 - The sidebar no longer marks a session as done when nothing new happened in it: an agent restarting or reporting status after you'd looked no longer brings the checkmark back, and a session you never sent a message in never gets one.

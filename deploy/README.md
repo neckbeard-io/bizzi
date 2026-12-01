@@ -124,6 +124,15 @@ hub revokes the node's previous key automatically. To revoke a device, use *Devi
   node). For a quick try without a proxy, uncomment `ports: ["7777:7777"]` and use
   `http://<host>:7777`.
 - Healthcheck: `curl http://127.0.0.1:7777/healthz`.
+- **What the hub enforces itself** (the proxy is defense in depth): `/ws` accepts only device
+  credentials, and a machine's credential works only on `/ws/node`. Failed pairing and sign-in
+  attempts are limited per client address (10 per 10 minutes) and hub-wide (200), and the hub-wide
+  limit never blocks a paired device. Each failure is logged at `warn` as `auth failed` with the client
+  address. A WebSocket that hasn't signed in may send 64 KB, and each address may hold 16 of them open
+  (256 in all). The web UI is served with a strict Content-Security-Policy. The client address comes
+  from the last `X-Forwarded-For` entry when the peer is on a private network, so the proxy must
+  append to that header (nginx: `$proxy_add_x_forwarded_for`) and the hub should share a network only
+  with the proxy and its node.
 
 ## The node container
 
