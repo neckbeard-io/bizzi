@@ -1,5 +1,7 @@
 // Domain objects exchanged over the protocol. Hierarchy: Machine > Workspace > Session.
 
+import type { ToolKind } from './events.ts';
+
 // 'api': plain model API chat without tools (spec §6.5 item 1, @bizzi/adapter-api).
 export type AgentKind = 'claude' | 'codex' | 'opencode' | 'agy' | 'shell' | 'api';
 export const AGENT_KINDS: readonly AgentKind[] = ['claude', 'codex', 'opencode', 'agy', 'shell', 'api'];
@@ -176,6 +178,37 @@ export interface WorkspaceInfo {
   color?: LabelColor;
   /** User-chosen icon in place of the name's first letter: one or two characters or an emoji (`isLabelIcon`). */
   icon?: string;
+}
+
+/**
+ * A conversation the agent keeps on its own (a Claude Code transcript, a Codex thread) in a workspace's
+ * directory, which `session.create` can resume with `resumeRef` (`sessions.native`).
+ */
+export interface NativeSession {
+  agent: AgentKind;
+  /** The agent's own id: pass it as `session.create` `resumeRef`. */
+  ref: string;
+  /** The agent's title or summary for it, when it has one. */
+  title?: string;
+  /** The first thing the user asked, trimmed. */
+  preview?: string;
+  /** ISO times. */
+  startedAt?: string;
+  updatedAt: string;
+  /** The bizzi session that already resumes it, if any. */
+  sessionId?: string;
+}
+
+/** One entry of a conversation's history from before bizzi resumed it (`history.imported`). */
+export interface ImportedHistoryItem {
+  kind: 'user' | 'assistant' | 'tool';
+  /** user/assistant: the message text (may be cut short). tool: a one-line summary, e.g. the command. */
+  text: string;
+  /** ISO time, when the agent recorded one. */
+  at?: string;
+  /** tool only: the native tool name and its kind. */
+  name?: string;
+  toolKind?: ToolKind;
 }
 
 export interface SessionInfo {
@@ -1078,6 +1111,8 @@ export interface HelperStartRequest {
   /** Already capped by the parent's machine at what the parent's budgets have left. */
   budget?: SessionBudget;
   title?: string;
+  /** Resume this agent-native session (`NativeSession.ref`) instead of starting fresh. */
+  resumeRef?: string;
 }
 
 export interface HelperStartResult {

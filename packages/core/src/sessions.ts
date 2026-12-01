@@ -2,6 +2,7 @@
 // fork/delete, terminal snapshots, restart recovery and agent-process restarts (updates.md §5).
 
 import { existsSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
 import {
   AGENT_KINDS,
   BizziError,
@@ -25,6 +26,7 @@ import {
   type InputBlock,
   type Logger,
   type MethodParams,
+  type NativeSession,
   type QuestionAnswers,
   type SessionEventBody,
   type SessionBudget,
@@ -131,6 +133,13 @@ const BILLING_ENV: Partial<Record<AgentKind, [string, BillingClass][]>> = {
 };
 
 /** Extra environment for an agent's sessions (e.g. stored secrets). */
+/** `sessions.native`: default and largest list size. */
+const NATIVE_LIST_LIMIT = 50;
+const NATIVE_LIST_MAX = 200;
+/** Imported history (`history.imported`): the last this many entries, read within this long. */
+const HISTORY_IMPORT_MAX_ITEMS = 500;
+const HISTORY_IMPORT_TIMEOUT_MS = 15_000;
+
 export type AgentEnvProvider = (agent: AgentKind) => Record<string, string> | Promise<Record<string, string>>;
 
 export interface SessionsDeps {
@@ -649,12 +658,87 @@ export class Sessions {
     if (p.command) rt.state.command = [...p.command];
     if (helper?.queued) rt.state.queued = true;
     this.#register(rt);
+    // Before the agent starts, so the earlier conversation sits above anything the resumed session adds.
+    if (p.resumeRef && ws.kind !== 'container') await this.#importHistory(rt, ws.path, p.resumeRef);
     if (rt.state.queued) {
       this.#append(rt, { type: 'session.status', data: { status: 'starting', reason: helper?.queuedReason ?? 'queued' } });
     } else {
       this.#startInBackground(rt, p.resumeRef ? { resumeRef: p.resumeRef } : {});
     }
     return { ...rt.info };
+  }
+
+  /**
+   * `sessions.native`: the agents' own conversations recorded in a workspace's directory, newest
+   * first, each marked with the bizzi session that already resumes it. Agents that can't list them,
+   * or fail to, add nothing. Container workspaces have none here: their agents keep them inside.
+   */
+  async native(workspaceId: string, agent?: AgentKind, limit = NATIVE_LIST_LIMIT): Promise<NativeSession[]> {
+    const ws = this.#d.workspaces.get(workspaceId);
+    if (ws.kind === 'container') return [];
+    if (agent !== undefined && !AGENT_KINDS.includes(agent)) throw new BizziError('bad_request', `unknown agent ${String(agent)}`);
+    const max = Math.max(1, Math.min(limit, NATIVE_LIST_MAX));
+    // Agents record the resolved directory (/tmp → /private/tmp on macOS): ask for both when they differ.
+    const dirs = [ws.path];
+    const real = await realpath(ws.path).catch(() => ws.path);
+    if (real !== ws.path) dirs.push(real);
+    const listers = this.#d.registry.adapters.filter((a) => a.listNativeSessions && (agent === undefined || a.agent === agent));
+    const seen = new Set<string>();
+    const found: NativeSession[] = [];
+    await Promise.all(
+      [...new Map(listers.map((a) => [a.agent, a])).values()].map(async (a) => {
+        const env = this.#d.agentEnv ? await this.#d.agentEnv(a.agent) : {};
+        for (const dir of dirs) {
+          const list = await a.listNativeSessions!(dir, { limit: max, env }).catch((err: unknown) => {
+            this.#log.log('warn', 'could not list native sessions', { agent: a.agent, dir, error: err instanceof Error ? err.message : String(err) });
+            return [];
+          });
+          for (const n of list) {
+            const key = `${n.agent}:${n.ref}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            found.push({ ...n });
+          }
+        }
+      }),
+    );
+    const byRef = new Map<string, SessionInfo>();
+    for (const rt of this.#byId.values()) {
+      if (rt.deleted || !rt.info.agentSessionRef) continue;
+      const key = `${rt.info.agent}:${rt.info.agentSessionRef}`;
+      const prev = byRef.get(key);
+      // Several bizzi sessions can resume one conversation: point at a live one, else the most recent.
+      const live = (i: SessionInfo): boolean => i.status !== 'ended';
+      if (!prev || (live(rt.info) && !live(prev)) || (live(rt.info) === live(prev) && rt.info.createdAt > prev.createdAt)) byRef.set(key, rt.info);
+    }
+    for (const n of found) {
+      const known = byRef.get(`${n.agent}:${n.ref}`);
+      if (known) n.sessionId = known.id;
+    }
+    found.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+    return found.slice(0, max);
+  }
+
+  /** Show the conversation `ref` had before this session resumed it (`history.imported`). Never fails the create. */
+  async #importHistory(rt: Runtime, cwd: string, ref: string): Promise<void> {
+    const adapter = this.#d.registry.adapters.find((a) => a.agent === rt.info.agent && a.readNativeHistory);
+    if (!adapter) return;
+    try {
+      const env = this.#d.agentEnv ? await this.#d.agentEnv(rt.info.agent) : {};
+      const read = adapter.readNativeHistory!(ref, { cwd, maxItems: HISTORY_IMPORT_MAX_ITEMS, env });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), HISTORY_IMPORT_TIMEOUT_MS);
+      });
+      const history = await Promise.race([read, timeout]).finally(() => clearTimeout(timer));
+      if (!history || history.items.length === 0) return;
+      this.#append(rt, {
+        type: 'history.imported',
+        data: { agent: rt.info.agent, ref, items: history.items, ...(history.omitted > 0 ? { omitted: history.omitted } : {}) },
+      });
+    } catch (err) {
+      this.#log.log('warn', 'could not import the resumed conversation', { sessionId: rt.info.id, ref, error: err instanceof Error ? err.message : String(err) });
+    }
   }
 
   /** A user's rename (`session.set` title): kept over agent-reported titles from now on. Works on ended sessions. */

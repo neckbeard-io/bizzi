@@ -2,7 +2,17 @@
 
 import type { AgentCapabilities } from './capabilities.ts';
 import type { SessionEventBody } from './events.ts';
-import type { AgentKind, AgentProbe, ApprovalDecision, InputBlock, ModelOption, QuestionAnswers, SessionMode } from './model.ts';
+import type {
+  AgentKind,
+  AgentProbe,
+  ApprovalDecision,
+  ImportedHistoryItem,
+  InputBlock,
+  ModelOption,
+  NativeSession,
+  QuestionAnswers,
+  SessionMode,
+} from './model.ts';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
@@ -143,6 +153,20 @@ export interface AgentAdapter {
    * `env` is the agent's secrets (as sessions get them), for agents that need a key to ask.
    */
   listModels?(ctx?: { env?: Record<string, string> }): Promise<ModelOption[]>;
+  /**
+   * The agent's own conversations whose working directory is `cwd`, newest first, at most `limit`
+   * (`sessions.native`). Optional: agents without it have nothing to resume. Must not start a session.
+   */
+  listNativeSessions?(cwd: string, opts: { limit: number; env?: Record<string, string> }): Promise<Omit<NativeSession, 'sessionId'>[]>;
+  /**
+   * The history of the agent-native session `ref`, oldest first, keeping the last `maxItems` entries
+   * (`omitted`: how many earlier ones were dropped). The core shows it when a session resumes `ref`
+   * (`history.imported`). Optional; `undefined` when there's nothing to read. Must not start a session.
+   */
+  readNativeHistory?(
+    ref: string,
+    opts: { cwd: string; maxItems: number; env?: Record<string, string> },
+  ): Promise<{ items: ImportedHistoryItem[]; omitted: number } | undefined>;
   /** Release shared resources (e.g. a per-node agent server) when the node shuts down. */
   dispose?(): Promise<void>;
   // ---- restarts onto a new agent version (updates.md §3, §5)

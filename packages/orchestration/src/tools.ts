@@ -35,6 +35,8 @@ export const SERVER_INSTRUCTIONS = [
   'To see the other sessions on this machine (not only your helpers): sessions_overview lists every session with its ' +
     'last prompt, last reply and whether it waits on the user; session_peek reads any one of them like session_read. ' +
     'Both are read-only: you can only drive (send, answer, stop) helpers you started.',
+  "To pick up an earlier conversation, including one started outside bizzi: native_sessions_list finds the agents' own " +
+    'conversations in a workspace, and session_start `resume: <ref>` continues one, with its earlier messages shown.',
 ].join('\n');
 
 /** Short note appended to the system prompt of sessions that get these tools. */
@@ -44,7 +46,8 @@ export const TOOLS_NOTE =
   'in a git worktree (`worktree: "<branch>"`), or on another online machine (`machine: "<name>"`). Give helpers ' +
   'self-contained prompts, read their structured results instead of asking for transcripts, and stop them when done. ' +
   'sessions_overview and session_peek show every other session on this machine (read-only), e.g. to check that nothing ' +
-  'is left uncommitted or waiting on the user.';
+  'is left uncommitted or waiting on the user. native_sessions_list plus session_start `resume` pick up an earlier ' +
+  'conversation of an agent, including one started outside bizzi.';
 
 function text(t: string, structured?: Record<string, unknown>): CallToolResult {
   return { content: [{ type: 'text', text: t }], ...(structured ? { structuredContent: structured } : {}) };
@@ -101,7 +104,9 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
         'everything it needs in the prompt. `worktree: "<branch>"` runs it in a git worktree of the workspace (created ' +
         'if needed) so its edits stay separate. `scope: "child"` (default) stops it when you stop; "detached" outlives ' +
         'you. Its permission mode is never looser than yours. On another machine it works on that machine\'s copy of ' +
-        'the files (commit and push anything it should see first); an offline machine fails right away.',
+        'the files (commit and push anything it should see first); an offline machine fails right away. ' +
+        '`resume: "<ref>"` continues one of the agent\'s own earlier conversations (see native_sessions_list) instead ' +
+        'of starting fresh; `prompt` is then the next message in it.',
       inputSchema: {
         agent: agentSchema.describe('claude, codex, opencode, agy (terminal) or shell.'),
         prompt: z.string().min(1).describe('The task, self-contained.'),
@@ -116,6 +121,10 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
         effort: z.string().optional(),
         scope: z.enum(['child', 'detached']).optional(),
         title: z.string().optional().describe('Shown in the session list. Default: the start of the prompt.'),
+        resume: z
+          .string()
+          .optional()
+          .describe("An agent-native conversation id from native_sessions_list (a Claude session id, a Codex thread id): continue it instead of starting fresh. `agent` must match."),
         budget: z
           .object({
             usd: z.number().nonnegative().optional().describe('Metered spend cap (pay-per-token logins only).'),
@@ -140,6 +149,7 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
           ...(args.scope ? { scope: args.scope } : {}),
           ...(args.title ? { title: args.title } : {}),
           ...(args.budget ? { budget: args.budget } : {}),
+          ...(args.resume ? { resumeRef: args.resume } : {}),
         });
         const s = r.session;
         const where = r.workspace.kind === 'worktree' ? `worktree ${r.workspace.path} (branch ${r.workspace.branch})` : r.workspace.path;
@@ -343,6 +353,38 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
         if (helpers.length === 0) return text('No helpers.', { helpers: [] });
         const lines = helpers.map((h) => `${String(h.sessionId)} ${String(h.agent)} ${String(h.status)}${h.title ? ` — ${String(h.title)}` : ''}`);
         return text(lines.join('\n'), { helpers });
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'native_sessions_list',
+    {
+      title: 'List resumable conversations',
+      description:
+        "The agents' own conversations (Claude Code transcripts, Codex threads) recorded in a workspace's folder on this " +
+        'machine, newest first, including ones started outside bizzi. Resume one with session_start `resume: <ref>` ' +
+        '(same agent); `sessionId` marks those bizzi already has a session for.',
+      inputSchema: {
+        workspace: z.string().optional().describe('Workspace id or path on this machine. Default: yours.'),
+        agent: agentSchema.optional().describe('Only this agent\'s conversations.'),
+        limit: z.number().int().min(1).max(200).optional().describe('Default 50.'),
+      },
+    },
+    async (args) => {
+      try {
+        const r = await orch.nativeSessions(callerId, {
+          ...(args.workspace ? { workspace: args.workspace } : {}),
+          ...(args.agent ? { agent: args.agent } : {}),
+          ...(args.limit ? { limit: args.limit } : {}),
+        });
+        if (r.sessions.length === 0) return text(`No resumable conversations in ${r.workspace.path}.`, { workspacePath: r.workspace.path, sessions: [] });
+        const lines = r.sessions.map(
+          (n) => `${n.agent} ${n.ref} · ${n.updatedAt}${n.sessionId ? ` · bizzi session ${n.sessionId}` : ''}\n  ${n.title ?? n.preview ?? ''}${n.title && n.preview ? `\n  first prompt: ${n.preview}` : ''}`,
+        );
+        return text(lines.join('\n'), { workspacePath: r.workspace.path, sessions: r.sessions });
       } catch (err) {
         return errorResult(err);
       }

@@ -4,6 +4,7 @@ import type {
   ApprovalItem,
   ErrorItem,
   FileChangeItem,
+  ImportedItem,
   MessageItem,
   CompactItem,
   QuestionItem,
@@ -75,6 +76,8 @@ function ItemView(props: { sessionId: string; item: TimelineItem }): ReactNode {
       return <RestartRow item={item} />;
     case 'compact':
       return <CompactRow item={item} />;
+    case 'imported':
+      return <ImportedRow item={item} />;
     case 'cleared':
       return (
         <div className="flex items-center gap-3 text-xs text-muted" role="separator">
@@ -84,6 +87,23 @@ function ItemView(props: { sessionId: string; item: TimelineItem }): ReactNode {
         </div>
       );
   }
+}
+
+/** Brackets a resumed conversation's earlier history (`history.imported`), read from the agent's own records. */
+function ImportedRow(props: { item: ImportedItem }): ReactNode {
+  const { item } = props;
+  const agent = AGENT_LABEL[item.agent] ?? item.agent;
+  const label =
+    item.edge === 'start'
+      ? `↑ earlier conversation from ${agent}${item.omitted ? ` · ${item.omitted} older entries not shown` : ''}`
+      : '↓ resumed in bizzi · new messages from here';
+  return (
+    <div className="flex items-center gap-3 text-xs text-muted" role="separator">
+      <span className="h-px flex-1 bg-border" />
+      <span>{label}</span>
+      <span className="h-px flex-1 bg-border" />
+    </div>
+  );
 }
 
 /** Divider: "restarted on 2.1.322" (updates.md §5); the bizzi session and its seq carry on. */

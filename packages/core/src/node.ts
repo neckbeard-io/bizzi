@@ -189,6 +189,7 @@ const MACHINE_TARGET_METHODS: ReadonlySet<string> = new Set([
   'agents.models',
   'workspaces.list',
   'workspace.create',
+  'sessions.native',
   'sessions.list',
   'history.search',
   'agent.plan',
@@ -695,6 +696,11 @@ class Node implements BizziNode {
         return {};
       },
 
+      'sessions.native': async (p) => {
+        const agent = optString(p, 'agent') as AgentKind | undefined;
+        const limit = optInt(p, 'limit', 1, 200);
+        return { sessions: await s.native(reqString(p, 'workspaceId'), agent, limit ?? undefined) };
+      },
       'sessions.list': (p) => {
         const spawnedBy = optString(p, 'spawnedBy');
         return { sessions: s.list(optString(p, 'workspaceId'), spawnedBy !== undefined ? { spawnedBy } : {}) };

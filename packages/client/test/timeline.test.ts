@@ -142,3 +142,38 @@ test('tools left running by work that ended unrecorded stop spinning; agent turn
   const items = timelineItems(after);
   assert.ok(items.every((i) => !((i.kind === 'tool' || i.kind === 'subagent') && i.status === 'running')));
 });
+
+test('history.imported: earlier prompts, replies and tool calls between start and end markers, before new turns', () => {
+  const tl = reduceTimeline(
+    emptyTimeline('s_1'),
+    script([
+      {
+        type: 'history.imported',
+        data: {
+          agent: 'claude',
+          ref: 'abc',
+          omitted: 3,
+          items: [
+            { kind: 'user', text: 'find a food show', at: '2026-11-25T02:53:00.000Z' },
+            { kind: 'tool', name: 'Bash', toolKind: 'shell', text: 'ls' },
+            { kind: 'assistant', text: 'Try this.' },
+          ],
+        },
+      },
+      { type: 'turn.started', data: { turnId: 't_1', input: [{ type: 'text', text: 'anything newer?' }] } },
+    ]),
+  );
+  const items = timelineItems(tl);
+  assert.deepEqual(
+    items.map((i) => i.kind),
+    ['imported', 'turn', 'tool', 'message', 'imported', 'turn'],
+  );
+  const [start, prompt, tool, reply, end] = items;
+  assert.ok(start?.kind === 'imported' && start.edge === 'start' && start.omitted === 3 && start.agent === 'claude');
+  assert.ok(prompt?.kind === 'turn' && prompt.ts === '2026-11-25T02:53:00.000Z' && prompt.turnId === null);
+  assert.ok(tool?.kind === 'tool' && tool.status === 'ok' && tool.toolKind === 'shell' && tool.title === 'ls');
+  assert.ok(reply?.kind === 'message' && reply.role === 'assistant' && !reply.streaming);
+  assert.ok(end?.kind === 'imported' && end.edge === 'end');
+  // Imported prompts don't make a turn in flight.
+  assert.equal(items.filter((i) => i.kind === 'turn' && i.id.startsWith('hist:')).length, 1);
+});

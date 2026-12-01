@@ -11,6 +11,7 @@ import type {
   PipelineInfo,
   ContextUsage,
   BackgroundTask,
+  ImportedHistoryItem,
   SessionInfo,
   McpServerState,
   WidgetValue,
@@ -149,6 +150,12 @@ export interface SessionEventMap {
   'background.updated': { tasks: BackgroundTask[] };
   /** `session.clear` started a fresh conversation; `previousRef` is the agent session it left. */
   'context.cleared': { previousRef?: string };
+  /**
+   * The conversation's history from before bizzi resumed it (`session.create` with `resumeRef`), read
+   * from the agent's own records. Display only: it doesn't affect status, turns or usage. `omitted`:
+   * how many earlier entries were left out to keep it small.
+   */
+  'history.imported': { agent: AgentKind; ref: string; items: ImportedHistoryItem[]; omitted?: number };
   /** Per-login usage observed during this session (rate-limit events etc.); the core republishes it globally. */
   'account.usage': AccountUsage;
   /** The agent process is being replaced at a safe point (updates.md §5). The bizzi session carries on. */

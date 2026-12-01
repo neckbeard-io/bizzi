@@ -136,7 +136,7 @@ Your plain `claude` in a terminal, the Codex IDE extension, the Antigravity GUI,
 - **Reads:**
   - bizzi registers its MCP server once in each agent's **user-level** config (`~/.claude.json`, `~/.codex/config.toml`, `opencode.json`, agy settings) as a managed entry. The server resolves scope from the process cwd / MCP roots on each call.
   - Rules are projected into files those agents read: global rules into managed blocks in user-level instruction files; project/workspace rules into local-only files.
-- **Writes:** MCP calls and native-memory harvest go through the same policy engine. (Transcripts of ambient sessions aren't in bizzi's event log; importing them is a later feature.)
+- **Writes:** MCP calls and native-memory harvest go through the same policy engine. (Transcripts of ambient sessions aren't in bizzi's event log until one is resumed in bizzi, which imports its history: spec §4 "Resuming the agent's own conversations".)
 
 **File projection rules (both modes):**
 

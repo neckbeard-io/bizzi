@@ -10,8 +10,10 @@ import type {
   AgentCapabilities,
   AgentProbe,
   EmitFn,
+  ImportedHistoryItem,
   McpServerSpec,
   ModelOption,
+  NativeSession,
   ProcessLauncher,
   SessionMode,
   StartSessionOptions,
@@ -20,7 +22,7 @@ import type { McpServerConfig, ModelInfo, Options, SDKUserMessage, SettingSource
 import { EFFORT_LEVELS, PERMISSION_MODES, isEffort, isPermissionMode } from './mapping.ts';
 import { findClaudeBinary, probeClaude } from './probe.ts';
 import { ClaudeSession } from './session.ts';
-import { hasTranscript } from './transcript.ts';
+import { hasTranscript, listTranscripts, readTranscriptHistory } from './transcript.ts';
 import { keyFingerprint } from './usage.ts';
 import type { QueryFn } from './types.ts';
 
@@ -124,6 +126,19 @@ export class ClaudeAdapter implements AgentAdapter {
   capabilities(mode: SessionMode): AgentCapabilities {
     if (mode !== 'structured') return { ...NO_CAPABILITIES, modes: [] };
     return { ...STRUCTURED_CAPABILITIES, permissionModes: [...PERMISSION_MODES], effort: [...EFFORT_LEVELS], modes: ['structured'] };
+  }
+
+  /** Claude Code transcripts recorded in `cwd` (`sessions.native`); reads files only, starts nothing. */
+  listNativeSessions(cwd: string, opts: { limit: number; env?: Record<string, string> }): Promise<Omit<NativeSession, 'sessionId'>[]> {
+    return listTranscripts(cwd, { limit: opts.limit, env: { ...process.env, ...opts.env, ...(this.#opts.sdkOptions?.env ?? {}) } });
+  }
+
+  /** A Claude Code transcript as imported history (`history.imported`); reads the file only. */
+  readNativeHistory(
+    ref: string,
+    opts: { cwd: string; maxItems: number; env?: Record<string, string> },
+  ): Promise<{ items: ImportedHistoryItem[]; omitted: number } | undefined> {
+    return readTranscriptHistory(ref, { cwd: opts.cwd, maxItems: opts.maxItems, env: { ...process.env, ...opts.env, ...(this.#opts.sdkOptions?.env ?? {}) } });
   }
 
   /**

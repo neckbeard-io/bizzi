@@ -28,6 +28,7 @@ import type {
   MachineTarget,
   MethodParams,
   ModelOption,
+  NativeSession,
   MethodResult,
   OrchestrationSettings,
   PipelineInfo,
@@ -1052,6 +1053,12 @@ export class BizziStore {
     const { session } = await this.client.request('session.create', params);
     this.upsertSession(session);
     return session;
+  }
+
+  /** The agents' own conversations in a workspace's directory that a new session can resume (`sessions.native`). */
+  async nativeSessions(workspaceId: string, agent?: AgentKind): Promise<NativeSession[]> {
+    const { sessions } = await this.client.request('sessions.native', agent ? { workspaceId, agent } : { workspaceId }, { timeoutMs: 60_000 });
+    return sessions;
   }
 
   async forkSession(sessionId: string, title?: string): Promise<SessionInfo> {

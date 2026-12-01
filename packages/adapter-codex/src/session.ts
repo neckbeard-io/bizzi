@@ -244,7 +244,7 @@ interface ToolStart {
   input?: unknown;
 }
 
-function toolStartFor(item: ThreadItem): ToolStart | undefined {
+export function toolStartFor(item: ThreadItem): ToolStart | undefined {
   switch (item.type) {
     case 'commandExecution':
       return {

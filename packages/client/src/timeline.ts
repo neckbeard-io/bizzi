@@ -190,6 +190,18 @@ export interface ClearedItem extends ItemBase {
   kind: 'cleared';
 }
 
+/**
+ * Where a resumed conversation's earlier history (`history.imported`) begins and ends. The entries in
+ * between are ordinary turn, message and tool items with ids starting `hist:`.
+ */
+export interface ImportedItem extends ItemBase {
+  kind: 'imported';
+  edge: 'start' | 'end';
+  agent: AgentKind;
+  /** start only: earlier entries left out of the import. */
+  omitted?: number;
+}
+
 export interface RawItem extends ItemBase {
   kind: 'raw';
   agent: AgentKind;
@@ -212,6 +224,7 @@ export type TimelineItem =
   | RestartItem
   | CompactItem
   | ClearedItem
+  | ImportedItem
   | RawItem;
 
 export type TimelineItemKind = TimelineItem['kind'];
@@ -667,6 +680,20 @@ function applyEvent(d: Draft, ev: SessionEvent): void {
       if (ev.data.after !== undefined) item.after = ev.data.after;
       d.put(item);
       if (tl.context && ev.data.after !== undefined) tl.context = { ...tl.context, used: ev.data.after };
+      return;
+    }
+    case 'history.imported': {
+      const { agent, items, omitted } = ev.data;
+      const at = (i: { at?: string }): string => i.at ?? ev.ts;
+      d.put({ ...base(d, `hist:${ev.seq}:start`, ev), turnId: null, kind: 'imported', edge: 'start', agent, ...(omitted ? { omitted } : {}) });
+      items.forEach((h, i) => {
+        const id = `hist:${ev.seq}:${i}`;
+        const b = { id, seq: ev.seq, ts: at(h), turnId: null };
+        if (h.kind === 'user') d.put({ ...b, kind: 'turn', input: [{ type: 'text', text: h.text }] });
+        else if (h.kind === 'assistant') d.put({ ...b, kind: 'message', messageId: id, role: 'assistant', text: h.text, streaming: false });
+        else d.put({ ...b, kind: 'tool', toolId: id, toolKind: h.toolKind ?? 'other', name: h.name ?? 'tool', title: h.text, output: '', status: 'ok' });
+      });
+      d.put({ ...base(d, `hist:${ev.seq}:end`, ev), turnId: null, kind: 'imported', edge: 'end', agent });
       return;
     }
     case 'context.cleared': {
