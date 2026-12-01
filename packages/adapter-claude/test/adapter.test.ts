@@ -531,6 +531,24 @@ test('set(): model, permission mode and effort go through the SDK controls', asy
   await session.stop();
 });
 
+test('the Stop hook reports the applied effort; configured hooks are kept', async () => {
+  const mine = async () => ({});
+  const { session, c, fq } = await setup(() => {}, {}, { sdkOptions: { hooks: { Stop: [{ hooks: [mine] }], PreToolUse: [{ hooks: [mine] }] } } });
+  const hooks = fq.options.hooks!;
+  assert.equal(hooks.PreToolUse?.[0]?.hooks[0], mine);
+  assert.equal(hooks.Stop?.length, 2);
+  assert.equal(hooks.Stop?.[1]?.hooks[0], mine);
+  const stop = hooks.Stop![0]!.hooks[0]!;
+  const opts = { signal: new AbortController().signal };
+  const input = (extra: object) => ({ hook_event_name: 'Stop', session_id: 'x', transcript_path: '', cwd: '/tmp/ws', stop_hook_active: false, ...extra }) as never;
+  await stop(input({ effort: { level: 'xhigh' } }), undefined, opts);
+  await stop(input({ effort: { level: 'xhigh' } }), undefined, opts);
+  await stop(input({ agent_id: 'sub', effort: { level: 'low' } }), undefined, opts);
+  await stop(input({}), undefined, opts);
+  assert.deepEqual(c.of('session.info').filter((i) => 'effort' in i), [{ effort: 'xhigh' }]);
+  await session.stop();
+});
+
 test('init updates session.info only on change; status permission mode changes are reported', async () => {
   const { session, c } = await setup((fq, u) => {
     fq.emit(

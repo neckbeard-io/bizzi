@@ -21,6 +21,8 @@ import type {
 import type {
   CanUseTool,
   ElicitationResult,
+  HookCallbackMatcher,
+  HookEvent,
   OnElicitation,
   PermissionResult,
   PermissionUpdate,
@@ -370,6 +372,27 @@ export class ClaudeSession implements AdapterSession {
       this.#emit({ type: 'turn.completed', data: error ? { turnId: w.turnId, stopReason, error } : { turnId: w.turnId, stopReason } });
     }
   }
+
+  /**
+   * SDK hooks the session needs. Claude Code doesn't put the applied effort in its init message, but a
+   * main-thread Stop hook carries it, so a session with no effort picked learns the real level after a turn.
+   */
+  readonly hooks: Partial<Record<HookEvent, HookCallbackMatcher[]>> = {
+    Stop: [
+      {
+        hooks: [
+          (input) => {
+            const level = (input as { effort?: { level?: unknown } | null }).effort?.level;
+            if (!input.agent_id && typeof level === 'string' && level && level !== this.#info.effort) {
+              this.#info.effort = level;
+              this.#emit({ type: 'session.info', data: { effort: level } });
+            }
+            return Promise.resolve({});
+          },
+        ],
+      },
+    ],
+  };
 
   // ---------------------------------------------------------------- approvals
 

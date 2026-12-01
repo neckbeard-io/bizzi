@@ -216,6 +216,7 @@ function SessionChips(props: { sessionId: string; disabled: boolean }): ReactNod
       {efforts.length > 0 ? (
         <ChipSelect display={session.effort ?? 'effort'} title="Effort" aria-label="Effort" value={session.effort ?? ''} onChange={(e) => void set.run({ effort: e.target.value })}>
           {!session.effort ? <option value="">default effort</option> : null}
+          {session.effort && !efforts.includes(session.effort) ? <option value={session.effort}>{session.effort}</option> : null}
           {efforts.map((m) => (
             <option key={m} value={m}>
               {m}

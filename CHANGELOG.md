@@ -36,6 +36,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 
 ### Changed
 - A hub's web page no longer offers the demo: no **Try the demo** link or demo hub on its sign-in screen, and `?mock=1` is ignored there. The desktop and phone apps keep it.
+- The effort chip in a Claude session's message box now shows the effort Claude Code actually uses (for example **high**) once a turn has run, instead of a generic "effort", and the default model chip shows just the model name, such as **Opus 5.5**, without its description.
 - The context bar at the top of a session now looks like the usage meters in the bottom bar: a green, amber or red fill with the percentage in bold, and ⚠ when it gets close to compacting.
 - The usage panel is easier to read at a glance: each login shows its agent's colored tile, meters and percentages use the same bright colors as the bottom bar with ⚠ near a limit and ✕ when limited, and reset times stand out.
 - Long lines in code blocks now wrap instead of making you scroll sideways. To scroll instead, switch it in Settings › Appearance (per device).
