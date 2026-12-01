@@ -150,3 +150,40 @@ test('install jobs that finished before the client connected are not brought bac
   assert.equal(jobs.job_run?.done, true);
   assert.equal(jobs.job_run?.log.length, 2);
 });
+
+test('replayed session and workspace history does not override the loaded lists', async (t) => {
+  const server = await FakeServer.start();
+  server.handlers.set('sessions.list', () => ({ sessions: [SESSION] }));
+  server.handlers.set('session.get', () => ({ session: SESSION, capabilities: NO_SESSION }));
+  const client = new BizziClient({ backoff: { baseMs: 10, maxMs: 20 }, requestTimeoutMs: 1000 });
+  const scheduler = createManualScheduler();
+  const store = new BizziStore(client, { scheduler });
+  t.after(async () => {
+    store.dispose();
+    client.close();
+    await server.stop();
+  });
+  // History: s_1 once waited on an approval, s_gone was created and later deleted, s_old's last
+  // snapshot never made it into the current list.
+  const old = { ...SESSION, status: 'waiting_approval' as const };
+  server.push('global', { type: 'session.created', data: { session: { ...SESSION, id: 's_gone' } } });
+  server.push('global', { type: 'session.updated', data: { session: old } });
+  server.push('global', { type: 'session.created', data: { session: { ...SESSION, id: 's_old', status: 'running' } } });
+  server.push('global', { type: 'session.removed', data: { sessionId: 's_gone', workspaceId: 'w_1' } });
+  server.push('global', { type: 'workspace.created', data: { workspace: { id: 'w_old', machineId: 'm_1', path: '/tmp/old', name: 'old', createdAt: SESSION.createdAt } } as never });
+  await client.connect(server.url, 'secret');
+  await waitFor(() => client.lastSeq('global') === 5 && server.requests.some((r) => r.method === 'sessions.list'));
+  await new Promise((r) => setTimeout(r, 20));
+  scheduler.flush();
+  const s = store.getState();
+  assert.deepEqual(Object.keys(s.sessions), ['s_1']);
+  assert.equal(s.sessions.s_1?.status, 'idle');
+  assert.equal(s.workspaces?.w_old, undefined);
+  assert.ok(!server.requests.some((r) => r.method === 'session.get'), 'no session opened for a long-gone approval');
+
+  // Live updates still apply.
+  server.push('global', { type: 'session.updated', data: { session: { ...SESSION, status: 'running' } } });
+  await waitFor(() => client.lastSeq('global') === 6);
+  scheduler.flush();
+  assert.equal(store.getState().sessions.s_1?.status, 'running');
+});
