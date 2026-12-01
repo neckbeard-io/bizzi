@@ -9,6 +9,7 @@ import { isMac, useGlobalHotkeys } from '../app/hotkeys.ts';
 import { navigate, useIsWide, useRoute, useTheme } from '../app/hooks.ts';
 import type { ThemePref } from '../app/hooks.ts';
 import { useTargetMachineId } from '../app/machine.ts';
+import { setWorkspaceLookup } from '../app/tabs.ts';
 import { sidebarGroupStore, sidebarStore, useSidebarGroupBy, useSidebarPref } from '../app/sidebar.ts';
 import { useServerThemes } from '../app/theme.ts';
 import { Icon } from '../components/icons.tsx';
@@ -28,6 +29,7 @@ import { MachinesView } from './MachinesView.tsx';
 import { MachineView } from './MachineView.tsx';
 import { WorkspaceView } from './WorkspaceView.tsx';
 import { WorkspacesView } from './WorkspacesView.tsx';
+import { TabStrip } from './TabStrip.tsx';
 import { MachineTree } from './sidebar/MachineTree.tsx';
 import { StateList } from './sidebar/StateList.tsx';
 import { UsageBar } from './usage/Usage.tsx';
@@ -52,6 +54,9 @@ export function Shell(props: { onFatal: (message: string) => void }): ReactNode 
 
   // Theme choice and custom themes come from the server (theming.md §5).
   useServerThemes(store, conn.state === 'open');
+
+  // Closing a session's last tab shows its workspace.
+  useEffect(() => setWorkspaceLookup((id) => store.getState().sessions[id]?.workspaceId ?? null), [store]);
 
   useEffect(() => {
     if (conn.state === 'closed' && conn.lastError) onFatal(conn.lastError.message);
@@ -108,7 +113,7 @@ export function Shell(props: { onFatal: (message: string) => void }): ReactNode 
         <div className="flex min-h-0 flex-1">
           <Sidebar route={shown} />
           <main className="flex min-w-0 flex-1 flex-col">
-            <TitleBarStrip className="bg-panel" />
+            <TabStrip />
             <ConnectionBanner />
             <div className="min-h-0 flex-1">{main}</div>
           </main>
