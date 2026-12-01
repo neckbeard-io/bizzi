@@ -730,6 +730,14 @@ export class MockCore implements MockHost {
         }
         return { seenThrough: s.seenThrough ?? 0 };
       }
+      case 'session.dismissAsks': {
+        const s = this.session(p.sessionId);
+        if (s.asks !== undefined) {
+          delete s.asks;
+          this.emit(GLOBAL_CHANNEL, { type: 'session.updated', data: { session: { ...s } } });
+        }
+        return {};
+      }
       case 'session.restart': {
         const s = this.liveSession(p.sessionId);
         const installed = this.provision.agents.get(s.machineId)?.find((a) => a.agent === s.agent)?.version;

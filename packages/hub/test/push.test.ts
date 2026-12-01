@@ -84,6 +84,25 @@ test('approval requests are pushed to ntfy with a click-through link; short turn
   assert.equal(ntfy.got.length, 1);
 });
 
+test('NtfyPusher: a turn that ends by asking the user notifies, however short', async () => {
+  const sent: { headers: Record<string, string>; body: string }[] = [];
+  const fakeFetch = (async (_url: string, init: { headers: Record<string, string>; body: string }) => {
+    sent.push({ headers: init.headers, body: init.body });
+    return new Response('{}');
+  }) as unknown as typeof fetch;
+  const now = Date.parse('2026-11-06T12:00:00.000Z');
+  const pusher = new NtfyPusher({ url: 'http://ntfy/x', debounceMs: 20, logger: nullLogger, describe: () => ({ session: 'S' }), fetch: fakeFetch, now: () => now });
+  const ev = (type: string, data: unknown, ts: number, seq: number) =>
+    ({ ch: 'session:s_1', seq, ts: new Date(ts).toISOString(), type, data }) as ChannelEvent;
+  pusher.handle(ev('turn.started', { turnId: 't1', input: [] }, now - 2000, 1));
+  pusher.handle(ev('turn.completed', { turnId: 't1', stopReason: 'end_turn', asks: 'Which ones should I take on?' }, now, 2));
+  await sleep(60);
+  await pusher.close();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.headers.Title, 'Question: S');
+  assert.match(sent[0]!.body, /Which ones should I take on\?/);
+});
+
 test('NtfyPusher: long turns notify, bursts are debounced, stale events are ignored', async () => {
   const sent: { headers: Record<string, string>; body: string }[] = [];
   const fakeFetch = (async (_url: string, init: { headers: Record<string, string>; body: string }) => {

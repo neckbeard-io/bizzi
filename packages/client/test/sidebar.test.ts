@@ -446,3 +446,15 @@ test('by state: equality tracks what the view shows', () => {
   assert.equal(stateSectionsEqual(selectSessionsByState(a), selectSessionsByState(c)), false);
   assert.deepEqual(selectSessionsByState(state([])), []);
 });
+
+test('a session whose last reply asks the user waits on them, seen or not, with the question as its reason', () => {
+  const s = state([
+    sess('a', { asks: 'Which ones do you want me to take on?', doneSeq: 5 }),
+    sess('b', { asks: 'stale', status: 'running' }),
+  ]);
+  assert.equal(sessionMarkState(s, s.sessions.a!), 'waiting');
+  assert.equal(sessionMarkState(s, s.sessions.b!), 'working');
+  assert.equal(selectWaitingCount(s), 1);
+  const row = selectWorkspaceRow(s, 'w1');
+  assert.deepEqual(row.urgent && { state: row.urgent.state, text: row.urgent.text }, { state: 'waiting', text: 'Which ones do you want me to take on?' });
+});

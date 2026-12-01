@@ -139,6 +139,9 @@ export function sessionMarkState(s: BizziState, session: SessionInfo): MarkState
   if (tl && (tl.pendingApprovals.length > 0 || tl.pendingQuestions.length > 0 || (tl.prompt !== null && st !== 'idle'))) return 'waiting';
   if (st === 'failed') return 'failed';
   if (st === 'running' || st === 'starting') return 'working';
+  // The last reply ended by asking the user something: waiting on them until they answer or dismiss it,
+  // whether or not they have looked at it.
+  if (st === 'idle' && session.asks) return 'waiting';
   // The turn is over but the agent left work running (a shell command, a subagent): still active.
   if (session.background?.length) return 'background';
   return isDoneUnseen(s, session) ? 'done' : 'idle';
@@ -276,6 +279,8 @@ export function waitingText(s: BizziState, sessionId: string): string {
     const q = qId ? tl.items[`q:${qId}`] : undefined;
     if (q && q.kind === 'question') return q.text;
   }
+  const asks = s.sessions[sessionId]?.asks;
+  if (asks && prompt === null) return asks;
   if (prompt === 'login') return 'login needed';
   if (prompt === 'budget') return tl?.statusReason ? `budget: ${tl.statusReason}` : 'budget reached';
   if (tl?.statusReason) return tl.statusReason;

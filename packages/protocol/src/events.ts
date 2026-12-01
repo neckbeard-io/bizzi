@@ -93,8 +93,11 @@ export interface SessionEventMap {
    * A steer that never gets one before its turn ends was not read.
    */
   'turn.steer.delivered': { steerId: string };
-  /** Emitted by the adapter when the turn finishes, with the same turnId. */
-  'turn.completed': { turnId: string; stopReason: StopReason; usage?: Usage; error?: string };
+  /**
+   * Emitted by the adapter when the turn finishes, with the same turnId. `asks` is set by the core, never by
+   * adapters: the question the turn's final reply ends on (a heuristic), so the session waits on the user.
+   */
+  'turn.completed': { turnId: string; stopReason: StopReason; usage?: Usage; error?: string; asks?: string };
   /** `parentToolId` set when the text comes from a subagent started by that tool call. */
   'message.delta': { messageId: string; role: 'assistant'; text: string; parentToolId?: string };
   'message.completed': {

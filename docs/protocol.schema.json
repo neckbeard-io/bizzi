@@ -237,6 +237,15 @@
         "$ref": "#/$defs/result:session.markSeen"
       }
     },
+    "session.dismissAsks": {
+      "description": "Clear `SessionInfo.asks`: the user has dealt with the question the last reply ended on. A no-op without one.",
+      "params": {
+        "$ref": "#/$defs/params:session.dismissAsks"
+      },
+      "result": {
+        "$ref": "#/$defs/result:session.dismissAsks"
+      }
+    },
     "session.restart": {
       "description": "Restart the agent process on the installed version at the next safe point and resume (updates.md §5).",
       "params": {
@@ -964,7 +973,7 @@
         }
       },
       "turn.completed": {
-        "description": "Emitted by the adapter when the turn finishes, with the same turnId.",
+        "description": "Emitted by the adapter when the turn finishes, with the same turnId. `asks` is set by the core, never by adapters: the question the turn's final reply ends on (a heuristic), so the session waits on the user.",
         "data": {
           "$ref": "#/$defs/session:turn.completed"
         }
@@ -4007,6 +4016,7 @@
         "session.steer",
         "session.interrupt",
         "session.markSeen",
+        "session.dismissAsks",
         "session.restart",
         "session.stop",
         "session.reopen",
@@ -5157,6 +5167,25 @@
             },
             "params": {
               "$ref": "#/$defs/params:session.markSeen"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "session.dismissAsks"
+            },
+            "params": {
+              "$ref": "#/$defs/params:session.dismissAsks"
             }
           }
         },
@@ -8008,6 +8037,10 @@
           "description": "Seq of the session's latest `turn.completed` (0 before its first turn ends). \"Done, not yet seen\" compares this, not `lastSeq`, so events between turns (agent restarts, status and context reports) don't count as new output. Absent from older servers; clients then fall back to `lastSeq`.",
           "type": "number"
         },
+        "asks": {
+          "description": "The question the session's last turn ended on: its final reply asks the user something in plain text (a heuristic, not a pending `question.asked`). Lists show the session as waiting on the user until the next turn starts or someone dismisses it (`session.dismissAsks`). Viewing the session doesn't clear it.",
+          "type": "string"
+        },
         "context": {
           "description": "Latest context-window occupancy the agent reported (`context.updated`), without the breakdown, so lists (the sidebar tree) can show it for sessions nobody has open. Absent until the agent reports one.",
           "$ref": "#/$defs/SessionContext"
@@ -10471,6 +10504,17 @@
         "sessionId"
       ]
     },
+    "params:session.dismissAsks": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ]
+    },
     "params:session.fork": {
       "type": "object",
       "properties": {
@@ -11809,6 +11853,9 @@
     "result:session.delete": {
       "$ref": "#/$defs/Empty"
     },
+    "result:session.dismissAsks": {
+      "$ref": "#/$defs/Empty"
+    },
     "result:session.fork": {
       "type": "object",
       "properties": {
@@ -12699,6 +12746,9 @@
           "$ref": "#/$defs/Usage"
         },
         "error": {
+          "type": "string"
+        },
+        "asks": {
           "type": "string"
         }
       },

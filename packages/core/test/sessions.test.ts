@@ -545,3 +545,41 @@ test('session info keeps the latest context occupancy; session.updated only when
   await node.call('session.clear', { sessionId: session.id });
   await waitFor(() => node.sessions.get(session.id).session.context === undefined, 5000, 'context reset by clear');
 });
+
+test('a reply that ends by asking the user marks the session asks until the next turn or a dismiss', async (t) => {
+  const { node, workspace } = await setup(t);
+  const session = await idleSession(node, workspace.id);
+  const ch = record(node, sessionChannel(session.id));
+  const info = () => node.sessions.get(session.id).session;
+
+  const first = await node.call('session.send', { sessionId: session.id, input: text('Which tickets should I take on?') });
+  const done = await ch.waitFor('turn.completed', (e) => e.data.turnId === first.turnId);
+  assert.equal(done.data.asks, 'echo: Which tickets should I take on?');
+  assert.equal(info().asks, 'echo: Which tickets should I take on?');
+  // Seeing the session doesn't clear it.
+  node.sessions.markSeen(session.id, info().lastSeq);
+  assert.equal(info().asks, 'echo: Which tickets should I take on?');
+
+  // The next turn clears it; a reply that asks nothing leaves it clear.
+  const second = await node.call('session.send', { sessionId: session.id, input: text('All of them.') });
+  assert.equal(info().asks, undefined);
+  const done2 = await ch.waitFor('turn.completed', (e) => e.data.turnId === second.turnId);
+  assert.equal(done2.data.asks, undefined);
+  assert.equal(info().asks, undefined);
+
+  // Dismissing clears it without a turn and broadcasts the change.
+  const third = await node.call('session.send', { sessionId: session.id, input: text('Merge it?') });
+  await ch.waitFor('turn.completed', (e) => e.data.turnId === third.turnId);
+  assert.equal(info().asks, 'echo: Merge it?');
+  const g = record(node, GLOBAL_CHANNEL);
+  await node.call('session.dismissAsks', { sessionId: session.id });
+  assert.equal(info().asks, undefined);
+  await g.waitFor('session.updated', (e) => e.data.session.id === session.id && e.data.session.asks === undefined);
+  await node.call('session.dismissAsks', { sessionId: session.id });
+
+  // An interrupted turn doesn't ask anything.
+  const fourth = await node.call('session.send', { sessionId: session.id, input: text('/slow 2000') });
+  await node.call('session.interrupt', { sessionId: session.id });
+  const done4 = await ch.waitFor('turn.completed', (e) => e.data.turnId === fourth.turnId);
+  assert.equal(done4.data.asks, undefined);
+});

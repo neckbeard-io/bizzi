@@ -36,12 +36,14 @@ import {
   type SessionMode,
   type SessionStatus,
   type StartSessionOptions,
+  type StopReason,
   type Usage,
   type WorkspaceInfo,
 } from '@bizzi/protocol';
 import type { AdapterRegistry } from './agents.ts';
 import { addTurn, budgetReached, parseBudget, sumSpent, usd, zeroSpent, type Spent } from './budget.ts';
 import { REPLAY_PAGE, type EventBus } from './bus.ts';
+import { trailingQuestion } from './history.ts';
 import { clampPermission } from './orchestration.ts';
 import { installKey, precheckProblem } from './restart.ts';
 import type { SessionState, Store } from './store.ts';
@@ -233,6 +235,8 @@ interface Runtime {
   state: SessionState;
   /** The user's latest messages (text), newest last, for re-titling (not persisted). */
   recent?: string[];
+  /** The current turn's latest top-level assistant text, for `SessionInfo.asks` (not persisted). */
+  lastReply?: string;
   adapter?: AgentAdapter;
   handle?: AdapterSession;
   starting?: Promise<AdapterSession>;
@@ -528,6 +532,26 @@ export class Sessions {
     this.#persist(rt);
     this.#d.bus.append(GLOBAL_CHANNEL, { type: 'session.updated', data: { session: { ...rt.info } } });
     return next;
+  }
+
+  /** Clear `asks`: the user has dealt with the question the last reply ended on. Emits `session.updated`. */
+  dismissAsks(id: string): void {
+    const rt = this.#get(id);
+    if (rt.deleted) throw new BizziError('not_found', `session ${id} not found`);
+    if (rt.info.asks === undefined) return;
+    delete rt.info.asks;
+    // Not a change to the session itself: updatedAt (list order) stays put.
+    this.#persist(rt);
+    this.#d.bus.append(GLOBAL_CHANNEL, { type: 'session.updated', data: { session: { ...rt.info } } });
+  }
+
+  /**
+   * The question a finished turn's final reply ends on, when it asks the user something in plain text. Only
+   * for turns that ended normally, and not for helpers: their parent session reads and answers them.
+   */
+  #asks(rt: Runtime, stopReason: StopReason): string | undefined {
+    if (stopReason !== 'end_turn' || rt.info.spawnedBy !== undefined || !rt.lastReply) return undefined;
+    return trailingQuestion(rt.lastReply);
   }
 
   get(id: string): { session: SessionInfo; capabilities: AgentCapabilities } {
@@ -2008,6 +2032,9 @@ export class Sessions {
       if (body.data.turnId !== rt.state.currentTurnId) return;
       // A turn's approvals and questions end with it; resolve them before the turn closes.
       this.#cancelPending(rt, false);
+      const { asks: _fromAdapter, ...data } = body.data;
+      const asks = this.#asks(rt, body.data.stopReason);
+      body = { type: 'turn.completed', data: asks ? { ...data, asks } : data };
     }
     const ev = this.#d.bus.append(sessionChannel(rt.info.id), body);
     rt.info.lastSeq = ev.seq;
@@ -2026,6 +2053,8 @@ export class Sessions {
       case 'turn.started':
         rt.state.currentTurnId = body.data.turnId;
         rt.cancelled.clear();
+        rt.lastReply = undefined;
+        delete info.asks;
         setStatus('running');
         changed = true;
         // bizzi's own continue-after-restart and turns the agent started itself aren't the user's
@@ -2034,6 +2063,9 @@ export class Sessions {
         break;
       case 'turn.completed':
         info.doneSeq = ev.seq;
+        rt.lastReply = undefined;
+        if (body.data.asks) info.asks = body.data.asks;
+        else delete info.asks;
         rt.state.currentTurnId = undefined;
         rt.state.spent = addTurn(rt.state.spent ?? zeroSpent(), body.data.usage as Usage | undefined, info.billing);
         rt.responders.clear();
@@ -2070,6 +2102,9 @@ export class Sessions {
         break;
       case 'session.status':
         setStatus(body.data.status);
+        break;
+      case 'message.completed':
+        if (body.data.role === 'assistant' && !body.data.parentToolId && body.data.text.trim()) rt.lastReply = body.data.text;
         break;
       case 'session.info':
         for (const k of ['agentSessionRef', 'model', 'permissionMode', 'effort', 'title'] as const) {

@@ -318,6 +318,12 @@ export interface SessionInfo {
    */
   doneSeq?: number;
   /**
+   * The question the session's last turn ended on: its final reply asks the user something in plain text
+   * (a heuristic, not a pending `question.asked`). Lists show the session as waiting on the user until the
+   * next turn starts or someone dismisses it (`session.dismissAsks`). Viewing the session doesn't clear it.
+   */
+  asks?: string;
+  /**
    * Latest context-window occupancy the agent reported (`context.updated`), without the breakdown, so lists
    * (the sidebar tree) can show it for sessions nobody has open. Absent until the agent reports one.
    */
