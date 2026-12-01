@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { SessionEvent, SessionEventBody } from '@bizzi/protocol';
-import { emptyTimeline, questionSpecs, reduceTimeline, selectInbox, timelineItems } from '../src/index.ts';
+import { emptyTimeline, questionSpecs, reduceTimeline, selectInbox, steerState, timelineItems, waitingSteers } from '../src/index.ts';
 import type { BizziState } from '../src/index.ts';
 
 function script(bodies: SessionEventBody[], start = 1): SessionEvent[] {
@@ -81,6 +81,35 @@ test('turn.steered becomes a steer item inside the running turn', () => {
   assert.ok(steer?.kind === 'steer');
   assert.equal(steer.turnId, 't_1');
   assert.deepEqual(steer.input, [{ type: 'text', text: 'only the checkout spec' }]);
+});
+
+test('steer receipts: waiting while the turn runs, read once delivered, unread if the turn ends first', () => {
+  const events = script([
+    { type: 'turn.started', data: { turnId: 't_1', input: [{ type: 'text', text: 'run the tests' }] } },
+    { type: 'turn.steered', data: { turnId: 't_1', input: [{ type: 'text', text: 'one' }], steerId: 'st_1' } },
+    { type: 'turn.steered', data: { turnId: 't_1', input: [{ type: 'text', text: 'two' }], steerId: 'st_2' } },
+    { type: 'turn.steer.delivered', data: { steerId: 'st_1' } },
+    { type: 'turn.completed', data: { turnId: 't_1', stopReason: 'interrupted' } },
+  ]);
+  const running = reduceTimeline(emptyTimeline('s_1'), events.slice(0, 3));
+  assert.deepEqual(waitingSteers(running), ['steer:st_1', 'steer:st_2']);
+  const one = running.items['steer:st_1'];
+  assert.ok(one?.kind === 'steer');
+  assert.equal(steerState(one, running, true), 'waiting');
+  assert.equal(steerState(one, running, false), 'sent');
+
+  const read = reduceTimeline(running, events.slice(3, 4));
+  assert.deepEqual(waitingSteers(read), ['steer:st_2']);
+  const oneRead = read.items['steer:st_1'];
+  assert.ok(oneRead?.kind === 'steer');
+  assert.equal(oneRead.deliveredAt, events[3]!.ts);
+  assert.equal(steerState(oneRead, read, true), 'read');
+
+  const done = reduceTimeline(read, events.slice(4));
+  assert.deepEqual(waitingSteers(done), []);
+  const two = done.items['steer:st_2'];
+  assert.ok(two?.kind === 'steer');
+  assert.equal(steerState(two, done, true), 'unread');
 });
 
 test("approval.resolved 'cancelled' resolves the approval, unblocks the tool and the status", () => {

@@ -318,9 +318,16 @@ export class FakeOpenCode {
   #prompt(s: FakeSession, body: Record<string, unknown>, res: ServerResponse): void {
     const text = String(body.text ?? '');
     const inboxID = this.id('msg');
+    const delivered = (): void => this.emit('session.inbox.delivered', { sessionID: s.id, inboxID }, { directory: s.directory, durable: true });
+    // A steer the running execution takes in before the prompt request even answers.
+    if (s.running && text.startsWith('early:')) delivered();
     json(res, 200, { data: { id: inboxID, sessionID: s.id, time: { created: Date.now() }, type: 'user', payload: { text }, delivery: body.delivery ?? 'steer' } });
     this.emit('session.inbox.enqueued', { inboxID, sessionID: s.id, item: { type: 'user', payload: { text }, delivery: body.delivery ?? 'steer' } }, { directory: s.directory, durable: true });
-    if (s.running) return; // steer: delivered into the running execution
+    if (s.running) {
+      // steer: delivered into the running execution at its next step
+      if (!text.startsWith('early:') && !text.startsWith('undelivered:')) setTimeout(delivered, 5);
+      return;
+    }
     const scenario = /^scenario:(\w+)/.exec(text)?.[1] ?? 'basic';
     setTimeout(() => void this.#run(s, scenario), 5);
   }

@@ -87,6 +87,7 @@ const CLAUDE_CAPS: AgentCapabilities = {
   modes: ['structured', 'terminal'],
   streaming: 'token',
   steer: true,
+  steerReceipts: true,
   interrupt: true,
   fork: true,
   resume: true,

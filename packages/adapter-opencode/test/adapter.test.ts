@@ -176,6 +176,19 @@ describe('turns', () => {
     assert.equal((await rec.waitFor('turn.completed')).stopReason, 'interrupted');
   });
 
+  test('steer receipts: session.inbox.delivered, also when it beats the prompt response', async () => {
+    const { s, rec } = await start();
+    await s.send('t_r', [{ type: 'text', text: 'scenario:silent' }]);
+    await new Promise((r) => setTimeout(r, 30)); // the fake execution starts after 5 ms
+    await s.steer!([{ type: 'text', text: 'also do X' }], 'st_a');
+    await s.steer!([{ type: 'text', text: 'early: and Y' }], 'st_b');
+    await s.steer!([{ type: 'text', text: 'undelivered: and Z' }], 'st_c');
+    await rec.waitFor('turn.steer.delivered', (d) => d.steerId === 'st_a');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(rec.of('turn.steer.delivered').map((d) => d.steerId).sort(), ['st_a', 'st_b']);
+    await s.stop();
+  });
+
   test('execution failure → error + turn.completed(error)', async () => {
     const { s, rec } = await start();
     await s.send('t_5', [{ type: 'text', text: 'scenario:fail' }]);

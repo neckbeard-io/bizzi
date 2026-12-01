@@ -150,6 +150,8 @@ export class ClaudeSession implements AdapterSession {
   #costBaselineKnown = true;
   #stampsUuids = false;
   #sentUuids = new Set<string>();
+  /** SDK uuid -> bizzi steerId of steers the model hasn't picked up yet. */
+  #steers = new Map<string, string>();
   #stderr: string[] = [];
   #done: Promise<void> | undefined;
   /** undefined = not resolved yet · null = no usable identity (nothing is emitted). */
@@ -222,14 +224,23 @@ export class ClaudeSession implements AdapterSession {
     this.#begin(turnId, msg);
   }
 
-  async steer(input: InputBlock[]): Promise<void> {
+  async steer(input: InputBlock[], steerId?: string): Promise<void> {
     this.#assertRunning();
     const turn = this.#active;
     if (!turn) throw new BizziError('conflict', 'no turn in flight to steer');
     // 'next' folds the message into the running turn at the next tool boundary.
     const msg = this.#userMessage(input, 'next');
     turn.uuids.add(msg.uuid as string);
+    if (steerId) this.#steers.set(msg.uuid as string, steerId);
     this.#input.push(msg);
+  }
+
+  /** The model picked up a steer (its command 'started', or a result that lists it). */
+  #steerDelivered(uuid: string): void {
+    const steerId = this.#steers.get(uuid);
+    if (!steerId) return;
+    this.#steers.delete(uuid);
+    this.#emit({ type: 'turn.steer.delivered', data: { steerId } });
   }
 
   async interrupt(): Promise<void> {
@@ -340,6 +351,7 @@ export class ClaudeSession implements AdapterSession {
   #complete(turn: ActiveTurn, stopReason: StopReason, error?: string): void {
     if (turn.graceTimer) clearTimeout(turn.graceTimer);
     if (this.#active === turn) this.#active = null;
+    for (const u of turn.uuids) this.#steers.delete(u); // never picked up: the turn ended first
     const data: { turnId: string; stopReason: StopReason; usage?: Usage; error?: string } = {
       turnId: turn.turnId,
       stopReason,
@@ -551,6 +563,7 @@ export class ClaudeSession implements AdapterSession {
         ? [m.user_message_uuid]
         : undefined;
     if (!list) return;
+    for (const u of list) this.#steerDelivered(u);
     this.#stampsUuids = true;
     if (this.#active) for (const u of list) if (this.#active.uuids.has(u)) this.#active.consumed.add(u);
   }
@@ -580,7 +593,11 @@ export class ClaudeSession implements AdapterSession {
         this.#emitAccount();
         return;
       case 'command_lifecycle' as string:
-        return; // per-message queued/started/completed; turn tracking uses result uuids instead
+        // Per-message queued/started/completed. 'started' = the model has it (a steer folds in at the
+        // next tool boundary); turn tracking uses result uuids instead.
+        if (m.state === 'started' && typeof m.command_uuid === 'string') this.#steerDelivered(m.command_uuid);
+        else if (typeof m.command_uuid === 'string' && m.state !== 'queued') this.#steers.delete(m.command_uuid);
+        return;
       default:
         return this.#raw(m);
     }

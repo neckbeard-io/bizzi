@@ -5,6 +5,8 @@ export interface AgentCapabilities {
   modes: SessionMode[];
   streaming: 'token' | 'message' | 'none';
   steer: boolean;
+  /** The adapter emits `turn.steer.delivered` when steered input reaches the model. */
+  steerReceipts?: boolean;
   interrupt: boolean;
   fork: boolean;
   resume: boolean;

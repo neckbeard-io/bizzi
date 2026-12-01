@@ -18,7 +18,7 @@ import type {
   TurnEndItem,
   TurnItem,
 } from '@bizzi/client';
-import { questionSpecs, selectMachineOnline } from '@bizzi/client';
+import { questionSpecs, selectMachineOnline, steerState } from '@bizzi/client';
 import type { ApprovalDecisionKind, ApprovalResolution, InputBlock, QuestionItem as QuestionSpec, ToolKind } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { useAction } from '../../app/hooks.ts';
@@ -32,6 +32,7 @@ import { formatDuration, formatTokens, prettyJson, tail, usageSummary } from '..
 import { dataUrl } from '../../lib/images.ts';
 import { EMPTY_DRAFT, answerText, buildAnswers, isOptional, isQuickPick, missingAnswers, setText, toggleOption } from '../../lib/questions.ts';
 import type { QuestionDraft } from '../../lib/questions.ts';
+import { AGENT_LABEL } from '../../lib/states.ts';
 import { Markdown } from './Markdown.tsx';
 
 /** One timeline row. Subscribes to its own item only, so a streaming delta re-renders just this row. */
@@ -47,7 +48,7 @@ function ItemView(props: { sessionId: string; item: TimelineItem }): ReactNode {
     case 'turn':
       return <TurnRow item={item} />;
     case 'steer':
-      return <SteerRow item={item} />;
+      return <SteerRow sessionId={sessionId} item={item} />;
     case 'message':
       return <MessageRow item={item} />;
     case 'reasoning':
@@ -190,16 +191,55 @@ function TurnRow(props: { item: TurnItem }): ReactNode {
   return <UserBubble>{parts}</UserBubble>;
 }
 
-/** Input steered into the running turn: a user bubble marked as such. */
-function SteerRow(props: { item: SteerItem }): ReactNode {
-  const parts = inputParts(props.item.input);
+/** Clock time of an event, e.g. "3:42 PM". */
+export function clockTime(iso: string): string {
+  const t = new Date(iso);
+  return Number.isNaN(t.getTime()) ? '' : t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+/**
+ * Input steered into the running turn: a user bubble marked as such, with when it was sent and
+ * whether the agent has read it yet (agents with `steerReceipts`).
+ */
+function SteerRow(props: { sessionId: string; item: SteerItem }): ReactNode {
+  const { item, sessionId } = props;
+  const receipts = useBizzi((s) => s.capabilities[sessionId]?.steerReceipts ?? false);
+  const state = useBizzi((s) => {
+    const tl = s.timelines[sessionId];
+    return tl ? steerState(item, tl, receipts) : 'sent';
+  });
+  const agent = useBizzi((s) => s.sessions[sessionId]?.agent);
+  const who = agent ? AGENT_LABEL[agent] : 'the agent';
+  const parts = inputParts(item.input);
   if (parts.length === 0) return null;
+  const sent = clockTime(item.ts);
   return (
     <div className="flex flex-col items-end gap-0.5">
       <span className="flex items-center gap-1 pr-1 text-[11px] text-muted">
         <Icon name="send" size={11} /> steered mid-turn
+        {sent ? <span title={new Date(item.ts).toLocaleString()}>· {sent}</span> : null}
       </span>
-      <div className="flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md border border-dashed border-accent/50 bg-accent-soft/60 px-3.5 py-2 break-words whitespace-pre-wrap text-fg">{parts}</div>
+      <div
+        className={cx(
+          'flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md border border-dashed bg-accent-soft/60 px-3.5 py-2 break-words whitespace-pre-wrap text-fg',
+          state === 'waiting' ? 'border-warn/70' : 'border-accent/50',
+        )}
+      >
+        {parts}
+      </div>
+      {state === 'waiting' ? (
+        <span className="flex items-center gap-1 pr-1 text-[11px] text-warn" role="status">
+          <Spinner size={10} /> Waiting for {who} to read it (at its next step)
+        </span>
+      ) : state === 'read' && item.deliveredAt ? (
+        <span className="flex items-center gap-1 pr-1 text-[11px] text-ok" title={new Date(item.deliveredAt).toLocaleString()}>
+          <Icon name="check" size={11} /> Read by {who} · {clockTime(item.deliveredAt)}
+        </span>
+      ) : state === 'unread' ? (
+        <span className="flex items-center gap-1 pr-1 text-[11px] text-warn">
+          <Icon name="alert" size={11} /> Not read: the turn ended before {who} got to it
+        </span>
+      ) : null}
     </div>
   );
 }

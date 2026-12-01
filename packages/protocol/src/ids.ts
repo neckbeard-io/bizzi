@@ -10,6 +10,7 @@ export type IdPrefix =
   | 's' // session
   | 't' // turn
   | 'msg' // message
+  | 'st' // steered input
   | 'tc' // tool call
   | 'ap' // approval
   | 'q' // question

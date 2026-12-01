@@ -104,8 +104,11 @@ export interface AdapterSession {
    * Resolves once the input is accepted, not when the turn finishes.
    */
   send(turnId: string, input: InputBlock[]): Promise<void>;
-  /** Add input to the in-flight turn without canceling it (capability `steer`). */
-  steer?(input: InputBlock[]): Promise<void>;
+  /**
+   * Add input to the in-flight turn without canceling it (capability `steer`). With capability
+   * `steerReceipts`, the adapter emits `turn.steer.delivered` with this `steerId` once the model gets it.
+   */
+  steer?(input: InputBlock[], steerId?: string): Promise<void>;
   /** Cancel the in-flight turn; the adapter emits `turn.completed` with stopReason 'interrupted'. */
   interrupt(): Promise<void>;
   /** Answer an `approval.requested` event. The adapter emits `approval.resolved`. */

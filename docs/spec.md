@@ -217,7 +217,7 @@ Each adapter maps an agent's native interface to the session model and publishes
 interface AgentCapabilities {
   modes: ("structured" | "terminal")[];
   streaming: "token" | "message" | "none";
-  steer: boolean; interrupt: boolean;
+  steer: boolean; steerReceipts?: boolean; interrupt: boolean;
   fork: boolean; resume: boolean; resumeAfterNodeRestart: boolean;
   approvals: "per-tool" | "per-command" | "mode-only" | "none";
   editableApprovals: boolean;

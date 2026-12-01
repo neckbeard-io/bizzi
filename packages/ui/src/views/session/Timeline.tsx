@@ -1,10 +1,13 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { waitingSteers } from '@bizzi/client';
+import type { SteerItem } from '@bizzi/client';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { Icon } from '../../components/icons.tsx';
 import { Empty, Spinner, cx } from '../../components/ui.tsx';
 import { pinnedPromptIndex, promptText } from '../../lib/pinnedPrompt.ts';
+import { AGENT_LABEL } from '../../lib/states.ts';
 import { TimelineRow } from './items.tsx';
 
 const EMPTY: readonly string[] = [];
@@ -74,6 +77,13 @@ export function Timeline(props: { sessionId: string }): ReactNode {
     v.scrollToIndex(index, { align: 'start' });
   };
 
+  const jumpToItem = (id: string): void => {
+    const index = order.indexOf(id);
+    if (index < 0) return;
+    pinned.current = false;
+    v.scrollToIndex(index, { align: 'center' });
+  };
+
   const jump = (): void => {
     pinned.current = true;
     setShowJump(false);
@@ -120,16 +130,92 @@ export function Timeline(props: { sessionId: string }): ReactNode {
         </div>
       </div>
       {pinnedIndex >= 0 && order[pinnedIndex] ? <PinnedPrompt key={order[pinnedIndex]} sessionId={sessionId} itemId={order[pinnedIndex]} onJump={() => jumpToPrompt(pinnedIndex)} /> : null}
-      {showJump ? (
-        <button
-          type="button"
-          onClick={jump}
-          className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-panel px-3 py-1 text-xs shadow-md"
-        >
-          <Icon name="chevronDown" size={14} /> Latest
-        </button>
-      ) : null}
+      <div className="pointer-events-none absolute inset-x-0 bottom-3 flex flex-col items-center gap-2 px-3">
+        <SteerStrip sessionId={sessionId} onJump={jumpToItem} />
+        {showJump ? (
+          <button
+            type="button"
+            onClick={jump}
+            className="pointer-events-auto flex items-center gap-1 rounded-full border border-border bg-panel px-3 py-1 text-xs shadow-md"
+          >
+            <Icon name="chevronDown" size={14} /> Latest
+          </button>
+        ) : null}
+      </div>
     </div>
+  );
+}
+
+function steerPreview(item: SteerItem | undefined): string {
+  if (!item) return '';
+  const text = item.input.map((b) => (b.type === 'text' ? b.text : '')).join(' ').replace(/\s+/g, ' ').trim();
+  if (text) return text;
+  return item.input.some((b) => b.type === 'image') ? '(image)' : '';
+}
+
+/**
+ * Kept above the composer while a message steered into the running turn hasn't been read by the
+ * agent yet, so it can't scroll away unnoticed; then says briefly whether the agent read it.
+ */
+function SteerStrip(props: { sessionId: string; onJump: (itemId: string) => void }): ReactNode {
+  const { sessionId } = props;
+  const store = useStore();
+  const receipts = useBizzi((s) => s.capabilities[sessionId]?.steerReceipts ?? false);
+  const key = useBizzi((s) => (receipts ? waitingSteers(s.timelines[sessionId]).join('\n') : ''));
+  const agent = useBizzi((s) => s.sessions[sessionId]?.agent);
+  const who = agent ? AGENT_LABEL[agent] : 'the agent';
+  const Who = who.charAt(0).toUpperCase() + who.slice(1);
+  const waiting = useMemo(() => (key ? key.split('\n') : []), [key]);
+  const prev = useRef<string[]>(waiting);
+  const [outcome, setOutcome] = useState<{ id: string; read: boolean } | null>(null);
+
+  useEffect(() => {
+    const gone = prev.current.filter((id) => !waiting.includes(id));
+    prev.current = waiting;
+    const last = gone[gone.length - 1];
+    if (!last) return;
+    const item = store.getState().timelines[sessionId]?.items[last];
+    if (item?.kind !== 'steer') return;
+    setOutcome({ id: last, read: Boolean(item.deliveredAt) });
+  }, [waiting, store, sessionId]);
+
+  useEffect(() => {
+    if (!outcome || waiting.length > 0) return;
+    const t = setTimeout(() => setOutcome(null), outcome.read ? 4000 : 10000);
+    return () => clearTimeout(t);
+  }, [outcome, waiting.length]);
+
+  const first = waiting[0];
+  const firstItem = useBizzi((s) => (first ? s.timelines[sessionId]?.items[first] : undefined));
+  const shell = 'pointer-events-auto flex max-w-full items-center gap-2 rounded-full border px-3 py-1 text-xs shadow-md';
+
+  if (first) {
+    const preview = steerPreview(firstItem?.kind === 'steer' ? firstItem : undefined);
+    return (
+      <button type="button" onClick={() => props.onJump(first)} className={cx(shell, 'border-warn/60 bg-panel text-fg')} title="Show the message" role="status">
+        <Spinner size={12} className="shrink-0 text-warn" />
+        <span className="shrink-0">
+          {waiting.length > 1 ? `${waiting.length} steered messages` : 'Steered message'} waiting for {who} to read
+        </span>
+        {preview ? <span className="min-w-0 truncate text-muted">“{preview}”</span> : null}
+      </button>
+    );
+  }
+  if (!outcome) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        props.onJump(outcome.id);
+        setOutcome(null);
+      }}
+      className={cx(shell, 'bg-panel', outcome.read ? 'border-ok/60 text-ok' : 'border-warn/60 text-warn')}
+      title="Show the message"
+      role="status"
+    >
+      <Icon name={outcome.read ? 'check' : 'alert'} size={12} className="shrink-0" />
+      {outcome.read ? `${Who} read your steered message` : `The turn ended before ${who} read your steered message`}
+    </button>
   );
 }
 

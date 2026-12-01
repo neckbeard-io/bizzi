@@ -425,6 +425,40 @@ test('steer: folded into the running turn, or completed by the follow-up SDK tur
   }
 });
 
+test('steer receipts: delivered when the command starts, or at the latest with the result that lists it', async () => {
+  // command_lifecycle 'started': the model picked the steer up at a tool boundary
+  {
+    const { session, c, fq } = await setup(() => {});
+    await session.send('t', [{ type: 'text', text: 'long task' }]);
+    await waitFor(() => fq.received.length === 1);
+    await session.steer([{ type: 'text', text: 'also this' }], 'st_1');
+    await waitFor(() => fq.received.length === 2);
+    const uuid = fq.received[1]!.uuid!;
+    fq.emit({ type: 'command_lifecycle', command_uuid: uuid, state: 'queued', uuid: 'x1', session_id: 'sess' } as never);
+    await tick();
+    assert.equal(c.of('turn.steer.delivered').length, 0, 'queued is not delivered');
+    fq.emit({ type: 'command_lifecycle', command_uuid: uuid, state: 'started', uuid: 'x2', session_id: 'sess' } as never);
+    await waitFor(() => c.of('turn.steer.delivered').length === 1);
+    assert.deepEqual(c.of('turn.steer.delivered'), [{ steerId: 'st_1' }]);
+    fq.emit(result([fq.received[0]!.uuid!, uuid], 0.01));
+    await waitFor(() => c.of('turn.completed').length === 1);
+    assert.equal(c.of('turn.steer.delivered').length, 1, 'reported once');
+    await session.stop();
+  }
+  // no lifecycle frames (older CLI): the result listing the steer's uuid delivers it
+  {
+    const { session, c, fq } = await setup(() => {});
+    await session.send('t', [{ type: 'text', text: 'long task' }]);
+    await waitFor(() => fq.received.length === 1);
+    await session.steer([{ type: 'text', text: 'also this' }], 'st_2');
+    await waitFor(() => fq.received.length === 2);
+    fq.emit(result([fq.received[0]!.uuid!, fq.received[1]!.uuid!], 0.01));
+    await waitFor(() => c.of('turn.completed').length === 1);
+    assert.deepEqual(c.of('turn.steer.delivered'), [{ steerId: 'st_2' }]);
+    await session.stop();
+  }
+});
+
 test('result errors map to stop reasons', async () => {
   const cases: [object, string, string | undefined][] = [
     [{ subtype: 'error_max_turns', is_error: true, errors: [] }, 'max_turns', 'error_max_turns'],

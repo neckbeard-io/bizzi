@@ -256,6 +256,11 @@ interface Runtime {
   stoppingAgent: boolean;
   /** installKey() of the install the last restart failed on; automatic restarts skip it. */
   restartFailedFor?: string;
+  /**
+   * Steers handed to the adapter whose `turn.steered` isn't appended yet, and whether the adapter
+   * already reported them delivered (that receipt is appended right after the `turn.steered`).
+   */
+  steering?: Map<string, boolean>;
 }
 
 function newRuntime(info: SessionInfo, state: SessionState, adapter: AgentAdapter | undefined): Runtime {
@@ -879,10 +884,19 @@ export class Sessions {
     if (!this.#caps(rt).steer || !rt.handle?.steer) throw new BizziError('unsupported', 'this agent does not support steering');
     const turnId = rt.state.currentTurnId;
     if (!turnId) throw new BizziError('conflict', 'no turn in progress; use session.send');
-    await rt.handle.steer(input).catch((err: unknown) => {
+    const steerId = newId('st');
+    const steering = (rt.steering ??= new Map());
+    steering.set(steerId, false);
+    try {
+      await rt.handle.steer(input, steerId);
+    } catch (err) {
+      steering.delete(steerId);
       throw toBizziError(err, 'internal');
-    });
-    this.#append(rt, { type: 'turn.steered', data: { turnId, input } });
+    }
+    const delivered = steering.get(steerId) === true;
+    steering.delete(steerId);
+    this.#append(rt, { type: 'turn.steered', data: { turnId, input, steerId } });
+    if (delivered) this.#append(rt, { type: 'turn.steer.delivered', data: { steerId } });
   }
 
   async interrupt(id: string): Promise<void> {
@@ -1833,6 +1847,13 @@ export class Sessions {
       case 'turn.steered':
         this.#log.log('warn', `adapters must not emit ${body.type}; dropped`, { sessionId: rt.info.id });
         return;
+      case 'turn.steer.delivered':
+        // Delivered before steer() resolved: appended right after its turn.steered instead.
+        if (rt.steering?.has(body.data.steerId)) {
+          rt.steering.set(body.data.steerId, true);
+          return;
+        }
+        break;
       case 'turn.completed':
         if (body.data.turnId !== rt.state.currentTurnId) {
           this.#log.log('warn', 'turn.completed for a turn that is not in flight; dropped', {

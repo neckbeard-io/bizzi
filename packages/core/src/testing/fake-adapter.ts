@@ -269,9 +269,11 @@ export class FakeSession implements AdapterSession {
     setImmediate(() => void this.#run(turn, steps));
   }
 
-  async steer(input: InputBlock[]): Promise<void> {
+  async steer(input: InputBlock[], steerId?: string): Promise<void> {
     if (!this.currentTurnId) throw new Error('no turn in progress');
     this.steered.push(input);
+    // Receipt before steer() resolves, as a fast agent can: the core must still order it after turn.steered.
+    if (steerId && this.#adapter.options.capabilities?.steerReceipts) this.#emit({ type: 'turn.steer.delivered', data: { steerId } });
     // Acknowledge after steer() resolves, i.e. after the core's turn.steered, like a real agent would.
     setImmediate(() => {
       if (this.stopped || !this.currentTurnId) return;
