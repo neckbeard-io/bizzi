@@ -14,6 +14,14 @@ export const IPC_NAVIGATE = 'bizzi:navigate';
  * as a `bizzi:command` window event. Same actions as the UI's hotkeys (Settings › Hotkeys).
  */
 export const IPC_COMMAND = 'bizzi:command';
+/**
+ * Renderer → main, invoke: allow a hub URL in the window's CSP (shared/hubs.ts). Returns 'allowed' when it
+ * already was, 'reload' when it was just added (the page must reload for the new CSP), null when invalid.
+ */
+export const IPC_HUB_ALLOW = 'bizzi:hub-allow';
+/** Renderer → main, invoke: drop a hub URL from the window's CSP (after "Forget this hub"). */
+export const IPC_HUB_FORGET = 'bizzi:hub-forget';
+export type HubAllowResult = 'allowed' | 'reload' | null;
 
 export const MENU_COMMANDS = ['new-workspace', 'new-session', 'close-session', 'group-by-state'] as const;
 export type MenuCommand = (typeof MENU_COMMANDS)[number];

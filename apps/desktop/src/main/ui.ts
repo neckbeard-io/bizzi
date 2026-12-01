@@ -37,7 +37,7 @@ const FALLBACK_HTML = (dir: string) => `<!doctype html><meta charset="utf-8"><ti
 </body>`;
 
 /** Serves `dir` at app://bizzi/. Unknown extension-less paths fall back to index.html (SPA). */
-export function handleAppProtocol(dir: string, csp: string): void {
+export function handleAppProtocol(dir: string, csp: () => string): void {
   const root = normalize(dir + sep);
   protocol.handle(APP_SCHEME, async (req) => {
     const url = new URL(req.url);
@@ -54,7 +54,7 @@ export function handleAppProtocol(dir: string, csp: string): void {
       if (extname(file) !== '') return new Response('not found', { status: 404 });
       file = join(root, 'index.html');
     }
-    const headers = new Headers({ 'content-security-policy': csp, 'x-content-type-options': 'nosniff' });
+    const headers = new Headers({ 'content-security-policy': csp(), 'x-content-type-options': 'nosniff' });
     if (!existsSync(file)) {
       headers.set('content-type', 'text/html; charset=utf-8');
       return new Response(FALLBACK_HTML(dir), { status: 200, headers });

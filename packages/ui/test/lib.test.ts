@@ -131,3 +131,30 @@ test('streaming markdown renders are not cached; finished ones are', async () =>
   assert.match(await renderMarkdownAsync(done), /<li>two<\/li>/);
   assert.match(cachedMarkdown(done) ?? '', /<li>two<\/li>/);
 });
+
+test('desktop hub allow: resumed pairing form and the allow/reload decision', async () => {
+  const { allowHubInDesktop, resumedPair } = await import('../src/lib/connection.ts');
+  assert.deepEqual(resumedPair('#/pair?code=ABCD-EFGH&hub=https%3A%2F%2Fbizzi.example.com&name=Mac&resume=1'), { hubUrl: 'https://bizzi.example.com', name: 'Mac' });
+  assert.equal(resumedPair('#/pair?code=ABCD-EFGH&hub=https%3A%2F%2Fbizzi.example.com'), null, 'a plain pairing link does not auto-pair');
+  assert.equal(resumedPair('#/inbox?hub=x&resume=1'), null);
+
+  const g = globalThis as unknown as { window?: unknown };
+  const prev = g.window;
+  const calls: string[] = [];
+  let answer: 'allowed' | 'reload' | null = 'allowed';
+  const loc = { hash: '', reload: () => calls.push('reload') };
+  g.window = { bizzi: { hubs: { allow: async (u: string) => (calls.push(`allow ${u}`), answer), forget: async () => {} } }, location: loc };
+  try {
+    assert.equal(await allowHubInDesktop('https://bizzi.example.com'), true);
+    answer = 'reload';
+    assert.equal(await allowHubInDesktop('https://bizzi.example.com', '#/pair?resume=1'), false);
+    assert.equal(loc.hash, '#/pair?resume=1');
+    answer = null;
+    await assert.rejects(allowHubInDesktop('nope'));
+    assert.deepEqual(calls, ['allow https://bizzi.example.com', 'allow https://bizzi.example.com', 'reload', 'allow nope']);
+    g.window = {};
+    assert.equal(await allowHubInDesktop('https://bizzi.example.com'), true, 'browsers and phones go straight ahead');
+  } finally {
+    g.window = prev;
+  }
+});

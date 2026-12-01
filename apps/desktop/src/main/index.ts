@@ -24,11 +24,12 @@ import { ensureCoreCopy, pruneCoreCopies, readCoreId } from '../core/copy.ts';
 import { CoreManager, type CoreStatus } from '../core/manager.ts';
 import { coreNodeArgs, resolveCoreEntry, resolveCoreRuntime, resolveDataDir, testBuildFor } from '../core/runtime.ts';
 import { DEFAULT_CHROME, overlayFor, parseChrome, titleBarFor, windowChromeOptions, type ChromeColors } from '../shared/chrome.ts';
-import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_NAVIGATE, isMenuCommand, isMenuRoute, type Bootstrap, type MenuCommand } from '../shared/ipc.ts';
+import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_HUB_ALLOW, IPC_HUB_FORGET, IPC_NAVIGATE, isMenuCommand, isMenuRoute, type Bootstrap, type MenuCommand } from '../shared/ipc.ts';
 import { initialBounds, parseWindowState, type WindowState } from '../shared/window-state.ts';
 import { IPC_UPDATE_ACTION, IPC_UPDATE_STATE, parseUpdateAction } from '../shared/update.ts';
 import { filePrefs, UpdateController } from '../update/controller.ts';
 import { detectInstall, installUpdate, relaunchEnv } from '../update/install.ts';
+import { hubConnectSources, hubOrigin, parseHubOrigins, withHub } from '../shared/hubs.ts';
 import { buildCsp } from './csp.ts';
 import { appMenu } from './menu.ts';
 import { presenceFor, smokeOptions, smokePassed, withRoute, type CheckResult, type SmokeOptions } from './presence.ts';
@@ -74,7 +75,10 @@ const log = createLogger([stderrSink, fileSink(logFile)], { proc: 'desktop' }, (
 
 const ui = resolveUiSource(env, app.isPackaged, process.resourcesPath, appDir);
 const uiOrigin = ui.kind === 'dev' ? new URL(ui.url).origin : APP_ORIGIN;
-const csp = buildCsp(ui.kind === 'dev' ? { devOrigin: uiOrigin } : {});
+/** Hubs the user paired with (by origin): the only sites besides the local core the window may connect to. */
+const hubsFile = join(app.getPath('userData'), 'hubs.json');
+let hubOrigins: string[] = loadHubOrigins();
+const csp = (): string => buildCsp({ ...(ui.kind === 'dev' ? { devOrigin: uiOrigin } : {}), connect: hubConnectSources(hubOrigins) });
 
 const titleBar = titleBarFor(process.platform, env);
 /** The theme's last chrome colors, kept so the next launch's first frame already matches. */
@@ -232,7 +236,7 @@ async function onReady(): Promise<void> {
   ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission));
   ses.webRequest.onHeadersReceived((details, cb) => {
     if (details.resourceType !== 'mainFrame' && details.resourceType !== 'subFrame') return cb({});
-    cb({ responseHeaders: { ...details.responseHeaders, 'Content-Security-Policy': [csp] } });
+    cb({ responseHeaders: { ...details.responseHeaders, 'Content-Security-Policy': [csp()] } });
   });
   if (ui.kind === 'dir') handleAppProtocol(ui.dir, csp);
 
@@ -255,6 +259,25 @@ async function onReady(): Promise<void> {
       await updates.act(action);
     }
     return updates.state;
+  });
+
+  ipcMain.handle(IPC_HUB_ALLOW, (e, raw: unknown) => {
+    if (!trustedSender(e)) return null;
+    const origin = hubOrigin(raw);
+    if (!origin) return null;
+    if (hubOrigins.includes(origin)) return 'allowed';
+    hubOrigins = withHub(hubOrigins, origin);
+    saveHubOrigins();
+    log.log('info', 'hub allowed in the window CSP', { origin });
+    return 'reload';
+  });
+  ipcMain.handle(IPC_HUB_FORGET, (e, raw: unknown) => {
+    if (!trustedSender(e)) return;
+    const origin = hubOrigin(raw);
+    if (!origin || !hubOrigins.includes(origin)) return;
+    hubOrigins = hubOrigins.filter((o) => o !== origin);
+    saveHubOrigins();
+    log.log('info', 'hub removed from the window CSP', { origin });
   });
 
   powerMonitor.on('suspend', () => log.log('info', 'system suspend', { component: 'power' }));
@@ -380,6 +403,22 @@ function onCoreStatus(status: CoreStatus): void {
   log.log('info', 'core connection changed; reloading window', { url: c.url });
   loadedConn = undefined;
   win.webContents.reload();
+}
+
+function loadHubOrigins(): string[] {
+  try {
+    return parseHubOrigins(JSON.parse(readFileSync(hubsFile, 'utf8')));
+  } catch {
+    return [];
+  }
+}
+
+function saveHubOrigins(): void {
+  try {
+    writeFileSync(hubsFile, JSON.stringify({ hubs: hubOrigins }));
+  } catch (err) {
+    log.log('warn', 'could not save hubs', { error: String(err) });
+  }
 }
 
 function loadWindowState(): WindowState | null {

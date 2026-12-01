@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { getNative, hubHttpBase, pairWithHub, parsePairLink } from '@bizzi/client';
 import type { FetchLike } from '@bizzi/client';
@@ -9,7 +9,9 @@ import type { IconName } from '../components/icons.tsx';
 import { TitleBarStrip } from '../components/layout.tsx';
 import { Button, Card, ErrorText, Field, Input, cx } from '../components/ui.tsx';
 import {
+  allowHubInDesktop,
   MOCK_HUB_URL,
+  resumedPair,
   MOCK_URL,
   defaultDeviceName,
   defaultHubUrl,
@@ -76,7 +78,10 @@ export function ConnectScreen(props: { error: string | null; pairCode?: string |
             name={hub.name}
             onConnect={() => {
               rememberMode('hub');
-              props.onConnect(hubTarget(hub));
+              // Desktop: a hub paired before the app kept a list of hubs reloads once, then connects.
+              void allowHubInDesktop(hub.hubUrl).then((ok) => {
+                if (ok) props.onConnect(hubTarget(hub));
+              });
             }}
             onForget={() => {
               forgetHub();
@@ -175,17 +180,30 @@ async function hubFetch(hubUrl: string): Promise<FetchLike | undefined> {
 
 function PairForm(props: { initialCode: string; onPaired: (creds: Awaited<ReturnType<typeof pairWithHub>>) => void }): ReactNode {
   const native = getNative();
-  const [hubUrl, setHubUrl] = useState(() => defaultHubUrl(window.location));
+  const [resume] = useState(() => resumedPair(window.location.hash));
+  const [hubUrl, setHubUrl] = useState(() => resume?.hubUrl ?? defaultHubUrl(window.location));
   const [code, setCode] = useState(props.initialCode ? formatPairingCode(props.initialCode) : '');
-  const [name, setName] = useState(() => defaultDeviceName(navigator.userAgent, native?.platform));
+  const [name, setName] = useState(() => resume?.name ?? defaultDeviceName(navigator.userAgent, native?.platform));
   const [scanError, setScanError] = useState<string | null>(null);
 
   const pair = useAction(async () => {
     const base = hubHttpBase(hubUrl);
+    // Desktop: the window may only reach hubs it knows. A new one is added, then the page reloads here
+    // with the form filled in and finishes pairing by itself.
+    const q = new URLSearchParams({ code, hub: base, name, resume: '1' });
+    if (!(await allowHubInDesktop(base, `#/pair?${q.toString()}`))) return;
     const fetch = await hubFetch(base);
     const creds = await pairWithHub({ hubUrl: base, code, name, ...(fetch ? { fetch } : {}) });
     props.onPaired(creds);
   });
+
+  // Back from the desktop's reload for a newly allowed hub: pair right away (once).
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (!resume || resumed.current || !code.trim() || !hubUrl.trim()) return;
+    resumed.current = true;
+    void pair.run();
+  }, [resume, code, hubUrl, pair]);
 
   /** Accept a pasted or scanned pairing link in either field. */
   const applyLink = (text: string): boolean => {
