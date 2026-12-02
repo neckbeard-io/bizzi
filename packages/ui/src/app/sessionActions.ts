@@ -1,11 +1,11 @@
 // Ending, reopening and deleting a session, shared by the session's "⋯" / right-click menu, its page, the
-// sidebar and ⇧⌘⌫ (Settings › Hotkeys).
+// sidebar and ⌘W (Settings › Hotkeys).
+import { nextSessionAfterClose } from '@bizzi/client';
 import type { BizziStore } from '@bizzi/client';
 import type { SessionInfo } from '@bizzi/protocol';
 import { isBusy } from '../lib/format.ts';
 import { showToast } from './contextMenu.ts';
 import { navigate } from './hooks.ts';
-import { tabsStore } from './tabs.ts';
 
 function sessionLabel(s: SessionInfo): string {
   return s.title ? `"${s.title}"` : 'this session';
@@ -15,26 +15,28 @@ function isOpenHere(s: SessionInfo): boolean {
   return window.location.hash.includes(s.id);
 }
 
-/** Close the session's tab, if it has one (the last tab gives way to its workspace). */
-function leave(s: SessionInfo): void {
-  const i = tabsStore.indexOfSession(s.id);
-  if (i >= 0) tabsStore.close(i);
+/** Leave a session's page for the next live session in its workspace, else the workspace page. */
+function leave(store: BizziStore, s: SessionInfo, next: string | null): void {
+  if (!isOpenHere(s)) return;
+  if (next) navigate({ name: 'session', sessionId: next, tab: 'chat' }, { replace: true });
+  else navigate({ name: 'workspace', workspaceId: s.workspaceId }, { replace: true });
 }
 
 /**
- * ⇧⌘⌫: end the session (the agent and its helpers stop, the history stays) and close its tab. Asks only when
- * a turn is in progress, since that work can't be undone; otherwise a toast offers Undo, which reopens it. An
- * already ended session's tab just closes. False when you said no.
+ * ⌘W: end the session (the agent and its helpers stop, the history stays) and move on to the next session in
+ * its workspace. Asks only when a turn is in progress, since that work can't be undone; otherwise a toast
+ * offers Undo, which reopens it. An already ended session is just left. False when you said no.
  */
 export async function closeSessionFlow(store: BizziStore, s: SessionInfo): Promise<boolean> {
   const status = store.getState().timelines[s.id]?.status ?? s.status;
+  const next = nextSessionAfterClose(store.getState(), s.id);
   if (status === 'ended') {
-    leave(s);
+    leave(store, s, next);
     return true;
   }
   if (!confirmIfWorking(store, s)) return false;
   await store.stop(s.id);
-  leave(s);
+  leave(store, s, next);
   showToast(`Ended ${sessionLabel(s)}. Find it under Ended in the sidebar.`, 'ok', {
     label: 'Undo',
     run: () => void reopenSessionFlow(store, s, { open: true }),
@@ -42,7 +44,7 @@ export async function closeSessionFlow(store: BizziStore, s: SessionInfo): Promi
   return true;
 }
 
-/** End from a menu: like ⇧⌘⌫, but stays on the page, which then offers Reopen. False when you said no. */
+/** End from a menu: like ⌘W, but stays on the page, which then offers Reopen. False when you said no. */
 export async function endSessionFlow(store: BizziStore, s: SessionInfo): Promise<boolean> {
   if (!confirmIfWorking(store, s)) return false;
   await store.stop(s.id);
@@ -65,11 +67,10 @@ export async function reopenSessionFlow(store: BizziStore, s: SessionInfo, opts:
   }
 }
 
-/** Ask, delete for good, and leave the session's page for its workspace if it was open (close its tab if it was in the background). False when you said no. */
+/** Ask, delete for good, and leave the session's page for its workspace if it was open. False when you said no. */
 export async function deleteSessionFlow(store: BizziStore, s: SessionInfo): Promise<boolean> {
   if (!window.confirm(`Delete ${sessionLabel(s)}? The agent is stopped and the session and its history are removed. This cannot be undone.`)) return false;
   await store.deleteSession(s.id);
   if (isOpenHere(s)) navigate({ name: 'workspace', workspaceId: s.workspaceId }, { replace: true });
-  else leave(s);
   return true;
 }

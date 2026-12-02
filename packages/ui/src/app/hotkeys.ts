@@ -16,7 +16,6 @@ import { navigate } from './hooks.ts';
 import { quickSwitchStore, requestFind } from './find.ts';
 import { closeSessionFlow } from './sessionActions.ts';
 import { sidebarGroupStore } from './sidebar.ts';
-import { tabsStore } from './tabs.ts';
 
 const KEY = 'bizzi.hotkeys';
 
@@ -128,33 +127,31 @@ function inDesktop(): boolean {
   return typeof window !== 'undefined' && window.bizzi !== undefined;
 }
 
-/** ⌘W: close the open tab (a session in it keeps running); with nothing left to close, the desktop window. */
-export function closeTabHere(): void {
-  if (!tabsStore.close(tabsStore.get().active) && inDesktop()) window.close();
-}
-
-let ending = false;
+let closing = false;
 
 /**
- * ⇧⌘⌫: end the open session (it leaves the sidebar's live list; Undo or the Ended group reopens it) and close
- * its tab.
+ * ⌘W: end the open session (it leaves the sidebar's live list; Undo or the Ended group reopens it) and move on
+ * to the next one in its workspace; on any other page of the desktop app, close the window.
  */
-export async function endSessionHere(store: BizziStore, route: Route): Promise<void> {
-  if (route.name !== 'session') return;
+export async function closeSessionHere(store: BizziStore, route: Route): Promise<void> {
+  if (route.name !== 'session') {
+    if (inDesktop()) window.close();
+    return;
+  }
   const session = store.getState().sessions[route.sessionId];
-  if (!session || ending) return;
+  if (!session || closing) return;
   const ended = (store.getState().timelines[session.id]?.status ?? session.status) === 'ended';
   if (!ended && !selectMachineOnline(store.getState(), session.machineId)) {
     showToast(`${machineName(store, session.machineId)} is offline`, 'err');
     return;
   }
-  ending = true;
+  closing = true;
   try {
     await closeSessionFlow(store, session);
   } catch (err) {
     showToast(`Could not end the session: ${err instanceof Error ? err.message : String(err)}`, 'err');
   } finally {
-    ending = false;
+    closing = false;
   }
 }
 
@@ -170,15 +167,12 @@ function run(id: HotkeyId, store: BizziStore, route: Route): void {
   else if (id === 'groupByState') sidebarGroupStore.toggle();
   else if (id === 'findInSession') findHere(route);
   else if (id === 'quickSwitch') quickSwitchStore.toggle();
-  else if (id === 'closeTab') closeTabHere();
-  else if (id === 'nextTab') tabsStore.cycle(1);
-  else if (id === 'prevTab') tabsStore.cycle(-1);
-  else void endSessionHere(store, route);
+  else void closeSessionHere(store, route);
 }
 
 /**
  * The shell's listener: hotkeys switched on in Settings › Hotkeys, and desktop menu commands (always).
- * Capture phase, so editors and terminals that handle keys themselves don't swallow ⌘N / ⌘T / ⌘W / ⌘G / ⌘F / ⌘K / ⌃Tab first.
+ * Capture phase, so editors and terminals that handle keys themselves don't swallow ⌘N / ⌘T / ⌘W / ⌘G / ⌘F / ⌘K first.
  */
 export function useGlobalHotkeys(store: BizziStore, route: Route): void {
   const routeRef = useRef(route);
@@ -189,11 +183,8 @@ export function useGlobalHotkeys(store: BizziStore, route: Route): void {
       const target = e.target instanceof Element ? e.target : null;
       const id = matchHotkey(e, { mac, prefs: hotkeyStore.get(), inTerminal: target?.closest('.xterm') !== null && target !== null });
       if (!id) return;
-      // ⌘W with one tab in a browser tab: the browser's (close tab), not ours.
-      if (id === 'closeTab' && tabsStore.get().tabs.length < 2 && !inDesktop()) return;
-      // ⌃Tab with nothing to switch to, ⇧⌘⌫ off a session page: left to the page (and the browser).
-      if ((id === 'nextTab' || id === 'prevTab') && tabsStore.get().tabs.length < 2) return;
-      if (id === 'endSession' && routeRef.current.name !== 'session') return;
+      // ⌘W off a session page in a browser tab: the browser's (close tab), not ours.
+      if (id === 'closeSession' && routeRef.current.name !== 'session' && !inDesktop()) return;
       // ⌘F off a session page: the browser's own find, where there is one.
       if (id === 'findInSession' && routeRef.current.name !== 'session') return;
       // A dialog is open: leave it alone rather than stack another one on top.

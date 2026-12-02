@@ -5,7 +5,6 @@ import type { BizziState, FetchLike, SocketFactory, StoreCache, StoreSnapshot, T
 import { connectionKey, staleDesktopKeys, type ConnectionTarget } from '../lib/connection.ts';
 import { restorableHash } from '../lib/router.ts';
 import { keys, loadJson, loadString, remove, saveJson, saveString } from '../lib/storage.ts';
-import { tabsStore } from './tabs.ts';
 
 export interface BizziContextValue {
   client: BizziClient;
@@ -90,8 +89,6 @@ export function BizziProvider(props: { target: ConnectionTarget; onDisconnect: (
       };
       saveRoute();
       window.addEventListener('hashchange', saveRoute);
-      // The desktop main area's tabs, saved per connection like the route (none kept for a demo).
-      const stopTabs = tabsStore.start(target.mock ? null : `bizzi.tabs.${key}`);
       client.connect(target.url, auth).catch(() => {
         // Fatal errors (bad token, revoked device, protocol mismatch) surface through the connection state.
       });
@@ -104,7 +101,6 @@ export function BizziProvider(props: { target: ConnectionTarget; onDisconnect: (
       cleanup = () => {
         window.removeEventListener('online', wake);
         window.removeEventListener('hashchange', saveRoute);
-        stopTabs();
         document.removeEventListener('visibilitychange', onVisible);
         unsubMachine();
         store.dispose();

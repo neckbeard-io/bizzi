@@ -29,7 +29,7 @@ export const IPC_HUB_ALLOW = 'bizzi:hub-allow';
 export const IPC_HUB_FORGET = 'bizzi:hub-forget';
 export type HubAllowResult = 'allowed' | 'reload' | null;
 
-export const MENU_COMMANDS = ['new-workspace', 'new-session', 'close-tab', 'end-session', 'next-tab', 'prev-tab', 'group-by-state', 'find', 'quick-switch'] as const;
+export const MENU_COMMANDS = ['new-workspace', 'new-session', 'close-session', 'group-by-state', 'find', 'quick-switch'] as const;
 export type MenuCommand = (typeof MENU_COMMANDS)[number];
 
 export function isMenuCommand(v: unknown): v is MenuCommand {

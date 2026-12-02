@@ -16,8 +16,8 @@ export interface ChromeColors {
 
 /**
  * How the window draws its title bar, as the UI sees it:
- * - `inset`: macOS, traffic lights inside the UI's top row (the sidebar header beside the tab strip, or the
- *   page header without a sidebar);
+ * - `inset`: macOS, traffic lights inside the UI's top row (the sidebar header beside the page header, or
+ *   the page header without a sidebar);
  * - `overlay`: Windows/Linux, OS window controls over the UI's strip at the top right;
  * - `native`: the OS title bar (opt-out, or an unknown platform); the UI draws no strip.
  */
@@ -34,8 +34,11 @@ export interface TitleBar {
   leading?: number;
 }
 
-/** macOS: height of the UI's top row (the sidebar header and the tab strip), which the traffic lights sit in. */
-export const MAC_TITLEBAR_HEIGHT = 44;
+/**
+ * macOS: height of the UI's top row (the sidebar header and the page header beside it, `min-h-14`), which
+ * the traffic lights sit in.
+ */
+export const MAC_TITLEBAR_HEIGHT = 56;
 /**
  * macOS: room for the traffic lights at the top row's left end: the 16 px margin, the buttons (about 64 px
  * wide since macOS 26, smaller before) and a gap before the logo.

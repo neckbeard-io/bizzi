@@ -67,11 +67,9 @@ export function appMenu(platform: NodeJS.Platform, a: MenuActions): MenuItemCons
         { label: 'Pair a Device…', click: () => a.navigate(MENU_ROUTES.devices) },
         sep,
         ...(mac ? [] : [settings, sep]),
-        // ⌘W closes the open tab (a session in it keeps running), and the window when only the machine page is
-        // left; the window itself closes with ⇧⌘W. ⇧⌘⌫ ends the open session (reopenable from the sidebar's
-        // Ended group) and closes its tab.
-        { label: 'Close Tab', accelerator: 'CmdOrCtrl+W', registerAccelerator: false, click: () => a.command('close-tab') },
-        { label: 'End Session', accelerator: 'CmdOrCtrl+Shift+Backspace', registerAccelerator: false, click: () => a.command('end-session') },
+        // ⌘W ends the open session (reopenable from the sidebar's Ended group) and closes the window on
+        // other pages; the window itself closes with ⇧⌘W.
+        { label: 'Close Session', accelerator: 'CmdOrCtrl+W', registerAccelerator: false, click: () => a.command('close-session') },
         { role: 'close', label: 'Close Window', accelerator: 'CmdOrCtrl+Shift+W' },
         ...(mac ? [] : [{ role: 'quit', label: 'Quit bizzi' } satisfies MenuItemConstructorOptions]),
       ],
@@ -116,10 +114,6 @@ export function appMenu(platform: NodeJS.Platform, a: MenuActions): MenuItemCons
       label: 'Go',
       submenu: [
         { label: 'Go to…', accelerator: 'CmdOrCtrl+K', registerAccelerator: false, click: () => a.command('quick-switch') },
-        sep,
-        // UI hotkeys (Ctrl on every platform, as in browsers): shown, not registered.
-        { label: 'Next Tab', accelerator: 'Ctrl+Tab', registerAccelerator: false, click: () => a.command('next-tab') },
-        { label: 'Previous Tab', accelerator: 'Ctrl+Shift+Tab', registerAccelerator: false, click: () => a.command('prev-tab') },
         sep,
         { label: 'Back', accelerator: 'CmdOrCtrl+[', click: () => a.back() },
         { label: 'Forward', accelerator: 'CmdOrCtrl+]', click: () => a.forward() },
