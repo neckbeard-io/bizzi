@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AgentListing } from '@bizzi/protocol';
-import { HOTKEYS, hotkeyLabel, isMacPlatform, matchHotkey, readHotkeyPrefs } from '../src/lib/hotkeys.ts';
+import { HOTKEYS, hotkeyLabel, isMacPlatform, isStopKey, matchHotkey, readHotkeyPrefs } from '../src/lib/hotkeys.ts';
 import type { KeyLike } from '../src/lib/hotkeys.ts';
 import { defaultAgent, profileSessionParams, resolveMode } from '../src/lib/newSession.ts';
 import { groupWorkspaces, readCollapsed } from '../src/lib/sidebarTree.ts';
@@ -92,4 +92,14 @@ test('sidebar tree: worktrees under their repo; folded workspaces', () => {
     ],
   );
   assert.deepEqual(readCollapsed({ a: true, b: false, c: 'x' }), { a: true });
+});
+
+test('hotkeys: a bare Esc stops the turn; with modifiers, held, mid-IME or already handled it does not', () => {
+  assert.equal(isStopKey(key('Escape')), true);
+  assert.equal(isStopKey(key('Escape', { shiftKey: true })), false);
+  assert.equal(isStopKey(key('Escape', { metaKey: true })), false);
+  assert.equal(isStopKey(key('Escape', { repeat: true })), false);
+  assert.equal(isStopKey({ ...key('Escape'), isComposing: true }), false);
+  assert.equal(isStopKey({ ...key('Escape'), defaultPrevented: true }), false, 'a menu or find bar closed on it');
+  assert.equal(isStopKey(key('Enter')), false);
 });

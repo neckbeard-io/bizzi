@@ -71,6 +71,15 @@ export function matchHotkey(e: KeyLike, opts: { mac: boolean; prefs: HotkeyPrefs
   return null;
 }
 
+/**
+ * Esc stops the agent's turn, as in the agents' own terminals: a bare Esc press (no modifiers, not held, not
+ * ending an IME composition) that nothing else has claimed. The session view also checks where focus is.
+ */
+export function isStopKey(e: KeyLike & { isComposing?: boolean; defaultPrevented?: boolean }): boolean {
+  if (e.key !== 'Escape' || e.repeat || e.isComposing || e.defaultPrevented) return false;
+  return !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+}
+
 /** Commands the desktop app's menu sends (preload → `bizzi:command` window event). */
 export const MENU_COMMANDS: Readonly<Record<string, HotkeyId>> = {
   'new-workspace': 'newWorkspace',
