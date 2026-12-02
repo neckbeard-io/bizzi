@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { selectMachineOnline } from '@bizzi/client';
 import { useBizzi, useStore } from '../../app/context.tsx';
@@ -9,6 +9,7 @@ import { Button, ChipSelect, ErrorText, Spinner, cx } from '../../components/ui.
 import { fitTextarea } from '../../lib/autoGrow.ts';
 import { useDraft } from '../../lib/drafts.ts';
 import { formatCost, formatTokens, isBusy } from '../../lib/format.ts';
+import { isStopKey } from '../../lib/hotkeys.ts';
 import { applyCommand, builtinCommand, commandDetail, matchCommands, sessionCommands, slashQuery } from '../../lib/slash.ts';
 import type { SlashCommand } from '../../lib/slash.ts';
 import { AttachImageButton, AttachmentTray, useDraftAttachments } from './Attachments.tsx';
@@ -73,6 +74,25 @@ export function Composer(props: { sessionId: string }): ReactNode {
   });
   const ready = draft.hasContent(text) && draft.pending === 0;
   const interrupt = useAction(() => store.interrupt(sessionId));
+  const interruptRef = useRef(interrupt);
+  interruptRef.current = interrupt;
+
+  // Esc stops the turn, from the message box or anywhere in the session that isn't taking keys itself: another
+  // text field, a terminal, or an open dialog, menu or list (their Esc closes them instead).
+  useEffect(() => {
+    if (!canInterrupt) return;
+    const onKey = (e: globalThis.KeyboardEvent): void => {
+      if (!isStopKey(e)) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target && target !== ref.current && target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""], .xterm')) return;
+      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return;
+      if (interruptRef.current.busy) return;
+      e.preventDefault();
+      void interruptRef.current.run();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [canInterrupt]);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -163,7 +183,7 @@ export function Composer(props: { sessionId: string }): ReactNode {
               <SessionChips sessionId={sessionId} disabled={closed} />
               <UsageText sessionId={sessionId} />
               {canInterrupt ? (
-                <Button size="sm" variant="secondary" icon="stop" busy={interrupt.busy} onClick={() => void interrupt.run()} title="Interrupt the current turn">
+                <Button size="sm" variant="secondary" icon="stop" busy={interrupt.busy} onClick={() => void interrupt.run()} title="Interrupt the current turn (Esc)">
                   <span className="hidden sm:inline">Stop</span>
                 </Button>
               ) : null}
