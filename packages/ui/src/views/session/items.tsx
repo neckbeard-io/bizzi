@@ -494,6 +494,9 @@ export function QuestionCard(props: { sessionId: string; item: QuestionItem }): 
     setDraft(next);
     if (quick) void respond.run({ answers: buildAnswers(specs, next) });
   };
+  const submit = (): void => {
+    if (!locked && missing.length === 0) void respond.run({ answers: buildAnswers(specs, draft) });
+  };
 
   return (
     <div className={cx('rounded-lg border bg-panel', pending ? 'border-info/50 shadow-sm' : 'border-border')}>
@@ -513,7 +516,8 @@ export function QuestionCard(props: { sessionId: string; item: QuestionItem }): 
             answer={q.answers?.[spec.id]}
             showText={pending && (!!spec.allowText || !spec.options?.length)}
             onPick={(label) => pick(spec, label)}
-            onText={(text) => setDraft((d) => setText(d, spec.id, text))}
+            onText={(text) => setDraft((d) => setText(d, spec, text))}
+            onSubmit={submit}
           />
         ))}
       </div>
@@ -527,7 +531,7 @@ export function QuestionCard(props: { sessionId: string; item: QuestionItem }): 
                 icon="send"
                 busy={respond.busy && sent === 'answer'}
                 disabled={locked || missing.length > 0}
-                onClick={() => void respond.run({ answers: buildAnswers(specs, draft) })}
+                onClick={submit}
               >
                 Send answer{specs.length > 1 ? 's' : ''}
               </Button>
@@ -556,6 +560,8 @@ function QuestionField(props: {
   showText: boolean;
   onPick: (label: string) => void;
   onText: (text: string) => void;
+  /** Enter in the text field: send the answers (when every required one is filled in). */
+  onSubmit: () => void;
 }): ReactNode {
   const { spec, draft } = props;
   const selected = draft.selected[spec.id] ?? [];
@@ -611,6 +617,11 @@ function QuestionField(props: {
           className="mt-1.5"
           value={draft.text[spec.id] ?? ''}
           onChange={(e) => props.onText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            props.onSubmit();
+          }}
           disabled={props.locked}
           placeholder={spec.options?.length ? 'Other (type your own answer)…' : 'Your answer…'}
         />
