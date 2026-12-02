@@ -177,3 +177,27 @@ test('history.imported: earlier prompts, replies and tool calls between start an
   // Imported prompts don't make a turn in flight.
   assert.equal(items.filter((i) => i.kind === 'turn' && i.id.startsWith('hist:')).length, 1);
 });
+
+test('subagent messages keep the Agent call they belong to', () => {
+  const tl = reduceTimeline(
+    emptyTimeline('s_1'),
+    script([
+      { type: 'turn.started', data: { turnId: 't_1', input: [{ type: 'text', text: 'read the docs' }] } },
+      { type: 'tool.started', data: { toolId: 'tc_a', kind: 'task', name: 'Agent', title: 'Read docs' } },
+      { type: 'message.completed', data: { messageId: 'p1', role: 'user', text: 'Fetch these pages', parentToolId: 'tc_a' } },
+      { type: 'reasoning.delta', data: { messageId: 'r1', text: 'Hm', parentToolId: 'tc_a' } },
+      { type: 'reasoning.completed', data: { messageId: 'r1', text: 'Hmm', parentToolId: 'tc_a' } },
+      { type: 'message.delta', data: { messageId: 'm1', role: 'assistant', text: 'Fetch', parentToolId: 'tc_a' } },
+      { type: 'message.completed', data: { messageId: 'm1', role: 'assistant', text: 'Fetched.', parentToolId: 'tc_a' } },
+      { type: 'message.completed', data: { messageId: 'm2', role: 'assistant', text: 'Done.' } },
+    ]),
+  );
+  const prompt = tl.items['msg:p1'];
+  assert.ok(prompt?.kind === 'message' && prompt.role === 'user' && prompt.parentToolId === 'tc_a');
+  const sub = tl.items['msg:m1'];
+  assert.ok(sub?.kind === 'message' && sub.text === 'Fetched.' && sub.parentToolId === 'tc_a');
+  const r = tl.items['rsn:r1'];
+  assert.ok(r?.kind === 'reasoning' && r.parentToolId === 'tc_a');
+  const main = tl.items['msg:m2'];
+  assert.ok(main?.kind === 'message' && main.parentToolId === undefined);
+});

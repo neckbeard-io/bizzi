@@ -67,6 +67,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - When bizzi has to restart while an agent is mid-turn, the agent picks its work back up on its own once bizzi is back, instead of waiting for your next message. After three crashes in a row with no message from you it waits for you instead; a run of ordinary restarts (updates, local installs) gets ten.
 
 ### Fixed
+- The prompt a Claude session gives a foreground subagent no longer shows up as if you had typed it: it now appears collapsed as "Prompt to subagent" under the agent call, and the subagent's replies and thoughts are indented there too. It is also no longer pinned at the top as your last prompt.
 - When an agent asks you a question, pressing Enter in the answer box now sends your answer. Typing your own answer to a single-choice question also replaces an option you picked earlier, instead of the typed text being dropped.
 - The sidebar no longer flickers through old sessions and states when bizzi starts or reloads: it shows the current sessions right away instead of replaying their whole history first.
 - Clicking a link in a terminal, such as the sign-in link `claude` prints when you log in on another machine, opens it in your default browser again instead of doing nothing after the confirmation popup.
