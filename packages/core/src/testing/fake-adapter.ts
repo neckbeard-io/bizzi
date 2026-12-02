@@ -503,6 +503,12 @@ export const defaultScript: FakeScript = (input) => {
       for (let i = 0; i < n; i++) steps.push({ type: 'text', text: `step ${i + 1}/${n}`, chunks: 1 }, { type: 'sleep', ms: 50 });
       return steps;
     }
+    case '/bg':
+      // Ends the turn with a background task still running, as Claude does with run_in_background.
+      return [
+        { type: 'emit', event: { type: 'background.updated', data: { tasks: [{ id: 'bg_1', kind: 'shell', description: arg || 'Watch the checks' }] } } },
+        { type: 'text', text: "I'll carry on once it finishes." },
+      ];
     case '/fail':
       return [{ type: 'fail', error: arg || 'scripted failure' }];
     case '/crash':
