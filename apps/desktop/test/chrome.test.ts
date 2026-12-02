@@ -13,7 +13,7 @@ test('title bar style per platform, with a native opt-out', () => {
 });
 
 test('window options: hidden title bar themed from the last colors', () => {
-  assert.deepEqual(windowChromeOptions(titleBarFor('darwin', {}), tokyo), { backgroundColor: '#1a1b26', titleBarStyle: 'hidden', trafficLightPosition: { x: 16, y: 14 } });
+  assert.deepEqual(windowChromeOptions(titleBarFor('darwin', {}), tokyo), { backgroundColor: '#1a1b26', titleBarStyle: 'hidden', trafficLightPosition: { x: 16, y: 20 } });
   assert.deepEqual(windowChromeOptions(titleBarFor('win32', {}), tokyo), {
     backgroundColor: '#1a1b26',
     titleBarStyle: 'hidden',

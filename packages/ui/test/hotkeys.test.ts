@@ -12,15 +12,8 @@ const key = (k: string, mods: Partial<KeyLike> = {}): KeyLike => ({ key: k, meta
 test('hotkeys: ⌘ on macOS, Ctrl elsewhere, exactly that modifier', () => {
   assert.equal(matchHotkey(key('n', { metaKey: true }), { mac: true, prefs: on }), 'newWorkspace');
   assert.equal(matchHotkey(key('t', { metaKey: true }), { mac: true, prefs: on }), 'newSession');
-  assert.equal(matchHotkey(key('w', { metaKey: true }), { mac: true, prefs: on }), 'closeTab');
-  assert.equal(matchHotkey(key('w', { ctrlKey: true }), { mac: false, prefs: on }), 'closeTab');
-  assert.equal(matchHotkey(key('Backspace', { metaKey: true, shiftKey: true }), { mac: true, prefs: on }), 'endSession');
-  assert.equal(matchHotkey(key('Backspace', { ctrlKey: true, shiftKey: true }), { mac: false, prefs: on }), 'endSession');
-  assert.equal(matchHotkey(key('Backspace', { metaKey: true }), { mac: true, prefs: on }), null, '⌘⌫ deletes to the start of the line');
-  assert.equal(matchHotkey(key('Tab', { ctrlKey: true }), { mac: true, prefs: on }), 'nextTab', '⌃Tab on macOS too');
-  assert.equal(matchHotkey(key('Tab', { ctrlKey: true, shiftKey: true }), { mac: true, prefs: on }), 'prevTab');
-  assert.equal(matchHotkey(key('Tab', { ctrlKey: true }), { mac: false, prefs: on }), 'nextTab');
-  assert.equal(matchHotkey(key('Tab', { metaKey: true }), { mac: true, prefs: on }), null, '⌘Tab is the app switcher');
+  assert.equal(matchHotkey(key('w', { metaKey: true }), { mac: true, prefs: on }), 'closeSession');
+  assert.equal(matchHotkey(key('w', { ctrlKey: true }), { mac: false, prefs: on }), 'closeSession');
   assert.equal(matchHotkey(key('g', { metaKey: true }), { mac: true, prefs: on }), 'groupByState');
   assert.equal(matchHotkey(key('G', { metaKey: true, shiftKey: true }), { mac: true, prefs: on }), null, '⇧⌘G is the browser’s find previous');
   assert.equal(matchHotkey(key('W', { metaKey: true, shiftKey: true }), { mac: true, prefs: on }), null, '⇧⌘W closes the window');
@@ -36,8 +29,7 @@ test('hotkeys: ⌘ on macOS, Ctrl elsewhere, exactly that modifier', () => {
 
 test('hotkeys: switched off per device; Ctrl+letter in a terminal stays with the shell (not ⌘)', () => {
   const prefs = readHotkeyPrefs({ newSession: false, junk: 1 });
-  assert.deepEqual(prefs, { newWorkspace: true, newSession: false, closeTab: true, endSession: true, nextTab: true, prevTab: true, groupByState: true, findInSession: true, quickSwitch: true });
-  assert.equal(readHotkeyPrefs({ closeSession: false }).closeTab, false, '⌘W switched off before tabs stays off');
+  assert.deepEqual(prefs, { newWorkspace: true, newSession: false, closeSession: true, groupByState: true, findInSession: true, quickSwitch: true });
   assert.equal(matchHotkey(key('t', { metaKey: true }), { mac: true, prefs }), null);
   assert.equal(matchHotkey(key('t', { ctrlKey: true }), { mac: false, prefs: on, inTerminal: true }), null);
   assert.equal(matchHotkey(key('w', { ctrlKey: true }), { mac: false, prefs: on, inTerminal: true }), null, 'Ctrl+W deletes a word in the shell');
@@ -49,12 +41,6 @@ test('hotkeys: labels and platforms', () => {
   const n = HOTKEYS.find((h) => h.id === 'newWorkspace')!;
   assert.equal(hotkeyLabel(n, true), '⌘N');
   assert.equal(hotkeyLabel(n, false), 'Ctrl+N');
-  const end = HOTKEYS.find((h) => h.id === 'endSession')!;
-  assert.equal(hotkeyLabel(end, true), '⇧⌘⌫');
-  assert.equal(hotkeyLabel(end, false), 'Ctrl+Shift+Backspace');
-  const prev = HOTKEYS.find((h) => h.id === 'prevTab')!;
-  assert.equal(hotkeyLabel(prev, true), '⌃⇧Tab');
-  assert.equal(hotkeyLabel(prev, false), 'Ctrl+Shift+Tab');
   for (const p of ['darwin', 'MacIntel', 'macOS', 'iPad']) assert.ok(isMacPlatform(p), p);
   for (const p of ['win32', 'Win32', 'linux', 'Linux x86_64', undefined]) assert.equal(isMacPlatform(p), false, String(p));
 });

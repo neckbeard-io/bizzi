@@ -37,7 +37,7 @@ export function HotkeysSettings(): ReactNode {
           {desktop
             ? 'The File and View menus list them too; with a hotkey off, its menu item still works.'
             : 'In a browser tab the browser may keep these keys for itself (new window, new tab, close tab, find next); the desktop app always gets them.'}{' '}
-          {mac ? '' : 'Inside a terminal session these Ctrl keys go to the shell.'}
+          {mac ? '' : 'Inside a terminal session Ctrl+N, Ctrl+T, Ctrl+W and Ctrl+G go to the shell.'}
         </p>
         {allOn ? null : (
           <Button size="sm" variant="ghost" onClick={() => hotkeyStore.reset()}>
