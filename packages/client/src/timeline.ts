@@ -83,6 +83,8 @@ export interface MessageItem extends ItemBase {
   role: 'assistant' | 'user' | 'system';
   text: string;
   streaming: boolean;
+  /** Set when a subagent started by that tool call sent or received this message (a `user` one is its prompt). */
+  parentToolId?: string;
 }
 
 export interface ReasoningItem extends ItemBase {
@@ -91,6 +93,8 @@ export interface ReasoningItem extends ItemBase {
   text: string;
   streaming: boolean;
   summary: boolean;
+  /** Set when the reasoning is a subagent's, started by that tool call. */
+  parentToolId?: string;
 }
 
 export type ToolStatus = 'running' | 'ok' | 'error' | 'denied' | 'cancelled';
@@ -473,18 +477,21 @@ function applyEvent(d: Draft, ev: SessionEvent): void {
         if (!prev.streaming) return; // late delta after completion
         d.put({ ...prev, text: prev.text + ev.data.text });
       } else {
-        d.put({ ...base(d, id, ev), kind: 'message', messageId: ev.data.messageId, role: 'assistant', text: ev.data.text, streaming: true });
+        const item: MessageItem = { ...base(d, id, ev), kind: 'message', messageId: ev.data.messageId, role: 'assistant', text: ev.data.text, streaming: true };
+        if (ev.data.parentToolId !== undefined) item.parentToolId = ev.data.parentToolId;
+        d.put(item);
       }
       return;
     }
     case 'message.completed': {
       const id = `msg:${ev.data.messageId}`;
       const prev = d.get(id);
-      if (prev && prev.kind === 'message') {
-        d.put({ ...prev, role: ev.data.role, text: ev.data.text, streaming: false });
-      } else {
-        d.put({ ...base(d, id, ev), kind: 'message', messageId: ev.data.messageId, role: ev.data.role, text: ev.data.text, streaming: false });
-      }
+      const item: MessageItem =
+        prev && prev.kind === 'message'
+          ? { ...prev, role: ev.data.role, text: ev.data.text, streaming: false }
+          : { ...base(d, id, ev), kind: 'message', messageId: ev.data.messageId, role: ev.data.role, text: ev.data.text, streaming: false };
+      if (ev.data.parentToolId !== undefined) item.parentToolId = ev.data.parentToolId;
+      d.put(item);
       return;
     }
     case 'reasoning.delta': {
@@ -494,7 +501,9 @@ function applyEvent(d: Draft, ev: SessionEvent): void {
         if (!prev.streaming) return;
         d.put({ ...prev, text: prev.text + ev.data.text });
       } else {
-        d.put({ ...base(d, id, ev), kind: 'reasoning', messageId: ev.data.messageId, text: ev.data.text, streaming: true, summary: false });
+        const item: ReasoningItem = { ...base(d, id, ev), kind: 'reasoning', messageId: ev.data.messageId, text: ev.data.text, streaming: true, summary: false };
+        if (ev.data.parentToolId !== undefined) item.parentToolId = ev.data.parentToolId;
+        d.put(item);
       }
       return;
     }
@@ -502,11 +511,12 @@ function applyEvent(d: Draft, ev: SessionEvent): void {
       const id = `rsn:${ev.data.messageId}`;
       const prev = d.get(id);
       const summary = ev.data.summary ?? false;
-      if (prev && prev.kind === 'reasoning') {
-        d.put({ ...prev, text: ev.data.text, streaming: false, summary });
-      } else {
-        d.put({ ...base(d, id, ev), kind: 'reasoning', messageId: ev.data.messageId, text: ev.data.text, streaming: false, summary });
-      }
+      const item: ReasoningItem =
+        prev && prev.kind === 'reasoning'
+          ? { ...prev, text: ev.data.text, streaming: false, summary }
+          : { ...base(d, id, ev), kind: 'reasoning', messageId: ev.data.messageId, text: ev.data.text, streaming: false, summary };
+      if (ev.data.parentToolId !== undefined) item.parentToolId = ev.data.parentToolId;
+      d.put(item);
       return;
     }
     case 'tool.started': {

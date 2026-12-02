@@ -269,14 +269,37 @@ function SteerRow(props: { sessionId: string; item: SteerItem }): ReactNode {
 
 function MessageRow(props: { item: MessageItem }): ReactNode {
   const m = props.item;
+  if (m.parentToolId && m.role === 'user') return <SubagentPromptRow item={m} />;
   if (m.role === 'user') return <UserBubble><UserText text={m.text} /></UserBubble>;
-  if (m.role === 'system') return <div className="text-xs whitespace-pre-wrap text-muted">{m.text}</div>;
+  if (m.role === 'system') return <div className={cx('text-xs whitespace-pre-wrap text-muted', m.parentToolId && 'ml-5')}>{m.text}</div>;
   // Same element tree streaming or not, so the rendered markdown carries over when the stream ends.
+  // A subagent's text sits indented under its Agent call, like its tool calls, so it doesn't read as the main reply.
   return (
-    <div>
+    <div className={cx(m.parentToolId && 'ml-5 border-l-2 border-border pl-3 text-sm text-muted')}>
       <Markdown text={m.text} className="leading-relaxed" streaming={m.streaming} />
       {m.streaming ? <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-accent" /> : null}
     </div>
+  );
+}
+
+/** The prompt an agent gave one of its subagents: collapsed under the Agent call, never in your own bubble. */
+function SubagentPromptRow(props: { item: MessageItem }): ReactNode {
+  const m = props.item;
+  const reveal = useFindReveal();
+  return (
+    <Disclosure
+      forceOpen={reveal}
+      className="ml-5 text-sm text-muted"
+      header={
+        <span className="flex min-w-0 items-center gap-1.5">
+          <Icon name="send" size={13} className="shrink-0" />
+          <span className="shrink-0">Prompt to subagent</span>
+          <span className="min-w-0 truncate opacity-70">{m.text.split('\n')[0]}</span>
+        </span>
+      }
+    >
+      {() => <div className="mt-1 ml-5 border-l-2 border-border pl-3 text-[13px] whitespace-pre-wrap">{m.text}</div>}
+    </Disclosure>
   );
 }
 
@@ -286,7 +309,7 @@ function ReasoningRow(props: { item: ReasoningItem }): ReactNode {
   return (
     <Disclosure
       forceOpen={reveal}
-      className="text-sm text-muted"
+      className={cx('text-sm text-muted', r.parentToolId && 'ml-5')}
       header={
         <span className="flex min-w-0 items-center gap-1.5">
           {r.streaming ? <Spinner size={12} /> : <Icon name="brain" size={14} />}

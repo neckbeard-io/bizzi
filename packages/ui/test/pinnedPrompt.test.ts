@@ -20,6 +20,8 @@ test('promptText flattens turn input and skips non-prompts', () => {
   assert.equal(promptText({ ...base, kind: 'turn', input: [{ type: 'text', text: '  ' }] } as unknown as TimelineItem), null);
   assert.equal(promptText({ ...base, kind: 'message', role: 'user', text: 'hi' } as unknown as TimelineItem), 'hi');
   assert.equal(promptText({ ...base, kind: 'message', role: 'assistant', text: 'hi' } as unknown as TimelineItem), null);
+  // The prompt an agent gave its subagent isn't yours.
+  assert.equal(promptText({ ...base, kind: 'message', role: 'user', text: 'Fetch these pages', parentToolId: 'tc_a' } as unknown as TimelineItem), null);
   assert.equal(promptText({ ...base, kind: 'steer', input: [{ type: 'text', text: 'also x' }] } as unknown as TimelineItem), null);
   assert.equal(promptText(undefined), null);
 });
