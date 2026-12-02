@@ -206,6 +206,11 @@ export interface Methods {
       group?: string;
       /** Stored on the session (`SessionInfo.purpose`). */
       purpose?: SessionPurpose;
+      /**
+       * The first message the caller sends right after creating the session. `session.create` doesn't
+       * send it; bizzi uses it to pick what it injects when the agent starts (the memory digest).
+       */
+      promptHint?: string;
     };
     result: { session: SessionInfo };
   };

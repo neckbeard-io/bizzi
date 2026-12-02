@@ -46,6 +46,7 @@ export {
   type PrepareStart,
   type AgentProcessInfo,
   type PrepareStartResult,
+  type StartHints,
   type RestartOutcome,
 } from './sessions.ts';
 export { Restarts, installKey, precheckProblem, staleReason, type RestartsDeps } from './restart.ts';

@@ -83,12 +83,49 @@ export interface AcceptOptions {
   scope?: ScopeLevel | KnowledgeScope;
 }
 
+/** The live versions that replaced `id` since (following edits of edits), oldest first. */
+export function currentVersions(store: KnowledgeStore, id: string): KnowledgeItem[] {
+  const out: KnowledgeItem[] = [];
+  const seen = new Set<string>([id]);
+  const queue = [id];
+  while (queue.length > 0) {
+    for (const next of store.supersededBy(queue.shift()!)) {
+      if (seen.has(next.id) || next.tags.includes(FORGET_TAG)) continue;
+      seen.add(next.id);
+      if (next.status === 'active') out.push(next);
+      else if (next.status === 'superseded') queue.push(next.id);
+    }
+  }
+  return out;
+}
+
+/**
+ * A suggested edit (or forget request) whose target another edit has replaced since it was made.
+ * Accepting it would leave both versions live, so it is refused, naming the current version.
+ */
+function assertNotOutdated(store: KnowledgeStore, item: KnowledgeItem): void {
+  for (const target of item.supersedes ?? []) {
+    const prev = store.get(target);
+    if (!prev || prev.status !== 'superseded') continue;
+    const now = currentVersions(store, target).filter((v) => v.id !== item.id);
+    if (now.length === 0) continue;
+    const ids = now.map((v) => `[${v.id}]`).join(', ');
+    throw new BizziError(
+      'conflict',
+      `this ${item.tags.includes(FORGET_TAG) ? 'forget request' : 'edit'} is outdated: ${ids} replaced [${target}] after it was suggested. ` +
+        'Reject it, then make the change on the current version.',
+      { outdated: true, current: now.map((v) => v.id) },
+    );
+  }
+}
+
 /** Accept a suggestion (it goes live) or acknowledge a notice. */
 export function acceptItem(store: KnowledgeStore, id: string, opts: AcceptOptions = {}): KnowledgeItem {
   return store.transaction(() => {
     const item = store.require(id);
     const scope = opts.scope !== undefined ? rescope(item, opts.scope) : undefined;
     if (item.status === 'suggested') {
+      assertNotOutdated(store, item);
       const live = store.patch(id, { status: 'active', noticePending: false, ...(scope ? { scope } : {}) });
       applyActivation(store, live);
       return store.require(id);

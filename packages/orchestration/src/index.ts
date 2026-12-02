@@ -72,6 +72,8 @@ export function createOrchestrationExtension(opts: OrchestrationExtensionOptions
       if ((session.depth ?? 0) >= settings.maxDepth) return {};
       const spec: McpServerSpec = { type: 'http', url, headers: { Authorization: `Bearer ${server.mint(session.id)}` } };
       log?.log('debug', 'injecting bizzi-agents', { sessionId: session.id });
+      // Claude shows the server's own instructions, which say the same; other agents get the note.
+      if (session.agent === 'claude') return { mcpServers: { [MCP_SERVER_NAME]: spec } };
       return { mcpServers: { [MCP_SERVER_NAME]: spec }, systemPromptAppend: `## bizzi-agents tools\n${TOOLS_NOTE}` };
     },
   };

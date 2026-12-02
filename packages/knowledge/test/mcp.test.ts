@@ -109,6 +109,28 @@ test('bizzi-memory MCP server over stdio, end to end', async () => {
     const asked = await call(client, 'rule_add', { title: 'Never touch migrations/', body: 'generated', scope: 'workspace', userRequested: true });
     assert.equal((asked.structuredContent as { decision: string }).decision, 'notice');
 
+    // A rule restating one that exists is refused, pointing at it; distinct: true saves it anyway.
+    const restated = await call(client, 'rule_add', {
+      title: 'never touch migrations',
+      body: 'They are generated.',
+      scope: 'workspace',
+      userRequested: true,
+    });
+    assert.equal(restated.isError, undefined);
+    const rs = restated.structuredContent as { saved: boolean; similar: Array<{ id: string }> };
+    assert.equal(rs.saved, false);
+    assert.equal(rs.similar[0]?.id, (asked.structuredContent as { id: string }).id);
+    assert.match(textOf(restated), /knowledge_update/);
+    const forced = await call(client, 'rule_add', {
+      title: 'never touch migrations',
+      body: 'They are generated.',
+      scope: 'workspace',
+      userRequested: true,
+      distinct: true,
+    });
+    assert.match(textOf(forced), /Related existing items/);
+    await call(client, 'knowledge_forget', { id: (forced.structuredContent as { id: string }).id });
+
     // knowledge_update supersedes; knowledge_forget tombstones.
     const upd = await call(client, 'knowledge_update', { id: sc.id, body: 'Staging Postgres listens on 6543 now.' });
     const newId = (upd.structuredContent as { id: string }).id;
@@ -139,7 +161,8 @@ test('bizzi-memory MCP server over stdio, end to end', async () => {
     const inbox = listInbox(store, { sessionId: S1 });
     assert.equal(inbox.length, 1);
     assert.equal(inbox[0]!.agent, 'codex');
-    assert.deepEqual(inbox[0]!.counts, { memories: 1, rules: 2, forgets: 0 });
+    // Rules: the unprompted suggestion, the asked rule and the distinct one (forgotten again: one forget notice).
+    assert.deepEqual(inbox[0]!.counts, { memories: 1, rules: 3, forgets: 1 });
     const live = store.visible(CTX, 'memory');
     assert.deepEqual(live, [], 'the updated memory was forgotten, the original superseded');
   } finally {

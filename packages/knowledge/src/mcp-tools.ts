@@ -13,7 +13,10 @@ import { registerHistoryTools, type HistorySource } from './history.ts';
 import { registerBrowseTools } from './mcp-browse.ts';
 import { loadSettings } from './policy.ts';
 import { rankMemories } from './resolver.ts';
+import { DUPLICATE_AT, findSimilar } from './similar.ts';
+import type { SimilarItem } from './similar.ts';
 import { contextHasLevel, scopeLabel } from './scope.ts';
+import { contentHash } from './store.ts';
 import type { KnowledgeStore } from './store.ts';
 import type { KnowledgeContext, KnowledgeItem, SessionScopeLevel } from './types.ts';
 import { MEMORY_KINDS, SESSION_SCOPE_LEVELS } from './types.ts';
@@ -103,6 +106,53 @@ function describeWrite(verb: string, r: WriteResult): CallToolResult {
   });
 }
 
+function similarLine(s: SimilarItem): string {
+  const pending = s.item.status === 'suggested' ? ', pending review' : '';
+  return `- [${s.item.id}] (${scopeLabel(s.item.scope)}${pending}) ${s.item.title}`;
+}
+
+/** The tools' answer when a new item restates one that already exists: nothing is saved. */
+function similarRefusal(type: 'rule' | 'memory', similar: SimilarItem[]): CallToolResult {
+  const verb = type === 'rule' ? 'rule_add' : 'memory_add';
+  return text(
+    `Not saved: this ${type} says much the same as what already exists:\n${similar.map(similarLine).join('\n')}\n` +
+      `Change the existing ${type} with knowledge_update (merge anything new into it) instead of adding a second copy. ` +
+      `If yours is genuinely a different ${type}, call ${verb} again with distinct: true.`,
+    {
+      saved: false,
+      similar: similar.map((s) => ({ id: s.item.id, title: s.item.title, status: s.item.status, similarity: Number(s.similarity.toFixed(2)) })),
+    },
+  );
+}
+
+/** Saved, but related items exist: say so, so the agent can fold them together if they overlap. */
+function withRelated(res: CallToolResult, related: SimilarItem[]): CallToolResult {
+  if (related.length === 0 || res.isError) return res;
+  const first = res.content[0];
+  if (first?.type !== 'text') return res;
+  const note = `\nRelated existing items (if one now says the same, retire or merge it):\n${related.map(similarLine).join('\n')}`;
+  return {
+    ...res,
+    content: [{ type: 'text', text: first.text + note }, ...res.content.slice(1)],
+    ...(res.structuredContent ? { structuredContent: { ...res.structuredContent, related: related.map((s) => s.item.id) } } : {}),
+  };
+}
+
+/**
+ * Near-duplicates to refuse. When the exact same text already exists, the pipeline's own dedupe
+ * answers instead ("Already known"), so nothing is refused here.
+ */
+function similarDupes(similar: SimilarItem[], type: 'rule' | 'memory', title: string, body: string): SimilarItem[] {
+  const hash = contentHash(type, title, body);
+  if (similar.some((s) => s.item.contentHash === hash)) return [];
+  return similar.filter((s) => s.similarity >= DUPLICATE_AT);
+}
+
+const distinctSchema = z
+  .boolean()
+  .optional()
+  .describe('Save even though a similar item exists. Only after checking that the existing one says something different.');
+
 const scopeSchema = z.enum(SESSION_SCOPE_LEVELS as [SessionScopeLevel, ...SessionScopeLevel[]]);
 const agentsSchema = z.array(z.enum(AGENT_KINDS as [AgentKind, ...AgentKind[]]));
 const kindSchema = z.enum(MEMORY_KINDS as [(typeof MEMORY_KINDS)[number], ...(typeof MEMORY_KINDS)[number][]]);
@@ -185,10 +235,14 @@ export function createKnowledgeMcpServer(store: KnowledgeStore, ctx: KnowledgeCo
         scope: scopeSchema.optional().describe(scopeDesc),
         appliesTo: agentsSchema.optional().describe('Limit to certain agents. Omit for all agents (the usual case).'),
         tags: z.array(z.string()).optional(),
+        distinct: distinctSchema,
       },
     },
     async (args) => {
       try {
+        const similar = findSimilar(store, ctx, { type: 'memory', title: args.title, body: args.body });
+        const dupes = similarDupes(similar, 'memory', args.title, args.body);
+        if (dupes.length > 0 && !args.distinct) return similarRefusal('memory', dupes);
         const r = addKnowledge(
           store,
           {
@@ -202,7 +256,7 @@ export function createKnowledgeMcpServer(store: KnowledgeStore, ctx: KnowledgeCo
           },
           originFromContext(ctx, 'tool'),
         );
-        return describeWrite('Saved', r);
+        return withRelated(describeWrite('Saved', r), r.duplicate ? [] : similar.filter((s) => s.item.id !== r.item.id));
       } catch (err) {
         return errorResult(err);
       }
@@ -224,10 +278,14 @@ export function createKnowledgeMcpServer(store: KnowledgeStore, ctx: KnowledgeCo
         scope: scopeSchema.describe(scopeDesc),
         appliesTo: agentsSchema.optional().describe('e.g. ["codex"] for "Codex: run just fmt before finishing". Omit for all agents.'),
         userRequested: z.boolean().describe('True only if the user explicitly asked for this rule.'),
+        distinct: distinctSchema,
       },
     },
     async (args) => {
       try {
+        const similar = findSimilar(store, ctx, { type: 'rule', title: args.title, body: args.body });
+        const dupes = similarDupes(similar, 'rule', args.title, args.body);
+        if (dupes.length > 0 && !args.distinct) return similarRefusal('rule', dupes);
         const r = addKnowledge(
           store,
           {
@@ -239,7 +297,7 @@ export function createKnowledgeMcpServer(store: KnowledgeStore, ctx: KnowledgeCo
           },
           originFromContext(ctx, 'tool', { userRequested: args.userRequested }),
         );
-        return describeWrite('Rule recorded', r);
+        return withRelated(describeWrite('Rule recorded', r), r.duplicate ? [] : similar.filter((s) => s.item.id !== r.item.id));
       } catch (err) {
         return errorResult(err);
       }

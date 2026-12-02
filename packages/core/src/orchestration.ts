@@ -710,6 +710,7 @@ export class Orchestrator {
     params.title = req.title?.trim() || titleFromText(req.prompt) || titleFrom(req.prompt);
     if (req.budget) params.budget = req.budget;
     if (req.resumeRef) params.resumeRef = req.resumeRef;
+    params.promptHint = req.prompt;
     if (settings.parentAnswersApprovals) notes.push('you may answer some of its approvals and questions with session_answer; the user can still answer first');
     const session = await sessions.create(params, {
       spawnedBy: parent.id,

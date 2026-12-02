@@ -62,6 +62,28 @@ test('an agent edit of a rule waits for review; the old rule stays live until ac
   assert.equal(store.get(rule.id)?.status, 'superseded');
 });
 
+test('a suggested edit made outdated by a later edit cannot be accepted (no two live versions)', () => {
+  const { store } = memStore();
+  const rule = addKnowledge(store, { type: 'rule', title: 'Use pnpm', body: '', scope: 'project' }, { ...USER, projectId: P1 }).item;
+  // A session suggests an edit; before the user reviews it, the user edits the rule directly.
+  const stale = updateKnowledge(store, rule.id, { body: 'not npm' }, originFromContext(CTX), { context: CTX }).item;
+  assert.equal(stale.status, 'suggested');
+  const current = updateKnowledge(store, rule.id, { body: 'not npm or yarn' }, { ...USER, projectId: P1 }).item;
+  assert.equal(current.status, 'active');
+  assert.throws(() => acceptItem(store, stale.id), (err: Error & { data?: { current?: string[] } }) => {
+    assert.match(err.message, /outdated/);
+    assert.deepEqual(err.data?.current, [current.id]);
+    return true;
+  });
+  assert.equal(store.get(stale.id)?.status, 'suggested', 'still in the inbox, to reject');
+  assert.deepEqual(resolveRules(store, CTX).map((r) => r.body), ['not npm or yarn']);
+  // Also through a chain of later edits.
+  const later = updateKnowledge(store, current.id, { body: 'pnpm only' }, { ...USER, projectId: P1 }).item;
+  assert.throws(() => acceptItem(store, stale.id), new RegExp(later.id));
+  rejectItem(store, stale.id);
+  assert.deepEqual(resolveRules(store, CTX).map((r) => r.id), [later.id]);
+});
+
 test('forget: trusted writers tombstone; others create a forget request', () => {
   const { store } = memStore();
   const o = originFromContext(CTX);

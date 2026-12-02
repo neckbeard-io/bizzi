@@ -10486,6 +10486,10 @@
         "purpose": {
           "description": "Stored on the session (`SessionInfo.purpose`).",
           "$ref": "#/$defs/SessionPurpose"
+        },
+        "promptHint": {
+          "description": "The first message the caller sends right after creating the session. `session.create` doesn't send it; bizzi uses it to pick what it injects when the agent starts (the memory digest).",
+          "type": "string"
         }
       },
       "required": [

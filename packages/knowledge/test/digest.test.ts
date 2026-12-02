@@ -41,8 +41,11 @@ test('rules come in full, general → specific, with the override note', () => {
   assert.ok(text.includes('  They are generated.'), 'multi-line bodies kept in full');
   assert.ok(!text.includes('just fmt'), 'codex-only rule hidden from claude');
   assert.ok(buildSystemPromptAppend({ ...CTX, agent: 'codex' }, { store }).includes('(codex only)'));
-  assert.ok(text.includes(TOOLS_NOTE));
-  assert.ok(!buildSystemPromptAppend(CTX, { store, includeToolsNote: false }).includes('bizzi-memory tools'));
+  // Claude shows the MCP server's own instructions, which say the same; other agents get the note.
+  assert.ok(!text.includes(TOOLS_NOTE));
+  assert.ok(buildSystemPromptAppend({ ...CTX, agent: 'codex' }, { store }).includes(TOOLS_NOTE));
+  assert.ok(buildSystemPromptAppend(CTX, { store, includeToolsNote: true }).includes(TOOLS_NOTE));
+  assert.ok(!buildSystemPromptAppend({ ...CTX, agent: 'codex' }, { store, includeToolsNote: false }).includes('bizzi-memory tools'));
 });
 
 test('memory digest respects the token budget and the entry cap', () => {
@@ -79,12 +82,13 @@ test('a query (first prompt) pulls matching memories to the top of the digest', 
   assert.equal(d.memories.length, 6, 'non-matching memories still fill the digest');
 });
 
-test('empty store still tells the agent about the tools', () => {
+test('empty store still tells the agent about the tools (Claude: nothing to inject)', () => {
   const { store } = memStore();
-  const text = buildSystemPromptAppend(CTX, { store });
+  const text = buildSystemPromptAppend({ ...CTX, agent: 'codex' }, { store });
   assert.ok(text.startsWith('# bizzi knowledge'));
   assert.ok(!text.includes('## Rules'));
   assert.ok(text.includes('memory_search'));
+  assert.equal(buildSystemPromptAppend(CTX, { store }), '');
 });
 
 test('mcpServerSpec / knowledgeForSession', () => {
@@ -110,10 +114,10 @@ test('mcpServerSpec / knowledgeForSession', () => {
     CTX.sessionId!,
   ]);
   assert.throws(() => mcpServerSpec(CTX, { dbPath: ':memory:' }), /on-disk/);
-  const opts = knowledgeForSession(CTX, { store, dbPath: '/data/k.db' });
+  const opts = knowledgeForSession({ ...CTX, agent: 'codex' }, { store, dbPath: '/data/k.db' });
   assert.ok(opts.systemPromptAppend.includes('bizzi knowledge'));
   assert.ok(opts.mcpServers?.[MCP_SERVER_NAME]);
-  const noMcp = knowledgeForSession(CTX, { store, withMcp: false });
+  const noMcp = knowledgeForSession({ ...CTX, agent: 'codex' }, { store, withMcp: false });
   assert.equal(noMcp.mcpServers, undefined);
   assert.ok(!noMcp.systemPromptAppend.includes('memory_search'));
 });
@@ -138,4 +142,21 @@ test('Claude sessions skip Claude memories harvested here; other agents and mach
 
   assert.equal(buildKnowledgeDigest({ ...CTX, agent: 'codex' }, { store }).memories.length, 4, 'other agents get every memory');
   assert.equal(buildKnowledgeDigest(CTX, { store, includeNative: true }).memories.length, 4);
+});
+
+test("with the session's prompt, memories from scopes wider than the project need to match it", () => {
+  const { store } = memStore();
+  put(store, { title: 'Chrome must stay untouched', body: 'never reinstall the system browser', scope: { level: 'machine', machineId: M1 } });
+  put(store, { title: 'Sonos amp drops out', body: 'bathroom speaker diagnostics', scope: { level: 'machine', machineId: M1 } });
+  put(store, { title: 'Release asset names', body: 'installed copies depend on them', scope: { level: 'project', projectId: P1 } });
+  const titles = (query?: string) =>
+    buildKnowledgeDigest(CTX, { store, ...(query !== undefined ? { query } : {}) })
+      .memories.map((m) => m.item.title)
+      .sort();
+  // Without a prompt nothing is filtered.
+  assert.deepEqual(titles(), ['Chrome must stay untouched', 'Release asset names', 'Sonos amp drops out']);
+  // With one: the project memory stays, the matching machine one comes in, the other doesn't.
+  assert.deepEqual(titles('how do I test this in chrome without breaking it'), ['Chrome must stay untouched', 'Release asset names']);
+  // Only common words: treated as no prompt (they'd match everything).
+  assert.deepEqual(titles('how do we make this'), ['Chrome must stay untouched', 'Release asset names', 'Sonos amp drops out']);
 });
