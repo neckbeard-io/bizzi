@@ -67,9 +67,13 @@ export class AgentsServer {
     });
   }
 
-  /** A new token for `sessionId`; any earlier one stops working. */
+  /**
+   * A new bizzi-agents token for `sessionId`; any earlier one stops working. The session's history
+   * token is left alone: it is minted for the same start, just before this one.
+   */
   mint(sessionId: string): string {
-    this.revoke(sessionId);
+    const old = this.#bySession.get(sessionId);
+    if (old !== undefined) this.#tokens.delete(old);
     const token = randomBytes(32).toString('base64url');
     const h = hash(token);
     this.#tokens.set(h, sessionId);

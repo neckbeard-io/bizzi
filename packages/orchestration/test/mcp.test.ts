@@ -422,6 +422,9 @@ test('bizzi-agents: the /history endpoint serves bizzi-memory with its own per-s
   const next = h.ext.historyEndpoint(me.id)!;
   assert.equal((await post({ method: 'search', params: { query: 'x' } })).status, 401, 'old token replaced');
   assert.equal((await post({ method: 'search', params: { query: 'x' } }, next.token)).status, 200);
+  // An agent start mints the history token, then the bizzi-agents one; the second must not revoke the first.
+  await h.ext.prepareStart!(h.node.sessions.get(me.id).session, workspace);
+  assert.equal((await post({ method: 'search', params: { query: 'x' } }, next.token)).status, 200, 'history token survives a bizzi-agents mint');
   await h.node.call('session.stop', { sessionId: me.id });
   await waitFor(() => h.node.sessions.get(me.id).session.status === 'ended', 'me ended');
   assert.equal((await post({ method: 'search', params: { query: 'x' } }, next.token)).status, 401);
