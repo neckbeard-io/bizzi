@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { selectSessionPrompt } from '@bizzi/client';
 import type { SessionStatus } from '@bizzi/protocol';
+import { condensedStore, useCondensed } from '../../app/condensed.ts';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { navigate, useAction, useMediaQuery } from '../../app/hooks.ts';
 import { menuButtonHandler } from '../../app/contextMenu.ts';
@@ -55,6 +56,7 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
   const planCount = useBizzi((s) => s.timelines[sessionId]?.plan?.filter((p) => p.status !== 'completed').length ?? 0);
   const fileCount = useBizzi((s) => Object.keys(s.timelines[sessionId]?.files ?? {}).length);
   const split = useMediaQuery('(min-width: 1100px)');
+  const condensed = useCondensed();
   const [openError, setOpenError] = useState<unknown>(null);
   const [showControls, setShowControls] = useState(false);
   const [showForkTo, setShowForkTo] = useState(false);
@@ -171,6 +173,14 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
         actions={
           <>
             <StatusBadge status={status} prompt={prompt} title={statusTitle(status, statusReason, statusSource)} />
+            {!terminal ? (
+              <IconButton
+                icon="condense"
+                label={condensed ? 'Show every tool call' : 'Condense tool calls to one line each'}
+                onClick={() => condensedStore.set(!condensed)}
+                className={cx(condensed && 'bg-panel-2 text-fg')}
+              />
+            ) : null}
             {!terminal ? <IconButton icon="settings" label="Session settings" onClick={() => setShowControls((v) => !v)} className={cx(showControls && 'bg-panel-2 text-fg')} /> : null}
             {canFork ? <IconButton icon="fork" label="Fork: new session continuing this conversation" disabled={!online || fork.busy} onClick={() => void fork.run()} /> : null}
             {isHub && !terminal ? (

@@ -3,13 +3,15 @@ import type { ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { waitingSteers } from '@bizzi/client';
 import type { SteerItem } from '@bizzi/client';
+import { useCondensed } from '../../app/condensed.ts';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { Icon } from '../../components/icons.tsx';
 import { Empty, Spinner, cx } from '../../components/ui.tsx';
+import { timelineRows } from '../../lib/condense.ts';
 import { pinnedPromptIndex, promptText } from '../../lib/pinnedPrompt.ts';
 import { AGENT_LABEL } from '../../lib/states.ts';
 import { RevealProvider, useTimelineFind } from './FindBar.tsx';
-import { TimelineRow } from './items.tsx';
+import { ActivityGroup, TimelineRow } from './items.tsx';
 
 const EMPTY: readonly string[] = [];
 const PIN_THRESHOLD = 80;
@@ -17,7 +19,8 @@ const PIN_THRESHOLD = 80;
 /**
  * Virtualized session timeline. Only visible rows are mounted; each row subscribes to its own item.
  * Sticks to the bottom while new output arrives unless the user scrolled up. Once the prompt of the turn
- * in view scrolls off the top, it stays pinned above the timeline.
+ * in view scrolls off the top, it stays pinned above the timeline. In condensed mode each run of tool calls
+ * between the agent's messages is one row that opens to show them.
  */
 export function Timeline(props: { sessionId: string }): ReactNode {
   const { sessionId } = props;
@@ -29,22 +32,46 @@ export function Timeline(props: { sessionId: string }): ReactNode {
   const [showJump, setShowJump] = useState(false);
   const [pinnedIndex, setPinnedIndex] = useState(-1);
   const store = useStore();
-  // Prompt rows, in order. `order` changes only when items are added, and a prompt's input never changes.
+  const condensed = useCondensed();
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  // `order` changes only when items are added, and an item's kind never changes.
+  const rows = useMemo(() => {
+    const items = store.getState().timelines[sessionId]?.items ?? {};
+    return timelineRows(order, (id) => items[id]?.kind, condensed);
+  }, [store, sessionId, order, condensed]);
+  // Prompt rows, in order. A prompt's input never changes.
   const prompts = useMemo(() => {
     const items = store.getState().timelines[sessionId]?.items ?? {};
     const out: number[] = [];
-    order.forEach((id, i) => {
-      if (promptText(items[id]) !== null) out.push(i);
+    rows.forEach((r, i) => {
+      if (!r.group && promptText(items[r.ids[0] ?? '']) !== null) out.push(i);
     });
     return out;
-  }, [store, sessionId, order]);
+  }, [store, sessionId, rows]);
+
+  const toggleGroup = useCallback((key: string) => {
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  }, []);
+
+  // Row holding each item: find and steer jumps work on items, the virtualizer on rows.
+  const rowOf = useMemo(() => {
+    const m = new Map<string, number>();
+    rows.forEach((r, i) => {
+      for (const id of r.ids) m.set(id, i);
+    });
+    return m;
+  }, [rows]);
 
   const v = useVirtualizer({
-    count: order.length,
+    count: rows.length,
     getScrollElement: () => parentRef.current,
     estimateSize: () => 64,
     overscan: 6,
-    getItemKey: (i) => order[i] ?? i,
+    getItemKey: (i) => rows[i]?.key ?? i,
     paddingStart: 16,
     paddingEnd: 16,
   });
@@ -56,10 +83,20 @@ export function Timeline(props: { sessionId: string }): ReactNode {
     sessionId,
     order,
     scrollRef: parentRef,
-    scrollToIndex: (index) => v.scrollToIndex(index, { align: 'center' }),
+    // Find counts in items; a match inside a folded group opens it.
+    scrollToIndex: (index) => {
+      const id = order[index];
+      const ri = id === undefined ? undefined : rowOf.get(id);
+      if (ri === undefined) return;
+      const row = rows[ri];
+      if (row?.group) setOpen((prev) => (prev.has(row.key) ? prev : new Set(prev).add(row.key)));
+      v.scrollToIndex(ri, { align: 'center' });
+    },
     topIndex: () => {
       const top = parentRef.current?.scrollTop ?? 0;
-      return v.getVirtualItems().find((vi) => vi.end > top)?.index ?? 0;
+      const ri = v.getVirtualItems().find((vi) => vi.end > top)?.index ?? 0;
+      const first = rows[ri]?.ids[0];
+      return first === undefined ? 0 : Math.max(0, order.indexOf(first));
     },
     unpin: () => {
       pinned.current = false;
@@ -78,7 +115,7 @@ export function Timeline(props: { sessionId: string }): ReactNode {
     const el = parentRef.current;
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
     updatePinned();
-  }, [total, order.length, updatePinned]);
+  }, [total, rows.length, updatePinned]);
 
   // When the scroller itself changes size (the message box grows as you type), stay at the bottom if pinned.
   const hasRows = order.length > 0;
@@ -107,8 +144,8 @@ export function Timeline(props: { sessionId: string }): ReactNode {
   };
 
   const jumpToItem = (id: string): void => {
-    const index = order.indexOf(id);
-    if (index < 0) return;
+    const index = rowOf.get(id);
+    if (index === undefined) return;
     pinned.current = false;
     v.scrollToIndex(index, { align: 'center' });
   };
@@ -116,7 +153,7 @@ export function Timeline(props: { sessionId: string }): ReactNode {
   const jump = (): void => {
     pinned.current = true;
     setShowJump(false);
-    if (order.length > 0) v.scrollToIndex(order.length - 1, { align: 'end' });
+    if (rows.length > 0) v.scrollToIndex(rows.length - 1, { align: 'end' });
     const el = parentRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   };
@@ -146,8 +183,9 @@ export function Timeline(props: { sessionId: string }): ReactNode {
           {gap ? <div className="mx-auto max-w-3xl px-4 pt-2 text-xs text-warn">Some events could not be loaded; the timeline may be incomplete.</div> : null}
           <div style={{ height: total, position: 'relative' }}>
             {v.getVirtualItems().map((vi) => {
-              const id = order[vi.index];
-              if (!id) return null;
+              const row = rows[vi.index];
+              if (!row) return null;
+              const id = row.ids[0] ?? '';
               return (
                 <div
                   key={vi.key}
@@ -155,17 +193,25 @@ export function Timeline(props: { sessionId: string }): ReactNode {
                   ref={v.measureElement}
                   style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${vi.start}px)` }}
                 >
-                  <div className="mx-auto max-w-3xl px-3 py-1.5 md:px-5" data-find-item={id}>
-                    <RevealProvider value={find.currentItemId === id}>
-                      <TimelineRow sessionId={sessionId} itemId={id} />
-                    </RevealProvider>
-                  </div>
+                  {row.group ? (
+                    <div className="mx-auto max-w-3xl px-3 py-1.5 md:px-5">
+                      <ActivityGroup sessionId={sessionId} ids={row.ids} open={open.has(row.key)} onToggle={() => toggleGroup(row.key)} revealId={find.currentItemId} />
+                    </div>
+                  ) : (
+                    <div className="mx-auto max-w-3xl px-3 py-1.5 md:px-5" data-find-item={id}>
+                      <RevealProvider value={find.currentItemId === id}>
+                        <TimelineRow sessionId={sessionId} itemId={id} />
+                      </RevealProvider>
+                    </div>
+                  )}
                 </div>
               );
             })}
           </div>
         </div>
-        {pinnedIndex >= 0 && order[pinnedIndex] ? <PinnedPrompt key={order[pinnedIndex]} sessionId={sessionId} itemId={order[pinnedIndex]} onJump={() => jumpToPrompt(pinnedIndex)} /> : null}
+        {pinnedIndex >= 0 && rows[pinnedIndex]?.ids[0] ? (
+          <PinnedPrompt key={rows[pinnedIndex].key} sessionId={sessionId} itemId={rows[pinnedIndex].ids[0]} onJump={() => jumpToPrompt(pinnedIndex)} />
+        ) : null}
         <div className="pointer-events-none absolute inset-x-0 bottom-3 flex flex-col items-center gap-2 px-3">
           <SteerStrip sessionId={sessionId} onJump={jumpToItem} />
           {showJump ? (

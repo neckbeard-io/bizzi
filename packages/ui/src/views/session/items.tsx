@@ -28,13 +28,14 @@ import { Icon } from '../../components/icons.tsx';
 import type { IconName } from '../../components/icons.tsx';
 import { Badge, Button, Disclosure, ErrorText, Input, Modal, Spinner, Textarea, cx } from '../../components/ui.tsx';
 import { lineCount, shouldCollapse } from '../../lib/attachments.ts';
+import { sameSummary, summarizeActivity } from '../../lib/condense.ts';
 import { diffStats, parseUnifiedDiff } from '../../lib/diff.ts';
 import { formatDuration, formatTokens, prettyJson, tail, usageSummary } from '../../lib/format.ts';
 import { dataUrl } from '../../lib/images.ts';
 import { EMPTY_DRAFT, answerText, buildAnswers, isOptional, isQuickPick, missingAnswers, setText, toggleOption } from '../../lib/questions.ts';
 import type { QuestionDraft } from '../../lib/questions.ts';
 import { AGENT_LABEL } from '../../lib/states.ts';
-import { useFindReveal } from './FindBar.tsx';
+import { RevealProvider, useFindReveal } from './FindBar.tsx';
 import { Markdown } from './Markdown.tsx';
 
 /** One timeline row. Subscribes to its own item only, so a streaming delta re-renders just this row. */
@@ -386,6 +387,48 @@ export function ToolCard(props: { item: ToolItem }): ReactNode {
     </div>
   );
 }
+
+/**
+ * Condensed mode: a run of tool calls, file changes and thinking as one line ("Ran 5 commands, wrote a file"),
+ * with the call in progress while it runs. Opens to the usual rows.
+ */
+export const ActivityGroup = memo(function ActivityGroup(props: {
+  sessionId: string;
+  ids: readonly string[];
+  open: boolean;
+  onToggle: () => void;
+  /** Item holding the current find match, revealed if it is in this group. */
+  revealId?: string | null;
+}): ReactNode {
+  const { sessionId, ids, open } = props;
+  const sum = useBizzi((s) => {
+    const items = s.timelines[sessionId]?.items;
+    return summarizeActivity(ids.map((id) => items?.[id]));
+  }, sameSummary);
+  return (
+    <div>
+      <button type="button" onClick={props.onToggle} aria-expanded={open} className="flex w-full min-w-0 items-center gap-1.5 py-0.5 text-left text-sm text-muted hover:text-fg">
+        <Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} className="shrink-0" />
+        {sum.running ? <Spinner size={12} className="shrink-0 text-accent-text" /> : <Icon name="tool" size={13} className="shrink-0" />}
+        <span className="shrink-0">{sum.text}</span>
+        {sum.running && sum.current ? <span className="min-w-0 truncate font-mono text-xs opacity-70">{sum.current}</span> : <span className="flex-1" />}
+        {sum.approval ? <Badge tone="warn">needs approval</Badge> : null}
+        {sum.errors > 0 ? <Badge tone="err">{sum.errors === 1 ? '1 failed' : `${sum.errors} failed`}</Badge> : null}
+      </button>
+      {open ? (
+        <div className="mt-1.5 ml-[7px] space-y-1.5 border-l-2 border-border pl-3">
+          {ids.map((id) => (
+            <div key={id} data-find-item={id}>
+              <RevealProvider value={props.revealId === id}>
+                <TimelineRow sessionId={sessionId} itemId={id} />
+              </RevealProvider>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+});
 
 const DECISION_LABEL: Record<ApprovalResolution, string> = { allow: 'Allow', allow_always: 'Allow always', deny: 'Deny', cancelled: 'Cancelled' };
 
