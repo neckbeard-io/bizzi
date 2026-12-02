@@ -69,6 +69,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - When bizzi has to restart while an agent is mid-turn, the agent picks its work back up on its own once bizzi is back, instead of waiting for your next message. After three crashes in a row with no message from you it waits for you instead; a run of ordinary restarts (updates, local installs) gets ten.
 
 ### Fixed
+- Agents can search earlier sessions again: `history_search` and `handoff_brief` refused every call with "its token was revoked", because the session's history access was cancelled the moment its agent started.
 - Typing in a long message no longer makes the conversation above jump up; when you're at the bottom, the latest output stays in view as the message box grows.
 - The prompt a Claude session gives a foreground subagent no longer shows up as if you had typed it: it now appears collapsed as "Prompt to subagent" under the agent call, and the subagent's replies and thoughts are indented there too. It is also no longer pinned at the top as your last prompt.
 - When an agent asks you a question, pressing Enter in the answer box now sends your answer. Typing your own answer to a single-choice question also replaces an option you picked earlier, instead of the typed text being dropped.
