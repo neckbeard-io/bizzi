@@ -6,6 +6,7 @@ import { useAction, useFocusOnOpen, useIsWide } from '../../app/hooks.ts';
 import { CompletionMenu } from '../../components/CompletionMenu.tsx';
 import { ModelPicker, effortsFor, useAgentModels } from '../../components/ModelPicker.tsx';
 import { Button, ChipSelect, ErrorText, Spinner, cx } from '../../components/ui.tsx';
+import { fitTextarea } from '../../lib/autoGrow.ts';
 import { useDraft } from '../../lib/drafts.ts';
 import { formatCost, formatTokens, isBusy } from '../../lib/format.ts';
 import { applyCommand, builtinCommand, commandDetail, matchCommands, sessionCommands, slashQuery } from '../../lib/slash.ts';
@@ -76,8 +77,7 @@ export function Composer(props: { sessionId: string }): ReactNode {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+    fitTextarea(el, 200);
     if (pendingCaret.current !== null) {
       el.setSelectionRange(pendingCaret.current, pendingCaret.current);
       pendingCaret.current = null;
