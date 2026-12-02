@@ -13,6 +13,7 @@ import { navigate, useAction, useFocusOnOpen, useIsWide } from '../../app/hooks.
 import { Icon } from '../../components/icons.tsx';
 import { PageHeader } from '../../components/layout.tsx';
 import { Button, ErrorText, Input, Kbd, Modal, Spinner, cx } from '../../components/ui.tsx';
+import { fitTextarea } from '../../lib/autoGrow.ts';
 import { useDraft } from '../../lib/drafts.ts';
 import { errorInfo, isBusy } from '../../lib/format.ts';
 import {
@@ -285,8 +286,7 @@ function RouteComposer(props: { sessionId?: string; onMakeRule: (workspaceId: st
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+    fitTextarea(el, 200);
     if (pendingCaret.current !== null) {
       el.setSelectionRange(pendingCaret.current, pendingCaret.current);
       pendingCaret.current = null;

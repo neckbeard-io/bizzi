@@ -80,6 +80,18 @@ export function Timeline(props: { sessionId: string }): ReactNode {
     updatePinned();
   }, [total, order.length, updatePinned]);
 
+  // When the scroller itself changes size (the message box grows as you type), stay at the bottom if pinned.
+  const hasRows = order.length > 0;
+  useLayoutEffect(() => {
+    const el = parentRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      if (pinned.current) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [hasRows]);
+
   const onScroll = useCallback(() => {
     const el = parentRef.current;
     if (!el) return;
