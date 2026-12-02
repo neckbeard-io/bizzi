@@ -88,7 +88,7 @@ Updating the node is the same problem one level up:
 - **Running version.** When an adapter session starts, the core records the last probe's `version` as `SessionInfo.agentVersion`, and the probe's `realPath` (else `path`) when that file exists. The values come from the probe, not from the process. Both are cleared on a node restart, because no agent process survives one, and recorded again on the next start.
 - **Stale.** A session is stale only while its agent runs. The UI's version chip compares `agentVersion` with the agents.list `version`. `staleSessions` on agents.list counts stale sessions per agent.
 - **Triggers.** Every completed probe (the updates extension re-probes on install-path changes and on its interval) and every `session.updated`.
-- **Safe point.** `idle` or `waiting_input`, with no turn in flight or being started, and no pending approval or question. Adapters don't report background work yet, so "no turn in flight" stands in for it.
+- **Safe point.** `idle` or `waiting_input`, with no turn in flight or being started, no pending approval or question, and no background work the agent reports (`background.updated`; Claude reports its background shells and subagents).
 - **Precheck.** A fresh probe: installed, `--version` reported a version, not `unsupported`, and auth not `missing` or `expired`. On failure the old process keeps running and an `error` event (`code: restart_precheck`) is recorded, with no `session.restarting`.
 - **Verify.** The restarted adapter must report the same `agentSessionRef` (or none yet). Deeper checks such as message counts are still to do.
 - **Failure.** On a failed spawn or resume, `session.restarted { ok: false }` is followed by `session.status failed`, and the old ref is kept. Automatic restarts skip an install (version, path and auth) that a restart already failed on; `session.restart` always tries.
@@ -109,7 +109,7 @@ Updating the node is the same problem one level up:
   - per-version retention is unverified (§9.1). The fallback relies on the old version dir surviving until the restart, which Claude native and Codex script appear to do; Homebrew cleans old Cellar dirs, so there's usually no fallback there. For wrapper-shim installs, `realPath` may point at a platform binary inside the package, and starting that directly is untested live;
   - if the private OpenCode server crashes and auto-restarts on a newer binary, sessions keep the version recorded at their start until their next start (the adapter doesn't push version changes);
   - restarting an `external` OpenCode service (`opencode service restart` under `when-idle`) needs a live check that the service keeps its port and password, so it's not built. The `restart-service` remedy kind exists in the model but nothing produces it yet;
-  - adapters still don't report background work (§4).
+  - only the Claude adapter reports background work (§4); Codex and OpenCode don't yet.
 
 ### Built (2026-11-27): continuing turns a restart cut off
 
@@ -122,6 +122,15 @@ When bizzi does have to restart mid-turn (a core change, a crash, the drain runn
 - **Off switch.** `BIZZI_RESUME_INTERRUPTED=0` (`NodeOptions.resumeInterrupted: false`).
 - **Quick handoff.** `bizzi serve` treats a second SIGTERM/SIGINT as "stop now": it skips the rest of the drain and closes cleanly (turns marked as above), with a 15 s backstop; a third exits at once. The desktop supervisor stops a core by SIGTERM, then a second SIGTERM after `drainMs` (5 s on **Quit and Stop Sessions**) or `handoffMs` (0.5 s when replacing an out-of-date core), then SIGKILL after `stopTimeoutMs` (15 s). The window opens before the core is up: `Bootstrap.coreStarting` makes the UI show "Starting bizzi…" instead of the connect screen, and the page reloads onto the connection once it's ready. There is only ever one main window.
 - **Fixed alongside:** `#persist` dropped `titleByUser`, `closed` and `startFresh`, so a renamed session took the agent's title again after a restart, and the close marker had to be inferred from the last status.
+
+### Built (2026-12-02): background work a restart stopped
+
+A turn can end with work still running in the background (Claude's `run_in_background` shells and subagents, e.g. a CI watch the agent means to act on). Claude Code wakes the agent when that work finishes, but only while its process lives. A restart kills the process and the work, and before this nothing woke the agent: the session sat idle as if done.
+
+- **Mark.** `#markInterrupted` also marks a structured session with no turn open whose `background` list isn't empty: `interruptedTurn { idle: true, background: [{ kind, description }] }`. `Sessions.close()` writes it before stopping agents (planned). At load, work still listed means the node was killed (crash count); a mark a clean stop already wrote is kept. A turn cut off with work running records both.
+- **Continue.** `resumeInterrupted` sends `continueAfterRestart(mark)`: it lists the stopped work, says it won't report back, and asks the agent to check how far it got, run again what's still needed and carry on. Same caps and reset as interrupted turns.
+- **Agent restarts wait for it.** Background work makes a session unsafe to restart for an agent update (§4), so `when-idle` waits for it to finish.
+- **Drain doesn't wait for it.** Background work can run for hours (a dev server, a watch), so a node shutdown doesn't hold for it; the continuation covers it instead.
 
 ## 9. To verify
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { sessionChannel, type AgentAdapter, type ChannelEvent } from '@bizzi/protocol';
 import { createNode } from '../src/node.ts';
-import { CONTINUE_AFTER_RESTART, MAX_AUTO_RESUMES, MAX_PLANNED_RESUMES } from '../src/sessions.ts';
+import { CONTINUE_AFTER_RESTART, MAX_AUTO_RESUMES, MAX_PLANNED_RESUMES, continueAfterRestart } from '../src/sessions.ts';
 import { Store } from '../src/store.ts';
 import { FakeAdapter } from '../src/testing/index.ts';
 import { tempDir, waitFor } from './helpers.ts';
@@ -123,6 +123,72 @@ test('clean stops have their own, higher cap: crash resumes do not hold back a p
   t.after(() => n3.close());
   await waitFor(() => n3.bus.replay(sessionChannel(busy)).find((e) => e.type === 'error' && (e.data as { code?: string }).code === 'resume_skipped'));
   assert.equal(fake3.starts.length, 0, 'nothing was started');
+});
+
+/** A node with one session whose turn ended while it left background work running, then shut down. */
+async function backgroundRun(dir: string): Promise<{ id: string; ref: string }> {
+  const n1 = await node(dir, [new FakeAdapter()]);
+  const { workspace } = await n1.call('workspace.create', { path: dir + '/ws', create: true });
+  const { session } = await n1.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
+  await waitFor(() => n1.sessions.get(session.id).session.status === 'idle');
+  await n1.call('session.send', { sessionId: session.id, input: [{ type: 'text', text: '/bg Watch PR 75 checks' }] });
+  await waitFor(() => n1.sessions.get(session.id).session.background?.length === 1 && !n1.sessions.isBusy(session.id));
+  assert.equal(n1.sessions.unsafeReason(session.id), 'background work is running', 'an agent update waits for it');
+  const ref = n1.sessions.get(session.id).session.agentSessionRef!;
+  await n1.close();
+  return { id: session.id, ref };
+}
+
+const continued = (events: ChannelEvent[]) => turnsStarted(events).find((t) => t?.startsWith('[bizzi] bizzi restarted'));
+
+test('background work a shutdown stopped between turns: the agent is told after the restart and checks on it', async (t) => {
+  const dir = tempDir();
+  t.after(dir.cleanup);
+  const { id, ref } = await backgroundRun(dir.path);
+
+  const fake2 = new FakeAdapter();
+  const n2 = await node(dir.path, [fake2]);
+  t.after(() => n2.close());
+  const text = await waitFor(() => continued(n2.bus.replay(sessionChannel(id))));
+  assert.equal(fake2.starts[0]?.resumeRef, ref, 'resumed the same conversation');
+  assert.equal(text, continueAfterRestart({ idle: true, background: [{ kind: 'shell', description: 'Watch PR 75 checks' }] }));
+  assert.match(text, /after your last turn ended/);
+  assert.match(text, /- Watch PR 75 checks \(shell\)/);
+  assert.equal(n2.sessions.get(id).session.background, undefined, 'the dead work is no longer listed');
+  await n2.close();
+  const store = new Store(dir.path);
+  t.after(() => store.close());
+  const row = store.listSessions().find((r) => r.info.id === id);
+  assert.equal(row?.state.plannedResumes, 1, 'counted as a clean stop');
+});
+
+test('background work still listed at load (the node was killed) gets the same nudge, counted as a crash', async (t) => {
+  const dir = tempDir();
+  t.after(dir.cleanup);
+  const { id } = await backgroundRun(dir.path);
+  // What a SIGKILL leaves: no mark, and the work still listed.
+  const store = new Store(dir.path);
+  for (const row of store.listSessions()) {
+    if (row.info.id !== id) continue;
+    store.putSession({ info: { ...row.info, background: [{ id: 'bg_1', kind: 'shell', description: 'Run the dev server' }] }, state: { ...row.state, interruptedTurn: undefined } });
+  }
+  store.close();
+
+  const n2 = await node(dir.path, [new FakeAdapter()]);
+  t.after(() => n2.close());
+  const text = await waitFor(() => continued(n2.bus.replay(sessionChannel(id))));
+  assert.match(text, /- Run the dev server \(shell\)/);
+  await n2.close();
+  const after = new Store(dir.path);
+  t.after(() => after.close());
+  assert.equal(after.listSessions().find((r) => r.info.id === id)?.state.autoResumes, 1);
+});
+
+test('a turn cut off with background work running names the work too', () => {
+  const text = continueAfterRestart({ background: [{ kind: 'agent', description: 'Review the diff' }] });
+  assert.match(text, /cut off partway/);
+  assert.match(text, /- Review the diff \(agent\)/);
+  assert.equal(continueAfterRestart({}), CONTINUE_AFTER_RESTART);
 });
 
 test('resumeInterrupted: false leaves cut-off sessions for the next message', async (t) => {

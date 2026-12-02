@@ -46,7 +46,7 @@ import { REPLAY_PAGE, type EventBus } from './bus.ts';
 import { trailingQuestion } from './history.ts';
 import { clampPermission } from './orchestration.ts';
 import { installKey, precheckProblem } from './restart.ts';
-import type { SessionState, Store } from './store.ts';
+import type { InterruptedWork, SessionState, Store } from './store.ts';
 import {
   autoTitle,
   cleanSuggestedTitle,
@@ -335,6 +335,22 @@ export const MAX_PLANNED_RESUMES = 10;
 export const CONTINUE_AFTER_RESTART =
   '[bizzi] bizzi restarted while you were working, and your last turn was cut off partway. Continue where you left off: check what already got done before redoing anything. If you had already finished, say so briefly.';
 
+/**
+ * What the agent is told when the restart also (or only) stopped background work it left running:
+ * those processes are gone and won't report back, so it has to check on them itself.
+ */
+export function continueAfterRestart(cut: { idle?: true; background?: readonly InterruptedWork[] }): string {
+  const work = cut.background ?? [];
+  if (work.length === 0) return CONTINUE_AFTER_RESTART;
+  const list = work.map((w) => `- ${w.description} (${w.kind})`).join('\n');
+  const stopped = `It stopped the background work you had running, which will not report back:\n${list}\n`;
+  const check = 'Check how far it got (its output files, the state it was changing), run again whatever is still needed, and then carry on with what you meant to do once it finished.';
+  if (cut.idle) {
+    return `[bizzi] bizzi restarted after your last turn ended. ${stopped}${check} If nothing is left to do, say so briefly.`;
+  }
+  return `[bizzi] bizzi restarted while you were working, and your last turn was cut off partway. ${stopped}Continue where you left off: check what already got done before redoing anything. ${check} If you had already finished, say so briefly.`;
+}
+
 export class Sessions {
   readonly #d: SessionsDeps;
   readonly #log: Logger;
@@ -401,7 +417,9 @@ export class Sessions {
         rt.state.agentPath = undefined;
         this.#persist(rt);
       }
-      // Background work never outlives its agent process.
+      // Background work never outlives its agent process. Work still listed here was cut off by a crash
+      // (a clean stop marks it first): the agent is told to check on it once we're up.
+      if (rt.info.background && !rt.state.interruptedTurn && !TERMINAL_STATUSES.includes(rt.info.status)) this.#markInterrupted(rt, false);
       if (rt.info.background) {
         delete rt.info.background;
         this.#persist(rt);
@@ -412,7 +430,12 @@ export class Sessions {
       }
 
       // A turn still open here means the node died mid-turn (killed, crashed): resume it once we're up.
-      this.#markInterrupted(rt, false);
+      // A mark a clean stop or the background check above already wrote stays as it is.
+      if (rt.state.currentTurnId && (!rt.state.interruptedTurn || rt.state.interruptedTurn.idle)) {
+        const work = rt.state.interruptedTurn?.background;
+        this.#markInterrupted(rt, false);
+        if (work && rt.state.interruptedTurn) rt.state.interruptedTurn = { ...rt.state.interruptedTurn, background: work };
+      }
       this.#closeOpenTurn(rt, 'interrupted', 'node restarted');
       const status: SessionStatus = 'idle';
       if (!resumable && rt.info.agentSessionRef && !rt.state.startFresh) {
@@ -936,7 +959,7 @@ export class Sessions {
       else rt.state.autoResumes = tries + 1;
       this.#persist(rt);
       try {
-        await this.#send(rt.info.id, [{ type: 'text', text: CONTINUE_AFTER_RESTART }], true);
+        await this.#send(rt.info.id, [{ type: 'text', text: continueAfterRestart(cut) }], true);
         resumed.push(rt.info.id);
         this.#log.log('info', 'resumed an interrupted turn', { sessionId: rt.info.id, attempt: tries + 1, planned });
       } catch (err) {
@@ -953,10 +976,21 @@ export class Sessions {
     return resumed;
   }
 
-  /** Remember a structured turn bizzi is about to cut off, for resumeInterrupted. */
+  /**
+   * Remember a structured turn bizzi is about to cut off, or background work the agent left running
+   * between turns (it dies with the agent process), for resumeInterrupted.
+   */
   #markInterrupted(rt: Runtime, planned: boolean): void {
-    if (!rt.state.currentTurnId || rt.info.mode !== 'structured' || rt.state.closed) return;
-    rt.state.interruptedTurn = planned ? { at: new Date().toISOString(), planned: true } : { at: new Date().toISOString() };
+    if (rt.info.mode !== 'structured' || rt.state.closed) return;
+    const work = (rt.info.background ?? []).map((t) => ({ kind: t.kind, description: t.description }));
+    const turn = Boolean(rt.state.currentTurnId);
+    if (!turn && work.length === 0) return;
+    rt.state.interruptedTurn = {
+      at: new Date().toISOString(),
+      ...(planned ? { planned: true as const } : {}),
+      ...(turn ? {} : { idle: true as const }),
+      ...(work.length > 0 ? { background: work } : {}),
+    };
     this.#persist(rt);
   }
 
@@ -1633,9 +1667,9 @@ export class Sessions {
     if (rt.state.queued) return 'the helper is queued';
     if (rt.starting) return 'the agent is starting';
     if (!rt.handle) return 'the agent is not running';
-    // Adapters don't report background work (background shells, terminals, subagents) yet. Such
-    // work runs inside a turn today, so "no turn in flight" stands in for "no background work".
     if (rt.state.currentTurnId || rt.reservedTurn) return 'a turn is in progress';
+    // Background work (shells, subagents) dies with the process; agents that report it (`background.updated`) wait for it.
+    if (rt.info.background?.length) return 'background work is running';
     if (rt.pendingApprovals.size > 0) return 'an approval is pending';
     if (rt.pendingQuestions.size > 0) return 'a question is waiting for an answer';
     if (rt.info.status !== 'idle' && rt.info.status !== 'waiting_input') return `the session is ${rt.info.status}`;

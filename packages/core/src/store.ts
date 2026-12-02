@@ -4,10 +4,13 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { BizziError } from '@bizzi/protocol';
-import type { AgentKind, ChannelEvent, SessionInfo, WorkspaceInfo } from '@bizzi/protocol';
+import type { AgentKind, BackgroundTask, ChannelEvent, SessionInfo, WorkspaceInfo } from '@bizzi/protocol';
 import type { Spent } from './budget.ts';
 
 /** Core-private per-session state persisted next to the public SessionInfo. */
+/** Background work a restart stopped (`SessionState.interruptedTurn.background`). */
+export type InterruptedWork = Pick<BackgroundTask, 'kind' | 'description'>;
+
 export interface SessionState {
   /** The turn in flight, if any (between turn.started and turn.completed). */
   currentTurnId?: string;
@@ -57,11 +60,13 @@ export interface SessionState {
    */
   nodeRestarted?: { fromVersion?: string };
   /**
-   * bizzi stopped this structured session mid-turn (it shut down, or was killed and found the turn
-   * still open at load). Once the node is back, `Sessions.resumeInterrupted` sends a continuation so
-   * the agent carries on instead of waiting for a message. `at`: when it was cut off.
+   * bizzi stopped this structured session mid-turn, or between turns while it had background work
+   * running (it shut down, or was killed and found the turn open or the work listed at load). Once the
+   * node is back, `Sessions.resumeInterrupted` sends a continuation so the agent carries on instead of
+   * waiting for a message. `at`: when it was cut off. `idle`: the turn had already ended, so only the
+   * background work was cut off. `background`: the work that died with the agent process.
    */
-  interruptedTurn?: { at: string; planned?: true };
+  interruptedTurn?: { at: string; planned?: true; idle?: true; background?: InterruptedWork[] };
   /** Automatic resumes after a crash since someone last sent a message; capped so a crash loop can't spin. */
   autoResumes?: number;
   /** Automatic resumes after a clean stop (`interruptedTurn.planned`) since the last message; capped higher. */

@@ -148,7 +148,7 @@ Navigation follows the model: **machine → workspace → session**. The project
 
 **A session ends only when someone closes it.** Someone starts a session, and someone closes it: you (End session, removing its workspace), or the parent that started a helper (`session_stop`, or the parent being closed). Everything else resumes:
 
-- **bizzi stops or restarts the agent process** (bizzi quits, updates or restarts; an agent update, [updates.md](updates.md)): the session stays open and resumes on its next message.
+- **bizzi stops or restarts the agent process** (bizzi quits, updates or restarts; an agent update, [updates.md](updates.md)): the session stays open and resumes on its next message. If a turn was running, or the agent had left background work running between turns (which dies with the process), bizzi continues it on its own once it's back and tells the agent what was stopped ([updates.md](updates.md) §8).
 - **The agent process exits or crashes on its own:** the open turn closes with an error, the timeline says so, and the next message starts the agent again, resuming the conversation (`resumeRef`). A clean exit leaves the session `idle`; a crash leaves it `failed` until then, so it stands out. A terminal session starts its process again on the next keystroke.
 - **The agent can't resume** (no conversation yet, or an adapter without `resumeAfterNodeRestart` after a node restart): the session stays open, and the next message starts a new conversation in it.
 - **The agent fails to start:** the session is `failed`, and the next message tries again.
