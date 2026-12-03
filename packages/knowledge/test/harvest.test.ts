@@ -4,6 +4,9 @@ import { cpSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import {
   CLAUDE_HARVEST_TAG,
+  addKnowledge,
+  contentHash,
+  updateKnowledge,
   claudeMemoryDir,
   claudeProjectSlug,
   forgetKnowledge,
@@ -82,7 +85,7 @@ test('path helpers', () => {
   assert.deepEqual(localPaths('run `/Users/dev/x.sh` then ~/bin/y and C:\\tools\\z.exe; not a/b'), ['/Users/dev/x.sh', '~/bin/y', 'C:\\tools\\z.exe']);
 });
 
-test('harvest maps to project scope by default, workspace/machine for local paths, through the policy', () => {
+test('harvest maps to project scope by default, workspace for local paths, through the policy', () => {
   withCopy((dir) => {
     const { store } = memStore();
     const before = snapshot(dir);
@@ -93,7 +96,8 @@ test('harvest maps to project scope by default, workspace/machine for local path
     assert.deepEqual(scope('Staging database'), { level: 'project', projectId: P1 });
     assert.deepEqual(scope('Prefers small PRs'), { level: 'project', projectId: P1 });
     assert.deepEqual(scope('Seed script location'), { level: 'workspace', workspaceId: W1 });
-    assert.deepEqual(scope('Homebrew postgres'), { level: 'machine', machineId: M1 });
+    assert.deepEqual(scope('Homebrew postgres'), { level: 'workspace', workspaceId: W1 }, 'a path outside the repo keeps it in the repo');
+    assert.equal(harvestClaudeMemory(memStore().store, { ...opts(dir), workspaceId: undefined, projectId: undefined }).imported.find((i) => i.title === 'Homebrew postgres')!.scope.level, 'machine', 'no workspace: machine');
     for (const item of r.imported) {
       assert.equal(item.status, 'active', 'explicit native saves are live under balanced');
       assert.equal(item.source.via, 'harvest');
@@ -133,6 +137,36 @@ test('harvest is idempotent and dedupes by content hash + provenance; edits supe
     assert.deepEqual(edited.updated[0]!.supersedes, [old.id]);
     assert.equal(store.get(old.id)?.status, 'superseded');
     assert.equal(countActive(store), 5);
+  });
+});
+
+test('imports an earlier version widened to machine scope move back to the workspace', () => {
+  withCopy((dir) => {
+    const { store } = memStore();
+    const first = harvestClaudeMemory(store, opts(dir));
+    const cur = first.imported.find((i) => i.title === 'Homebrew postgres')!;
+    // What an earlier harvest wrote: the same memory at machine scope, recorded as the import.
+    const old = addKnowledge(
+      store,
+      { type: 'memory', title: cur.title, body: cur.body, tags: cur.tags, scope: 'machine', supersedes: [cur.id] },
+      { via: 'harvest', agent: 'claude', machineId: M1, projectId: P1, workspaceId: W1, ref: cur.source.ref! },
+    ).item;
+    store.putHarvestRecord({ sourceKey: cur.source.ref!, contentHash: contentHash('memory', cur.title, cur.body), itemId: old.id, harvestedAt: store.nowIso() });
+    assert.equal(old.scope.level, 'machine');
+
+    const r = harvestClaudeMemory(store, opts(dir));
+    assert.equal(r.updated.length, 1);
+    assert.deepEqual(r.updated[0]!.scope, { level: 'workspace', workspaceId: W1 });
+    assert.deepEqual(r.updated[0]!.supersedes, [old.id]);
+    assert.equal(store.get(old.id)?.status, 'superseded');
+    assert.equal(countActive(store), 5);
+    assert.equal(harvestClaudeMemory(store, opts(dir)).updated.length, 0, 'settled');
+
+    // Moved on purpose since (a newer version not written by harvest): left alone.
+    const mine = updateKnowledge(store, r.updated[0]!.id, { scope: 'machine' }, { via: 'ui', machineId: M1 }).item;
+    store.putHarvestRecord({ sourceKey: cur.source.ref!, contentHash: contentHash('memory', cur.title, cur.body), itemId: mine.id, harvestedAt: store.nowIso() });
+    assert.equal(harvestClaudeMemory(store, opts(dir)).updated.length, 0);
+    assert.equal(store.get(mine.id)?.scope.level, 'machine');
   });
 });
 
