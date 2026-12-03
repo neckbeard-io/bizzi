@@ -3765,6 +3765,10 @@
           "description": "The node runs inside a container (Docker, Podman). Agents are detected, installed and signed in inside it, in the container's own home, never the host's. Absent from nodes that predate it.",
           "type": "boolean"
         },
+        "install": {
+          "description": "How bizzi runs here (desktop app, host install, container). Absent from nodes that predate it.",
+          "$ref": "#/$defs/MachineInstall"
+        },
         "alwaysOn": {
           "type": "boolean"
         },
@@ -3832,6 +3836,15 @@
         "online",
         "roles",
         "bizziVersion"
+      ]
+    },
+    "MachineInstall": {
+      "description": "How bizzi runs on a machine (topology.md §0): `desktop`, the bizzi app (agents run as you, with a window); `host`, a headless install on the machine as your user (`install.sh --node`, `bizzi serve`); `container`, the node image, sandboxed from the host.",
+      "type": "string",
+      "enum": [
+        "desktop",
+        "host",
+        "container"
       ]
     },
     "MachinePermission": {

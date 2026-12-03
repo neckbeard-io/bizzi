@@ -58,6 +58,8 @@ function describe(m: MachineInfo, w: WorkspaceInfo, recent: string[]): string {
   const facts: string[] = [];
   if (m.tags.length > 0) facts.push(`tags ${m.tags.join(', ')}`);
   if (m.headful) facts.push('has a GUI');
+  if (m.install === 'desktop') facts.push('the bizzi desktop app');
+  if (m.install === 'host') facts.push('host install (agents run on the machine itself)');
   if (m.container) facts.push('runs in a container');
   if (m.alwaysOn) facts.push('always on');
   const desc = m.description?.replace(/\s+/g, ' ').trim();

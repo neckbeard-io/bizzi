@@ -58,7 +58,7 @@ export function ConnectScreen(props: { error: string | null; pairCode?: string |
         </div>
 
         <div className={cx('mb-4 grid gap-2', local ? 'grid-cols-2' : 'grid-cols-1')}>
-          {local ? <ModeTile icon="machine" title="This computer" subtitle="The node in this app" active={mode === 'local'} onClick={() => setMode('local')} /> : null}
+          {local ? <ModeTile icon="machine" title="This computer" subtitle="Agents on this computer" active={mode === 'local'} onClick={() => setMode('local')} /> : null}
           <ModeTile icon="link" title="Hub" subtitle="All your machines" active={mode === 'hub'} onClick={() => setMode('hub')} />
         </div>
 
@@ -66,7 +66,7 @@ export function ConnectScreen(props: { error: string | null; pairCode?: string |
 
         {mode === 'local' && local ? (
           <div className="flex flex-col gap-3">
-            <p className="text-sm text-muted">Work with the agents on this computer. No pairing needed; the app talks to its own node.</p>
+            <p className="text-sm text-muted">Work with the agents on this computer. No pairing needed: this app runs them itself.</p>
             <Button variant="primary" onClick={connectLocal}>
               Open this computer
             </Button>
@@ -102,7 +102,7 @@ export function ConnectScreen(props: { error: string | null; pairCode?: string |
         <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted">
           {mode !== 'node' ? (
             <button type="button" className="underline-offset-2 hover:underline" onClick={() => setMode('node')}>
-              Connect to a node with a token
+              Connect to a machine directly, with a token
             </button>
           ) : (
             <button type="button" className="underline-offset-2 hover:underline" onClick={() => setMode(local ? 'local' : 'hub')}>
@@ -254,7 +254,7 @@ function PairForm(props: { initialCode: string; onPaired: (creds: Awaited<Return
           required
         />
       </Field>
-      <Field label="Pairing code" hint="From another paired device (Settings → Devices), or the hub's setup code on first start">
+      <Field label="Pairing code" hint="From another paired device (Settings → Devices & machines), or the hub's setup code on first start">
         <Input
           value={code}
           onChange={(e) => {
@@ -306,7 +306,7 @@ function NodeForm(props: { onConnect: (t: ConnectionTarget) => void }): ReactNod
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-3">
-      <Field label="Node URL" hint="e.g. ws://127.0.0.1:7777/ws">
+      <Field label="Machine URL" hint="e.g. ws://127.0.0.1:7777/ws">
         <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="ws://host:port/ws" autoCapitalize="off" autoCorrect="off" spellCheck={false} required />
       </Field>
       <Field label="Token">

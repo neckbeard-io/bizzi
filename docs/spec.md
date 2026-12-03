@@ -65,6 +65,8 @@ Non-goals (for now)
 
 ### 3.2 One install, three roles
 
+User-facing names (machine, device, and the machine kinds desktop / host / container) are in [topology.md](topology.md) §0; "node" below is the internal role.
+
 Every bizzi install contains the same core; roles are switched on by configuration.
 
 | Role | What it does | Where it's on |
@@ -91,7 +93,8 @@ Deployment shapes:
 - **Local mode:** the desktop app's UI talks to its own node in-process (or over a local socket). No hub, no network needed. This is the airplane case.
 - **Connected mode:** the node also dials the hub. The hub relays clients to it, keeps an event-log replica so clients can catch up, and sends push notifications. The desktop app's UI also reaches other machines through the hub.
 - **GUI-capable remote** (e.g. a Mac mini for Xcode, simulators, headed browsers, visual inspection): `bizzi serve` as a LaunchAgent in the logged-in GUI session; no desktop app needed. Agents can open and screenshot windows; screenshots land in the session timeline. Details: [topology.md](topology.md) §2.1.
-- **Headless remote on Linux:** a docker-compose stack. A `node` service (agents run inside it, ADE installs and logins on a persistent volume, workspaces bind-mounted from the host) and, on the server that hosts it, a `hub` service on the reverse proxy's network. Headed browsers via Xvfb inside the node image. See [topology.md](topology.md) §2.2.
+- **Host install on Linux:** `install.sh --node` runs the node directly on the server as your user (systemd user service), for agents whose job is the machine itself.
+- **Container on Linux:** a docker-compose stack. A `node` service (agents run inside it, ADE installs and logins on a persistent volume, workspaces bind-mounted from the host) and, on the server that hosts it, a `hub` service on the reverse proxy's network. Headed browsers via Xvfb inside the node image. See [topology.md](topology.md) §2.2.
 - **Headless Mac** (e.g. a Mac mini without GUI work): `bizzi serve` as a launchd agent (Docker on macOS is a Linux VM, so it can't run macOS tooling).
 
 Rules:
@@ -106,10 +109,10 @@ Rules:
 
 ```
 Org ─< Member(User, role: owner|admin|member|viewer)    # day 1: one org, one user
-User ─< Device                     # client-only installs: phone, browser
+User ─< Device                     # controls only: phone, browser, a desktop app's window
 
 Org ─< Machine                     # an install with the node role (pairs with the hub)
-  facts: os, arch, headful, tags[gpu,docker,…], always_on, online, power
+  facts: os, arch, install (desktop | host | container), headful, tags[gpu,docker,…], always_on, online, power
   roles: node (+ hub on one machine)
   ─< AgentInstall                  # what's on this machine (see §7)
        agent: claude | codex | opencode | agy

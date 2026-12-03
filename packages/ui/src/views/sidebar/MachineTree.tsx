@@ -29,7 +29,7 @@ import { WorkspaceTile } from '../../components/labels.tsx';
 import { PresenceDot } from '../../components/MachineSwitcher.tsx';
 import { AgentMark, MarkCount, MarkDot, NeedsYouBadge, StateSymbol, agentMarkWidth } from '../../components/marks.tsx';
 import { Modal, cx } from '../../components/ui.tsx';
-import { formatAgeShort, formatRelative, keepAwakeSummary } from '../../lib/format.ts';
+import { formatAgeShort, formatRelative, keepAwakeSummary, machineKind } from '../../lib/format.ts';
 import { HOTKEYS, hotkeyLabel } from '../../lib/hotkeys.ts';
 import { LABEL_COLOR_NAME, labelVar, machineTagsLabel } from '../../lib/labels.ts';
 import { routeHref } from '../../lib/router.ts';
@@ -172,7 +172,7 @@ function MachineSection(props: {
           href={routeHref({ name: 'machine', machineId: m.id })}
           onClick={() => store.selectMachine(m.id)}
           className={cx('flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded-md', phone ? 'text-sm' : 'text-xs')}
-          title={`Open ${m.name} (${m.hostname}${summary.online ? '' : ', offline'}${m.tags.length ? `; tags: ${m.tags.join(', ')}` : ''}${m.color ? `; ${LABEL_COLOR_NAME[m.color].toLowerCase()}` : ''})`}
+          title={`Open ${m.name} (${machineKind(m) ? `${machineKind(m)!.label} · ` : ''}${m.hostname}${summary.online ? '' : ', offline'}${m.tags.length ? `; tags: ${m.tags.join(', ')}` : ''}${m.color ? `; ${LABEL_COLOR_NAME[m.color].toLowerCase()}` : ''})`}
           aria-current={props.active ? 'page' : undefined}
         >
           <PresenceDot online={summary.online} className="h-1.5 w-1.5" />

@@ -10,7 +10,7 @@ import { LabelDot } from '../components/labels.tsx';
 import { Page, PageHeader } from '../components/layout.tsx';
 import { quickSwitchStore } from '../app/find.ts';
 import { Badge, Button, Card, Empty, IconButton, Spinner, cx } from '../components/ui.tsx';
-import { machinePresence } from '../lib/format.ts';
+import { machineKind, machinePresence } from '../lib/format.ts';
 import { MachineTree } from './sidebar/MachineTree.tsx';
 import { UsageChip } from './usage/Usage.tsx';
 
@@ -50,7 +50,7 @@ export function MachinesView(): ReactNode {
         </div>
       ) : machines.length === 0 ? (
         <Empty icon="machine" title="No machines yet">
-          Pair a machine from Settings → Devices.
+          Pair a machine from Settings → Devices & machines.
         </Empty>
       ) : !wide ? (
         <MachineTree variant="phone" className="-mx-2" />
@@ -86,6 +86,7 @@ function MachineTile(props: { machine: MachineInfo }): ReactNode {
     }
     return { workspaces, sessions, attention };
   }, shallowEqual);
+  const kind = machineKind(m);
   const open = (): void => {
     if (!reachable) return;
     store.selectMachine(m.id);
@@ -108,7 +109,8 @@ function MachineTile(props: { machine: MachineInfo }): ReactNode {
           {selected ? <Badge tone="accent">selected</Badge> : null}
         </div>
         <div className="mt-3 flex flex-wrap gap-1">
-          <Badge>{m.headful ? 'headful' : 'headless'}</Badge>
+          {kind ? <Badge title={kind.hint}>{kind.label}</Badge> : null}
+          <Badge title={m.headful ? 'Agents can open and look at windows' : 'No display for agents'}>{m.headful ? 'GUI' : 'no GUI'}</Badge>
           {m.alwaysOn ? <Badge>always on</Badge> : <Badge>may sleep</Badge>}
           <Badge>
             {m.os}/{m.arch}

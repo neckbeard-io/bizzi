@@ -9,6 +9,9 @@ import { DEFAULT_READ_TOKENS, DEFAULT_WAIT_MS, MAX_READ_TOKENS, MAX_WAIT_MS, WAI
 import { OVERVIEW_DEFAULT_LIMIT, OVERVIEW_MAX_LIMIT, type OverviewResult } from '@bizzi/core';
 import { AGENT_KINDS, BizziError, type AgentKind, type SessionInfo, type SessionStatus } from '@bizzi/protocol';
 
+/** machines_list: how bizzi runs on each machine (MachineInfo.install). */
+const INSTALL_LABEL = { desktop: 'desktop app', host: 'host install', container: 'container' } as const;
+
 const SESSION_STATUSES: [SessionStatus, ...SessionStatus[]] = ['starting', 'running', 'waiting_input', 'waiting_approval', 'idle', 'paused', 'ended', 'failed'];
 
 /** Longest session_wait without a progress token: under the 300 s a silent MCP call may last in Claude Code. */
@@ -404,7 +407,7 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
       try {
         const r = await orch.machines();
         const lines = r.machines.map((m) => {
-          const facts = [m.online ? 'online' : `offline${m.lastSeenAt ? ` since ${m.lastSeenAt}` : ''}`, m.os, m.headful ? 'GUI' : 'headless', ...(m.container ? ['container'] : []), ...m.tags.map((t) => `#${t}`)];
+          const facts = [m.online ? 'online' : `offline${m.lastSeenAt ? ` since ${m.lastSeenAt}` : ''}`, m.os, m.headful ? 'GUI' : 'no GUI', ...(m.install ? [INSTALL_LABEL[m.install]] : m.container ? ['container'] : []), ...m.tags.map((t) => `#${t}`)];
           const ws = m.workspaces.length ? `\n  workspaces: ${m.workspaces.map((w) => `${w.name} (${w.path})`).join(', ')}` : '';
           return `${m.name}${m.self ? ' (this machine)' : ''} [${m.id}]: ${facts.join(', ')}${m.description ? ` — ${m.description}` : ''}${ws}`;
         });

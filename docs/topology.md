@@ -2,6 +2,26 @@
 
 Replaces the earlier continuity draft. Sessions no longer move between machines; continuity comes from *where you choose to start work*.
 
+## 0. Names
+
+Use these words in the UI, docs and messages. "node" is the internal name of the agent-running role (code, protocol, CLI `bizzi serve`); don't show it to users.
+
+| Word | Means |
+|---|---|
+| **machine** | a computer that runs agents. It shows in the sidebar, has workspaces and sessions, and on a hub it is paired with a machine (node) code. |
+| **device** | something that only controls machines: a phone, a browser, or a desktop app's window. Paired with a device code. Settings → Devices & machines lists both. |
+| **hub** | the one always-reachable install that relays devices to machines. |
+
+Every machine is one of three kinds (`MachineInfo.install`), shown as a badge on its card and page:
+
+| Kind | What it is | How you get one |
+|---|---|---|
+| **desktop** | the bizzi app. Agents run as you on this computer, which also has a window. It always works on its own; joining a hub adds it to the hub and never takes its local work away. | install the app ([releasing.md](releasing.md)) |
+| **host** | a headless install on the machine itself, as your user: your files, tools, logins and Docker, no sandbox. | Linux: `install.sh --node` (systemd user service). A Mac without the app: `bizzi serve` under launchd (not packaged yet). |
+| **container** | the node image in Docker, sandboxed from the host (its own home, tools and logins). | docker compose ([deploy/README.md](../deploy/README.md)) |
+
+Avoid: "headless" for a kind (it means *no display*: the machine's **GUI / no GUI** fact, `MachineInfo.headful`); "server" for the core you're connected to; "node" in user-facing text. The **container** kind is not the same as **container workspaces** (§7), which run one workspace in its own container on any machine. The Linux host install's command and service are still called `bizzi-node` (renaming them means reinstalling).
+
 ## 1. Mental model
 
 Same shape as Claude Code Remote Control:
@@ -14,16 +34,16 @@ Differences: the relay is **your hub**, it fronts **all your machines**, and the
 
 ## 2. One install, roles by configuration
 
-| Install | Roles | Typical machine |
-|---|---|---|
-| Desktop app | client + node (+ hub, optional) | your laptop |
-| `bizzi serve` as a launchd LaunchAgent in the GUI session | node, GUI-capable | a remote Mac used for GUI work (visual inspection, simulators, headed browsers) |
-| `bizzi serve` as a launchd agent, no GUI session | node | a headless Mac |
-| docker compose: `node` service | node (GUI-capable via a virtual display) | a Linux server, a GPU box: isolated work |
-| `install.sh --node` (systemd user service) | node, on the host as your user | a Linux server whose agents manage the machine itself (compose, logs, crashes) |
-| docker compose: `hub` + `node` services | hub + node | the always-on Linux server behind your reverse proxy |
-| docker compose: `hub` only | hub | a small VPS, if the hub should live apart from any agent machine |
-| Phone app / browser | client only | phone, tablet, any browser |
+| Install | Roles | Kind (§0) | Typical machine |
+|---|---|---|---|
+| Desktop app | client + node (+ hub, optional) | desktop | your laptop |
+| `bizzi serve` as a launchd LaunchAgent in the GUI session | node, GUI-capable | host | a remote Mac used for GUI work (visual inspection, simulators, headed browsers) |
+| `bizzi serve` as a launchd agent, no GUI session | node | host | a headless Mac |
+| docker compose: `node` service | node (GUI-capable via a virtual display) | container | a Linux server, a GPU box: isolated work |
+| `install.sh --node` (systemd user service) | node, on the host as your user | host | a Linux server whose agents manage the machine itself (compose, logs, crashes) |
+| docker compose: `hub` + `node` services | hub + node | container | the always-on Linux server behind your reverse proxy |
+| docker compose: `hub` only | hub | (not a machine) | a small VPS, if the hub should live apart from any agent machine |
+| Phone app / browser | client only | (a device) | phone, tablet, any browser |
 
 A remote machine never needs the desktop app. If you do open the desktop app on a machine that already runs `bizzi serve`, the app attaches to the running node as a client instead of starting a second one.
 
@@ -39,7 +59,7 @@ Exactly one install in your fleet has the hub role. Everything else pairs with i
 | `bizzi hub serve` | hub role: HTTP pairing/auth API, `/ws` for clients, `/ws/node` for nodes, the built UI at `/`; prints the setup code on first start |
 | `bizzi hub code [--kind node\|device]` | mint a pairing code directly on the hub host (headless/docker setups) |
 
-First run: start the hub → pair your first device (browser/phone/desktop) with the setup code → from that device create a node pairing code → start each node with `--connect` and `BIZZI_PAIR_CODE`. `npm run smoke:hub` exercises this whole path. Push notifications: set `BIZZI_NTFY_URL` on the hub (ntfy topic), and/or turn on Web Push per browser under Settings → Devices ([tech-choices.md](tech-choices.md) D9).
+First run: start the hub → pair your first device (browser/phone/desktop) with the setup code → from that device create a node pairing code → start each node with `--connect` and `BIZZI_PAIR_CODE`. `npm run smoke:hub` exercises this whole path. Push notifications: set `BIZZI_NTFY_URL` on the hub (ntfy topic), and/or turn on Web Push per browser under Settings → Devices & machines ([tech-choices.md](tech-choices.md) D9).
 
 ### 2.1 GUI-capable vs headless machines
 
@@ -107,7 +127,7 @@ Design points:
 - **Networking:** the node publishes no ports and only dials the hub. On the hub machine it uses the internal network; on other machines it uses the public URL through the proxy.
 - **Git credentials:** no host ssh-agent inside the container. Use `gh auth login` (via the login PTY), a deploy key or token stored in `node-home`, or mount a specific key read-only.
 - **Upgrades:** `docker compose pull && docker compose up -d` recreates only changed services. A node restart **drains first**: it stops accepting new turns and waits up to `stop_grace_period` for running turns. Then structured sessions reattach via native resume. PTY sessions don't survive a container restart, but their scrollback does.
-- **Host node** (`install.sh --node`: the core from the release AppImage + a systemd user service; [deploy/README.md](../deploy/README.md#host-node-no-container)): for when the container is the wrong boundary, i.e. the agent's job *is* the host (compose stacks, logs, crash investigation). Agents run as your user with your tools, logins and Docker; there is no sandbox. A machine can run both under different names. The node reports `MachineInfo.container`, so the UI and agents can tell which is which.
+- **Host install** (`install.sh --node`: the core from the release AppImage + a systemd user service; [deploy/README.md](../deploy/README.md#host-install-no-container)): for when the container is the wrong boundary, i.e. the agent's job *is* the host (compose stacks, logs, crash investigation). Agents run as your user with your tools, logins and Docker; there is no sandbox. A machine can run both under different names. The node reports `MachineInfo.install` (`host` or `container`), so the UI and agents can tell which is which.
 - **Container workspaces** (§7) come as a compose profile: a `dind` (Docker-in-Docker) sidecar gives the node its own Docker daemon, so it never needs the host's Docker socket, which would be root-equivalent on the host.
 
 ```yaml

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import { BizziError, LABEL_COLORS, MAX_MACHINE_DESCRIPTION, MAX_WORKSPACE_NAME, isLabelColor, isLabelIcon, isMachineTag } from '@bizzi/protocol';
-import type { LabelColor, MachineInfo } from '@bizzi/protocol';
+import type { LabelColor, MachineInfo, MachineInstall } from '@bizzi/protocol';
 
 export function detectOs(platform: string = process.platform): MachineInfo['os'] {
   return platform === 'darwin' || platform === 'linux' || platform === 'win32' ? platform : 'other';
@@ -47,8 +47,19 @@ export function detectContainer(
   return exists('/.dockerenv') || exists('/run/.containerenv');
 }
 
+/**
+ * How bizzi runs here: `BIZZI_INSTALL` when the launcher says (the desktop app sets `desktop`), else
+ * `container` inside a container, else `host` (a `bizzi serve` on the machine itself).
+ */
+export function detectInstall(env: NodeJS.ProcessEnv = process.env, container: boolean = detectContainer(process.platform, env)): MachineInstall {
+  const flag = env.BIZZI_INSTALL?.trim();
+  if (flag === 'desktop' || flag === 'host' || flag === 'container') return flag;
+  return container ? 'container' : 'host';
+}
+
 export function buildMachineInfo(opts: { id: string; name?: string; version: string }): MachineInfo {
   const hostname = os.hostname();
+  const container = detectContainer();
   return {
     id: opts.id,
     name: opts.name?.trim() || hostname,
@@ -56,7 +67,8 @@ export function buildMachineInfo(opts: { id: string; name?: string; version: str
     os: detectOs(),
     arch: process.arch,
     headful: detectHeadful(),
-    ...(detectContainer() ? { container: true } : {}),
+    ...(container ? { container: true } : {}),
+    install: detectInstall(process.env, container),
     alwaysOn: false,
     tags: [],
     online: true,

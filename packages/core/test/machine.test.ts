@@ -63,3 +63,11 @@ test('detectContainer: BIZZI_CONTAINER decides, else Linux looks for the Docker 
   assert.equal(detectContainer('linux', {}, none), false);
   assert.equal(detectContainer('darwin', {}, () => true), false);
 });
+
+test('detectInstall: BIZZI_INSTALL decides, else container or host', async () => {
+  const { detectInstall } = await import('../src/machine.ts');
+  assert.equal(detectInstall({ BIZZI_INSTALL: 'desktop' }, true), 'desktop');
+  assert.equal(detectInstall({ BIZZI_INSTALL: 'host' }, false), 'host');
+  assert.equal(detectInstall({ BIZZI_INSTALL: 'bogus' }, true), 'container');
+  assert.equal(detectInstall({}, false), 'host');
+});

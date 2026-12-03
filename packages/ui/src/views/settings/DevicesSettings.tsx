@@ -8,10 +8,10 @@ import { PresenceDot } from '../../components/MachineSwitcher.tsx';
 import { QrCode } from '../../components/QrCode.tsx';
 import { SectionTitle } from '../../components/layout.tsx';
 import { Badge, Button, Card, CopyButton, Empty, ErrorText, Field, Input, Modal, Spinner, cx } from '../../components/ui.tsx';
-import { formatCountdown, formatRelative } from '../../lib/format.ts';
+import { formatCountdown, formatRelative, machineKind } from '../../lib/format.ts';
 import { formatPairingCode } from '../../lib/qr.ts';
 
-/** Hub devices: who can reach this hub (phones, browsers, desktop apps) and which machines serve it. */
+/** Hub devices (phones, browsers, app windows: they only control) and machines (they run agents). */
 export function DevicesSettings(): ReactNode {
   const store = useStore();
   const { deviceId, target } = useBizziContext();
@@ -74,24 +74,30 @@ export function DevicesSettings(): ReactNode {
       </SectionTitle>
       {devices !== null && nodes.length === 0 ? (
         <Empty icon="machine" title="No machines paired">
-          Pair a machine running <span className="font-mono">bizzi serve</span> so you can work on it from anywhere.
+          Pair a computer that runs agents (the desktop app, a host install or a container) so you can work on it from anywhere.
         </Empty>
       ) : (
         <Card className="divide-y divide-border">
           {nodes.map((d) => (
-            <DeviceRow key={d.id} device={d} self={false} online={d.machineId ? (machines[d.machineId]?.online ?? false) : undefined} />
+            <DeviceRow
+              key={d.id}
+              device={d}
+              self={false}
+              online={d.machineId ? (machines[d.machineId]?.online ?? false) : undefined}
+              kind={d.machineId && machines[d.machineId] ? machineKind(machines[d.machineId]!) : null}
+            />
           ))}
         </Card>
       )}
       <p className="mt-3 text-xs text-muted">
-        Each device holds its own key; revoking one signs it out everywhere at once. Sessions keep running on their machines.
+        Devices only control: phones, browsers and app windows. Machines run agents and show in the sidebar. Each holds its own key; revoking one signs it out everywhere at once. Sessions keep running on their machines.
       </p>
       {pairing ? <PairingModal kind={pairing} autoCreate={demo} onClose={() => setPairing(null)} /> : null}
     </>
   );
 }
 
-function DeviceRow(props: { device: DeviceInfo; self: boolean; online?: boolean | undefined }): ReactNode {
+function DeviceRow(props: { device: DeviceInfo; self: boolean; online?: boolean | undefined; kind?: { label: string; hint: string } | null }): ReactNode {
   const store = useStore();
   const d = props.device;
   const revoke = useAction(() => store.revokeDevice(d.id));
@@ -104,6 +110,7 @@ function DeviceRow(props: { device: DeviceInfo; self: boolean; online?: boolean 
         <div className="flex flex-wrap items-center gap-1.5">
           {props.online !== undefined ? <PresenceDot online={props.online} /> : null}
           <span className={cx('truncate font-medium', d.revoked && 'line-through')}>{d.name}</span>
+          {props.kind ? <Badge title={props.kind.hint}>{props.kind.label}</Badge> : null}
           {props.self ? <Badge tone="accent">this device</Badge> : null}
           {d.owner ? <Badge>owner</Badge> : null}
           {d.revoked ? <Badge tone="err">revoked</Badge> : null}
