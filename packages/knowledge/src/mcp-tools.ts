@@ -25,7 +25,8 @@ export const MCP_SERVER_VERSION = '0.0.1';
 
 const SCOPE_GUIDE =
   'Scopes: "workspace" = only this directory on this machine; "project" = this project on every machine and ' +
-  'workspace; "machine" = this machine, every project (e.g. local paths, installed tools); "global" = you, ' +
+  'workspace; "machine" = this machine, every project: facts about this computer itself (local paths, installed ' +
+  'tools), not notes about a server you reach from it, which belong in the workspace you work on them from; "global" = you, ' +
   'everywhere (personal style and preferences); "session" = this session only (scratch notes). "tag" items apply ' +
   'on every machine with that tag; the user sets them, so you see them but cannot write at that scope.';
 
