@@ -22,6 +22,7 @@ import {
   type InputBlock,
   type NodeCaller,
   type SessionEventBody,
+  type UserPrefs,
 } from '@bizzi/protocol';
 import { AdapterRegistry } from './agents.ts';
 import { BaselineTracker, baselinesExtension } from './baselines.ts';
@@ -48,7 +49,7 @@ import { KeepAwake, parseKeepAwakeSettings, readKeepAwakeSettings, type PowerBac
 import { parsePermissionId, unsupportedPermissions, type PermissionsBackend } from './permissions.ts';
 import { Restarts } from './restart.ts';
 import { asParams, oneOf, optBool, optInt, optString, reqBase64, reqInt, reqString, type Params } from './params.ts';
-import { Sessions, composePrepareStart, validateCommand, type AgentEnvProvider, type PrepareStart } from './sessions.ts';
+import { Sessions, composePrepareStart, validateCommand, type AgentEnvProvider, type ExtrasOff, type PrepareStart } from './sessions.ts';
 import { History, type HistorySearchParams } from './history.ts';
 import { Store } from './store.ts';
 import { themesExtension } from './themes.ts';
@@ -95,6 +96,11 @@ export interface NodeOptions {
   version: string;
   /** Hook to add env / MCP servers / system prompt text when an adapter session starts. */
   prepareStart?: PrepareStart;
+  /**
+   * This machine's switch for bizzi's additions to agent sessions (rules, memory, machine card, bizzi
+   * tools); false drops them, like `UserPrefs.sessionExtras: false` does on every machine. Default: on.
+   */
+  machineExtras?: () => boolean;
   /** Grace period for adapters to confirm an interrupt (default 15 s). */
   interruptGraceMs?: number;
   /** Service extensions (provisioning, knowledge, secrets…); started in order, stopped in reverse. */
@@ -353,6 +359,13 @@ export async function createNode(opts: NodeOptions): Promise<BizziNode> {
     const settings = new OrchestrationSettingsStore(store, workspaces);
     // NodeOptions.prepareStart first, then each extension's, merged.
     const startHooks: PrepareStart[] = opts.prepareStart ? [opts.prepareStart] : [];
+    // Read when a session starts; the prefs table opens with the built-in extensions below.
+    let readPrefs = (): UserPrefs => ({});
+    const extrasOff = (): ExtrasOff | undefined => {
+      if (readPrefs().sessionExtras === false) return 'everywhere';
+      if (opts.machineExtras && !opts.machineExtras()) return 'machine';
+      return undefined;
+    };
     const sessions = new Sessions({
       store,
       bus,
@@ -360,7 +373,7 @@ export async function createNode(opts: NodeOptions): Promise<BizziNode> {
       registry,
       machineId,
       logger,
-      prepareStart: composePrepareStart(() => startHooks),
+      prepareStart: composePrepareStart(() => startHooks, () => extrasOff()),
       interruptGraceMs: opts.interruptGraceMs,
       agentEnv,
       treeBudgetUsd: (workspaceId) => settings.effective(workspaceId).treeBudgetUsd,
@@ -419,7 +432,9 @@ export async function createNode(opts: NodeOptions): Promise<BizziNode> {
     const n = node;
     // Built-ins served through the extension mechanism (usage.list, baselines.list, themes.*), started first.
     const pipelines = new Pipelines({ dbPath: store.path, bus, sessions, workspaces, registry, orchestration, machineId, logger });
-    const builtins = [usageExtension(usage), baselinesExtension(baselines), themesExtension(store.path), pipelinesExtension(pipelines)];
+    const themes = themesExtension(store.path);
+    readPrefs = () => themes.prefs();
+    const builtins = [usageExtension(usage), baselinesExtension(baselines), themes, pipelinesExtension(pipelines)];
     const contexts = [...builtins, ...(opts.extensions ?? [])].map((ext): [NodeExtension, ExtensionContext] => [
       ext,
       {

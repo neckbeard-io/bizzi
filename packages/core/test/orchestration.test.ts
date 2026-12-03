@@ -447,3 +447,44 @@ test('extensions contribute prepareStart hooks, merged after NodeOptions.prepare
   assert.equal(opts.systemPromptAppend, 'first\n\nsecond');
   assert.deepEqual(Object.keys(opts.mcpServers ?? {}), ['one', 'two']);
 });
+
+test("bizzi's additions switched off everywhere or on this machine: no prompt text, no MCP servers, env kept", async (t) => {
+  const tmp = tempDir();
+  const fake = new FakeAdapter();
+  let machineOn = true;
+  const node = await createNode({
+    dataDir: join(tmp.path, 'data'),
+    adapters: [fake],
+    version: '0',
+    machineExtras: () => machineOn,
+    prepareStart: () => ({ env: { A: '1' }, systemPromptAppend: 'rules', mcpServers: { one: { type: 'stdio', command: 'x' } } }),
+  });
+  t.after(async () => {
+    await node.close();
+    tmp.cleanup();
+  });
+  const { workspace } = await node.call('workspace.create', { path: join(tmp.path, 'ws'), create: true });
+  const start = async () => {
+    const { session } = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
+    await idle(node, session.id);
+    return fake.starts.at(-1)!;
+  };
+  const on = await start();
+  assert.equal(on.systemPromptAppend, 'rules');
+  assert.ok(on.mcpServers?.one);
+
+  await node.call('prefs.set', { prefs: { sessionExtras: false } });
+  const everywhere = await start();
+  assert.deepEqual(everywhere.env, { A: '1' });
+  assert.equal(everywhere.systemPromptAppend, undefined);
+  assert.equal(everywhere.mcpServers, undefined);
+
+  await node.call('prefs.set', { prefs: { sessionExtras: true } });
+  machineOn = false;
+  const machine = await start();
+  assert.equal(machine.systemPromptAppend, undefined);
+  assert.equal(machine.mcpServers, undefined);
+
+  machineOn = true;
+  assert.equal((await start()).systemPromptAppend, 'rules');
+});

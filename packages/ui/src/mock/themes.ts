@@ -67,7 +67,12 @@ export class MockThemes implements MockModule {
           if (!DENSITIES.includes(r.density as DensityPref)) throw new BizziError('bad_request', 'prefs.density is not a density');
           patch.density = r.density as DensityPref;
         }
+        if (r.sessionExtras !== undefined) {
+          if (typeof r.sessionExtras !== 'boolean') throw new BizziError('bad_request', 'prefs.sessionExtras must be a boolean');
+          patch.sessionExtras = r.sessionExtras;
+        }
         this.prefs = mergePrefs(this.prefs, patch);
+        if (patch.sessionExtras !== undefined) this.prefs.sessionExtras = patch.sessionExtras;
         // Agent profiles are replaced as a whole (the real server validates each one).
         if (Array.isArray(r.agentProfiles)) this.prefs.agentProfiles = structuredClone(r.agentProfiles) as UserPrefs['agentProfiles'];
         if (r.preferredProfiles && typeof r.preferredProfiles === 'object') this.prefs.preferredProfiles = { ...(r.preferredProfiles as UserPrefs['preferredProfiles']) };

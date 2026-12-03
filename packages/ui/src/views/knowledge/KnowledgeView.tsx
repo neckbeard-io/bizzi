@@ -37,7 +37,9 @@ export function KnowledgeView(): ReactNode {
   const machineId = useTargetMachineId();
   const suggestions = useBizzi(selectKnowledgeSuggestionCount);
   const notices = useBizzi(selectKnowledgeNoticeCount);
-  const switchedOff = useBizzi((s) => s.knowledgeSettings?.enabled === false);
+  const switchedOff = useBizzi((s) =>
+    s.prefs?.sessionExtras === false ? 'everywhere' : s.knowledgeSettings?.enabled === false ? 'machine' : null,
+  );
   const ctx = useScopeContext();
   const [level, setLevel] = useState<LevelFilter>('all');
   const [type, setType] = useState<TypeFilter>('all');
@@ -97,7 +99,11 @@ export function KnowledgeView(): ReactNode {
       {switchedOff ? (
         <div className="shrink-0 border-b border-warn/30 bg-warn/5" role="status">
           <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center gap-2 px-3 py-2 text-sm text-warn md:px-5">
-            <span className="min-w-0 flex-1">✕ Rules and memory are off on this machine: sessions start without them.</span>
+            <span className="min-w-0 flex-1">
+              {switchedOff === 'everywhere'
+                ? '✕ bizzi’s rules, memory and tools are off on every machine: sessions start without them.'
+                : '✕ bizzi’s rules, memory and tools are off on this machine: sessions start without them.'}
+            </span>
             <Button size="sm" onClick={() => navigate({ name: 'settings', section: 'knowledge' })}>
               Settings
             </Button>

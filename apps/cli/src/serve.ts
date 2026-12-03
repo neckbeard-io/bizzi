@@ -150,7 +150,7 @@ export async function serve(argv: string[], version: string): Promise<void> {
     adapters,
     logger,
     version,
-    ...(knowledge ? { prepareStart: knowledge.prepareStart } : {}),
+    ...(knowledge ? { prepareStart: knowledge.prepareStart, machineExtras: () => knowledge.enabled(node.machine.id) } : {}),
     ...(extensions.length > 0 ? { extensions } : {}),
     // Turns cut off by the last shutdown continue on their own (updates.md §7); 0 turns that off.
     resumeInterrupted: process.env.BIZZI_RESUME_INTERRUPTED !== '0',

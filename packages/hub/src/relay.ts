@@ -327,7 +327,24 @@ export class Relay {
       for (const s of sessions) if (s.machineId === link.machineId) this.store.putSession(s);
     });
     for (const s of sessions) if (s.machineId === link.machineId) link.watch(sessionChannel(s.id));
-    if (this.#links.get(link.machineId) === link) this.knowledge.attach(link);
+    if (this.#links.get(link.machineId) === link) {
+      this.knowledge.attach(link);
+      this.#pushSessionExtras(link);
+    }
+  }
+
+  /**
+   * The everywhere switch for bizzi's additions to agent sessions (`UserPrefs.sessionExtras`) lives
+   * with the hub's prefs; each node gets it on link and on every change and keeps it, so it holds while
+   * the hub is away. A node without the pref drops the unknown key.
+   */
+  #pushSessionExtras(only?: LinkHandle): void {
+    const sessionExtras = this.store.prefs.get().sessionExtras !== false;
+    for (const link of only ? [only] : this.#links.values()) {
+      link.request('prefs.set', { prefs: { sessionExtras } }).catch((err: unknown) => {
+        this.logger.log('warn', 'could not send the session extras switch to a machine', { machineId: link.machineId, err });
+      });
+    }
   }
 
   // --- devices ----------------------------------------------------------------------------------
@@ -454,8 +471,10 @@ export class Relay {
       case 'prefs.get':
         return { prefs: this.store.prefs.get() };
       case 'prefs.set': {
+        const before = this.store.prefs.get().sessionExtras !== false;
         const prefs = this.store.prefs.set(p);
         this.bus.appendGlobal({ type: 'prefs.updated', data: { prefs } });
+        if ((prefs.sessionExtras !== false) !== before) this.#pushSessionExtras();
         return { prefs };
       }
       // ---- Web Push (tech-choices.md D9): hub-local, never relayed.

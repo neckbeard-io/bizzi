@@ -658,6 +658,13 @@ export interface UserPrefs {
   agentProfiles?: AgentProfile[];
   /** Per agent (an `AgentKind` key), the profile the New session dialog preselects. Unset: the Default profile. */
   preferredProfiles?: Record<string, string>;
+  /**
+   * What bizzi adds to agent sessions on every machine: rules, the memory digest, the machine card and the
+   * bizzi-memory / bizzi-agents tools. `false` turns all of it off everywhere (the hub sends it to each
+   * machine, which keeps the last value it got); unset means on. Each machine also has its own switch
+   * (`KnowledgeSettings.enabled`); a session gets bizzi's additions only when both are on.
+   */
+  sessionExtras?: boolean;
 }
 
 /**
@@ -803,8 +810,9 @@ export type KnowledgePreset = 'trusting' | 'balanced' | 'strict';
 
 export interface KnowledgeSettings {
   /**
-   * The whole rules and memory layer on this machine. Off: sessions get no rules, memory digest,
-   * machine card or bizzi-memory tools, and native memory isn't harvested. Absent (older nodes) means on.
+   * This machine's switch for what bizzi adds to sessions. Off: sessions here get no rules, memory digest,
+   * machine card or bizzi-memory / bizzi-agents tools, and native memory isn't harvested. Absent (older
+   * nodes) means on. `UserPrefs.sessionExtras` is the same switch for every machine.
    */
   enabled?: boolean;
   preset: KnowledgePreset;

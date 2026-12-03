@@ -14,6 +14,8 @@ export interface KnowledgeRuntime {
   store(machineId: string): KnowledgeStore;
   /** Session-start hook: the machine card, scoped rules, the memory digest and the bizzi-memory MCP server. */
   prepareStart: PrepareStart;
+  /** This machine's switch for everything bizzi adds to sessions (`KnowledgeSettings.enabled`); the node applies it. */
+  enabled(machineId: string): boolean;
   /** The node's machine (tags, description) for the card and tag rules; read at each session start. */
   bindMachine(machine: () => MachineInfo): void;
   /** Where the bizzi-memory server reaches session history (history_search, handoff_brief), per session. */
@@ -39,6 +41,7 @@ export async function createKnowledgeRuntime(dataDir: string, logger: Logger): P
   let history: ((sessionId: string) => { url: string; token: string } | undefined) | undefined;
   return {
     store: open,
+    enabled: (machineId) => mod.loadSettings(open(machineId)).enabled,
     bindMachine(fn) {
       machine = fn;
     },
@@ -49,8 +52,6 @@ export async function createKnowledgeRuntime(dataDir: string, logger: Logger): P
       // Terminal sessions type into a TUI; they get no injected prompt or MCP server for now.
       if (session.mode !== 'structured') return {};
       const st = open(session.machineId);
-      // Rules and memory switched off on this machine: inject nothing, not even the tools.
-      if (!mod.loadSettings(st).enabled) return {};
       const m = machine?.();
       const context = {
         agent: session.agent,
