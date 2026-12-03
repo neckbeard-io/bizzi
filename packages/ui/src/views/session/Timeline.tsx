@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactNode, TouchEvent as ReactTouchEvent, WheelEvent as ReactWheelEvent } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { waitingSteers } from '@bizzi/client';
 import type { SteerItem } from '@bizzi/client';
@@ -8,17 +8,18 @@ import { useBizzi, useStore } from '../../app/context.tsx';
 import { Icon } from '../../components/icons.tsx';
 import { Empty, Spinner, cx } from '../../components/ui.tsx';
 import { timelineRows } from '../../lib/condense.ts';
+import { followAfterScroll } from '../../lib/follow.ts';
 import { pinnedPromptIndex, promptText } from '../../lib/pinnedPrompt.ts';
 import { AGENT_LABEL } from '../../lib/states.ts';
 import { RevealProvider, useTimelineFind } from './FindBar.tsx';
 import { ActivityGroup, TimelineRow } from './items.tsx';
 
 const EMPTY: readonly string[] = [];
-const PIN_THRESHOLD = 80;
 
 /**
  * Virtualized session timeline. Only visible rows are mounted; each row subscribes to its own item.
- * Sticks to the bottom while new output arrives unless the user scrolled up. Once the prompt of the turn
+ * Sticks to the bottom while new output arrives until the user scrolls up, by any amount, so a streaming
+ * reply can be read from its top while it's still being written. Once the prompt of the turn
  * in view scrolls off the top, it stays pinned above the timeline. In condensed mode each run of tool calls
  * between the agent's messages is one row that opens to show them.
  */
@@ -29,6 +30,9 @@ export function Timeline(props: { sessionId: string }): ReactNode {
   const gap = useBizzi((s) => s.gaps[`session:${sessionId}`]?.state === 'skipped');
   const parentRef = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  // scrollTop after the last scroll event or programmatic scroll, to tell which way the reader moved.
+  const lastTop = useRef(0);
+  const touchY = useRef<number | null>(null);
   const [showJump, setShowJump] = useState(false);
   const [pinnedIndex, setPinnedIndex] = useState(-1);
   const store = useStore();
@@ -113,7 +117,10 @@ export function Timeline(props: { sessionId: string }): ReactNode {
 
   useLayoutEffect(() => {
     const el = parentRef.current;
-    if (el && pinned.current) el.scrollTop = el.scrollHeight;
+    if (el && pinned.current) {
+      el.scrollTop = el.scrollHeight;
+      lastTop.current = el.scrollTop;
+    }
     updatePinned();
   }, [total, rows.length, updatePinned]);
 
@@ -123,7 +130,9 @@ export function Timeline(props: { sessionId: string }): ReactNode {
     const el = parentRef.current;
     if (!el) return;
     const ro = new ResizeObserver(() => {
-      if (pinned.current) el.scrollTop = el.scrollHeight;
+      if (!pinned.current) return;
+      el.scrollTop = el.scrollHeight;
+      lastTop.current = el.scrollTop;
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -132,11 +141,30 @@ export function Timeline(props: { sessionId: string }): ReactNode {
   const onScroll = useCallback(() => {
     const el = parentRef.current;
     if (!el) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < PIN_THRESHOLD;
-    pinned.current = atBottom;
-    setShowJump(!atBottom);
+    const following = followAfterScroll({ prevTop: lastTop.current, top: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, following: pinned.current });
+    lastTop.current = el.scrollTop;
+    pinned.current = following;
+    setShowJump(!following);
     updatePinned();
   }, [updatePinned]);
+
+  // A wheel or drag upward stops following at once: its scroll event can land after the next chunk of
+  // output has already pulled the view back to the bottom.
+  const stopFollowing = (): void => {
+    const el = parentRef.current;
+    if (!pinned.current || !el || el.scrollHeight <= el.clientHeight) return;
+    pinned.current = false;
+    setShowJump(true);
+  };
+  const onWheel = (e: ReactWheelEvent): void => {
+    if (e.deltaY < 0) stopFollowing();
+  };
+  const onTouchMove = (e: ReactTouchEvent): void => {
+    const y = e.touches[0]?.clientY;
+    if (y === undefined) return;
+    if (touchY.current !== null && y > touchY.current + 2) stopFollowing();
+    touchY.current = y;
+  };
 
   const jumpToPrompt = (index: number): void => {
     pinned.current = false;
@@ -179,7 +207,20 @@ export function Timeline(props: { sessionId: string }): ReactNode {
     <div className="flex h-full flex-col">
       {find.bar}
       <div className="relative min-h-0 flex-1">
-        <div ref={parentRef} onScroll={onScroll} className="scrollbar-thin h-full overflow-y-auto" style={{ overflowAnchor: 'none' }}>
+        <div
+          ref={parentRef}
+          onScroll={onScroll}
+          onWheel={onWheel}
+          onTouchStart={(e) => {
+            touchY.current = e.touches[0]?.clientY ?? null;
+          }}
+          onTouchMove={onTouchMove}
+          onTouchEnd={() => {
+            touchY.current = null;
+          }}
+          className="scrollbar-thin h-full overflow-y-auto"
+          style={{ overflowAnchor: 'none' }}
+        >
           {gap ? <div className="mx-auto max-w-3xl px-4 pt-2 text-xs text-warn">Some events could not be loaded; the timeline may be incomplete.</div> : null}
           <div style={{ height: total, position: 'relative' }}>
             {v.getVirtualItems().map((vi) => {
