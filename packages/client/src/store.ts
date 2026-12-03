@@ -857,7 +857,10 @@ export class BizziStore {
     const results = await Promise.allSettled([this.loadAgents(machineId), this.loadWorkspaces(machineId), this.loadSessions({ machineId })]);
     const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
     if (failed) this.setMachineError(machineId, failed.reason);
-    else this.clearMachineError(machineId);
+    else {
+      this.clearMachineError(machineId);
+      this.retryModels(machineId);
+    }
   }
 
   async loadMachines(): Promise<void> {
@@ -896,18 +899,38 @@ export class BizziStore {
   }
 
   private readonly modelsInflight = new Map<string, Promise<readonly ModelOption[]>>();
+  /**
+   * Model lists recorded empty because the machine couldn't be asked (offline, restarting), by key.
+   * They are asked again once the machine is back (`loadMachine`), so a restart doesn't leave the
+   * model dropdown as a free-text field.
+   */
+  private readonly modelsFailed = new Map<string, { machineId: string | null | undefined; agent: AgentKind }>();
 
   private async fetchModels(machineId: string | null | undefined, agent: AgentKind, refresh: boolean): Promise<readonly ModelOption[]> {
     const t = this.target(machineId);
+    const key = modelsKey(machineId, agent);
     let models: ModelOption[] = [];
     try {
       const params: MethodParams<'agents.models'> = refresh ? { ...t, agent, refresh: true } : { ...t, agent };
       models = (await this.client.request('agents.models', params, { timeoutMs: 60_000 })).models;
+      this.modelsFailed.delete(key);
     } catch (e) {
       this.logger.log('debug', 'agents.models failed', { machineId: t.machineId, agent, error: String(e) });
+      // An older node that can't list models never will; anything else is worth asking again.
+      if (isUnsupported(e)) this.modelsFailed.delete(key);
+      else this.modelsFailed.set(key, { machineId, agent });
     }
-    this.patch({ models: { ...this.state.models, [modelsKey(machineId, agent)]: models } });
+    this.patch({ models: { ...this.state.models, [key]: models } });
     return models;
+  }
+
+  /** Ask again for the model lists a machine couldn't give earlier (it is reachable again). */
+  private retryModels(machineId: string): void {
+    for (const [key, f] of this.modelsFailed) {
+      if (this.targetMachineId(f.machineId) !== machineId) continue;
+      this.modelsFailed.delete(key);
+      void this.loadModels(f.machineId, f.agent);
+    }
   }
 
   /** `session.context`: the agent's breakdown with details and what bizzi added at the last start. */

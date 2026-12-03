@@ -147,6 +147,8 @@ export class BizziClient {
   /** One forced token refresh per connect cycle before `unauthorized` becomes fatal. */
   private authRetried = false;
   private userClosed = false;
+  /** `close()` was called (not a fatal error): `retarget` leaves it closed. */
+  private closed = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private nextId = 0;
   private readonly requests = new Map<string, PendingRequest>();
@@ -197,6 +199,7 @@ export class BizziClient {
    */
   connect(url: string, auth?: string | TokenProvider): Promise<HelloResult> {
     this.close();
+    this.closed = false;
     this.userClosed = false;
     this.url = url;
     this.auth = auth;
@@ -209,8 +212,38 @@ export class BizziClient {
     return p;
   }
 
+  /**
+   * The same server now listens elsewhere (the desktop's core restarted on a new port and token): move
+   * there now. Unlike `connect`, nothing is torn down: subscriptions and their cursors, queued requests
+   * and `connect` waiters carry over, and the connection goes through `reconnecting` like any other
+   * reconnect, so whatever the consumer shows stays on screen. No-op before `connect` or after `close`.
+   */
+  retarget(url: string, auth?: string | TokenProvider): void {
+    if (this.closed || this.url === null) return;
+    if (url === this.url && auth === this.auth) return;
+    this.url = url;
+    this.auth = auth;
+    this.token = typeof auth === 'string' ? auth : undefined;
+    this.forceRefresh = false;
+    this.authRetried = false;
+    // A fatal error (say, the old server refused us while shutting down) no longer applies here.
+    this.userClosed = false;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.dropSocket();
+    // Requests already sent to the old server get no answer from the new one.
+    this.failRequests(new BizziError('machine_offline', 'server moved'), false);
+    for (const st of this.channels.values()) {
+      if (st.gapTimer) clearTimeout(st.gapTimer);
+      st.gapTimer = null;
+    }
+    this.setConn({ state: 'reconnecting', url, attempt: 0, nextRetryAt: null });
+    this.openSocket();
+  }
+
   /** Close for good (no reconnect). Pending requests are rejected. Channel cursors are kept. */
   close(): void {
+    this.closed = true;
     this.userClosed = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;

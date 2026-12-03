@@ -27,8 +27,13 @@ export interface ChromeColors {
 
 /** Exposed by the desktop preload script. */
 export interface BizziBridge {
+  /** The desktop's core as the page loaded. It changes when the core restarts: use `desktopConnection()`. */
   connection?: { url: string; token?: string };
-  /** Desktop app: no connection yet, but its core is starting; the app reloads the page once it's up. */
+  /** Desktop app: the core's current connection. */
+  getConnection?: () => { url: string; token?: string } | undefined;
+  /** Desktop app: the core came up or was replaced (new port and token). Returns an unsubscribe. */
+  onConnection?: (cb: (c: { url: string; token?: string }) => void) => () => void;
+  /** Desktop app: no connection yet, but its core is starting; `onConnection` fires once it's up. */
   coreStarting?: boolean;
   platform?: string;
   /**
@@ -68,6 +73,18 @@ export async function allowHubInDesktop(hubUrl: string, resumeHash?: string): Pr
   if (resumeHash) window.location.hash = resumeHash;
   window.location.reload();
   return false;
+}
+
+/** The desktop app's core as it is now (it moves to a new port when it restarts); undefined elsewhere. */
+export function desktopConnection(): { url: string; token?: string } | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const b = window.bizzi;
+  return b?.getConnection ? b.getConnection() : b?.connection;
+}
+
+/** A connection target for the desktop app's core. */
+export function electronTarget(c: { url: string; token?: string }): ConnectionTarget {
+  return c.token === undefined ? { url: c.url, source: 'electron' } : { url: c.url, token: c.token, source: 'electron' };
 }
 
 declare global {
@@ -156,7 +173,7 @@ export function resolveInitialTarget(env: StartupEnv): ConnectionTarget | null {
   const hub = env.savedHub ?? null;
   if (env.mode === 'hub' && hub) return hubTarget(hub);
   const c = env.bridge?.connection;
-  if (c?.url && env.mode !== 'manual') return c.token === undefined ? { url: c.url, source: 'electron' } : { url: c.url, token: c.token, source: 'electron' };
+  if (c?.url && env.mode !== 'manual') return electronTarget(c);
   if (hub && env.mode !== 'manual' && env.mode !== 'local') return hubTarget(hub);
   const saved = env.savedManual;
   if (saved?.url && env.mode !== 'local') return saved.token === undefined ? { url: saved.url, source: 'saved' } : { url: saved.url, token: saved.token, source: 'saved' };

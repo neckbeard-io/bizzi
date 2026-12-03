@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { NO_CAPABILITIES as NO_SESSION, sessionChannel } from '@bizzi/protocol';
+import { BizziError, NO_CAPABILITIES as NO_SESSION, sessionChannel } from '@bizzi/protocol';
 import type { SessionInfo } from '@bizzi/protocol';
 import { BizziClient, BizziStore, createManualScheduler, selectInbox } from '../src/index.ts';
 import { FakeServer, waitFor } from './fake-server.ts';
@@ -223,4 +223,45 @@ test('login sessions and hidden workspaces stay out of the lists', async (t) => 
   await waitFor(() => { scheduler.flush(); return 'w_home' in (store.getState().workspaces ?? {}); });
   s = store.getState();
   assert.deepEqual(Object.keys(s.workspaces ?? {}).sort(), ['w_1', 'w_home']);
+});
+
+test('a model list the machine could not give is asked for again once it is back', async (t) => {
+  const { server, client, store, scheduler } = await setup(t);
+  const MODELS = [{ id: 'claude-opus-5-5' }];
+  let reachable = false;
+  server.handlers.set('agents.models', () => {
+    if (!reachable) throw new BizziError('machine_offline', 'restarting');
+    return { models: MODELS };
+  });
+  await store.loadModels('m_1', 'claude');
+  scheduler.flush();
+  assert.deepEqual(store.getState().models['m_1:claude'], [], 'shown as free text while it fails');
+
+  // The machine comes back: the reconnect reloads it, and the failed list with it.
+  reachable = true;
+  const before = server.requests.filter((r) => r.method === 'agents.models').length;
+  server.dropAll();
+  await waitFor(() => server.requests.filter((r) => r.method === 'agents.models').length > before && client.isOpen());
+  await new Promise((r) => setTimeout(r, 20));
+  scheduler.flush();
+  assert.deepEqual(store.getState().models['m_1:claude'], MODELS);
+
+  // A list that loaded isn't asked for again on the next reconnect.
+  const after = server.requests.filter((r) => r.method === 'agents.models').length;
+  server.dropAll();
+  await waitFor(() => server.requests.filter((r) => r.method === 'sessions.list').length >= 3 && client.isOpen());
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(server.requests.filter((r) => r.method === 'agents.models').length, after);
+});
+
+test('an older node that cannot list models is not asked again', async (t) => {
+  const { server, store, scheduler } = await setup(t);
+  // The fake server answers `unsupported` for methods without a handler.
+  await store.loadModels('m_1', 'claude');
+  scheduler.flush();
+  const asked = server.requests.filter((r) => r.method === 'agents.models').length;
+  server.dropAll();
+  await waitFor(() => server.requests.filter((r) => r.method === 'sessions.list').length >= 2);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(server.requests.filter((r) => r.method === 'agents.models').length, asked);
 });

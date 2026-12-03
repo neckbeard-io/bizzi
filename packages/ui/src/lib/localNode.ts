@@ -2,6 +2,7 @@
 // computer is on that hub (`hub.status`) and to add it (`hub.join`). Those methods only work locally.
 import { BizziClient } from '@bizzi/client';
 import type { MachineInfo, MethodName, MethodParams, MethodResult } from '@bizzi/protocol';
+import { desktopConnection } from './connection.ts';
 
 export interface LocalNode {
   machine: MachineInfo;
@@ -10,12 +11,12 @@ export interface LocalNode {
 
 /** Whether this window belongs to a desktop app with a core of its own. */
 export function hasLocalNode(): boolean {
-  return typeof window !== 'undefined' && !!window.bizzi?.connection?.url;
+  return !!desktopConnection()?.url;
 }
 
 /** Connect to this app's core, run `fn`, close. Rejects when there is none or it doesn't answer in time. */
 export async function withLocalNode<T>(fn: (node: LocalNode) => Promise<T>, timeoutMs = 8000): Promise<T> {
-  const conn = typeof window === 'undefined' ? undefined : window.bizzi?.connection;
+  const conn = desktopConnection();
   if (!conn?.url) throw new Error('This window has no local bizzi core.');
   const client = new BizziClient();
   let timer: ReturnType<typeof setTimeout> | undefined;

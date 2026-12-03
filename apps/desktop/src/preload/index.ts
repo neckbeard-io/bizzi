@@ -1,17 +1,27 @@
-// Sandboxed preload: exposes exactly `window.bizzi = { connection, coreStarting, platform, versions,
-// accentColor, titleBar, setChrome, updates, hubs }`, applies menu navigation (a hash route) to the page's location
-// and passes menu commands on as `bizzi:command` window events.
+// Sandboxed preload: exposes exactly `window.bizzi = { connection, getConnection, onConnection,
+// coreStarting, platform, versions, accentColor, titleBar, setChrome, updates, hubs }`, applies menu
+// navigation (a hash route) to the page's location and passes menu commands on as `bizzi:command` window events.
 // Nothing else from Electron or Node reaches the page.
 
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_FULLSCREEN, IPC_HUB_ALLOW, IPC_HUB_FORGET, IPC_NAVIGATE, isMenuCommand, isMenuRoute, type Bootstrap, type HubAllowResult } from '../shared/ipc.ts';
+import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_CONNECTION, IPC_FULLSCREEN, IPC_HUB_ALLOW, IPC_HUB_FORGET, IPC_NAVIGATE, isConnection, isMenuCommand, isMenuRoute, type BizziConnection, type Bootstrap, type HubAllowResult } from '../shared/ipc.ts';
 import { IPC_UPDATE_ACTION, IPC_UPDATE_STATE, type UpdateAction, type UpdateState } from '../shared/update.ts';
 
 const boot = (ipcRenderer.sendSync(IPC_BOOTSTRAP) as Bootstrap | null) ?? { connection: null, appVersion: '0.0.0' };
 let fullScreen = boot.fullScreen === true;
+// The core's connection, kept current: it changes when the core comes up or is replaced (IPC_CONNECTION).
+let connection: BizziConnection | null = boot.connection ? { url: boot.connection.url, token: boot.connection.token } : null;
+const connectionListeners = new Set<(c: BizziConnection) => void>();
 
 contextBridge.exposeInMainWorld('bizzi', {
-  connection: boot.connection ? { url: boot.connection.url, token: boot.connection.token } : undefined,
+  // As the page loaded; `getConnection()` is the current one.
+  connection: connection ? { ...connection } : undefined,
+  getConnection: (): BizziConnection | undefined => (connection ? { ...connection } : undefined),
+  onConnection: (cb: (c: BizziConnection) => void): (() => void) => {
+    const listener = (c: BizziConnection) => cb({ ...c });
+    connectionListeners.add(listener);
+    return () => connectionListeners.delete(listener);
+  },
   coreStarting: boot.coreStarting === true,
   platform: process.platform,
   accentColor: boot.accentColor ?? undefined,
@@ -65,4 +75,11 @@ ipcRenderer.on(IPC_FULLSCREEN, (_e, on: unknown) => {
   fullScreen = on;
   const g = globalThis as unknown as { dispatchEvent(e: unknown): boolean; Event: new (type: string) => unknown };
   g.dispatchEvent(new g.Event('bizzi:fullscreen'));
+});
+
+// The core came up or was replaced (a new port and token): the page moves onto it without reloading.
+ipcRenderer.on(IPC_CONNECTION, (_e, c: unknown) => {
+  if (!isConnection(c)) return;
+  connection = { url: c.url, token: c.token };
+  for (const l of connectionListeners) l(connection);
 });
