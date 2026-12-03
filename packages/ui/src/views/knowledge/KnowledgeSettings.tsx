@@ -5,10 +5,10 @@ import { useBizzi, useStore } from '../../app/context.tsx';
 import { useAction } from '../../app/hooks.ts';
 import { Icon } from '../../components/icons.tsx';
 import { SectionTitle } from '../../components/layout.tsx';
-import { Card, ErrorText, Select, Spinner, cx } from '../../components/ui.tsx';
+import { Card, Checkbox, ErrorText, Select, Spinner, cx } from '../../components/ui.tsx';
 import { AGENT_SCOPE_LEVELS, PRESETS, SCOPE_HELP } from '../../lib/knowledge.ts';
 
-/** Acceptance preset (what goes live vs. into the inbox) and the default scope for agent writes. */
+/** The on/off switch, the acceptance preset (what goes live vs. into the inbox) and the default scope for agent writes. */
 export function KnowledgeSettings(): ReactNode {
   const store = useStore();
   const settings = useBizzi((s) => s.knowledgeSettings);
@@ -42,8 +42,25 @@ export function KnowledgeSettings(): ReactNode {
     );
   }
 
+  const enabled = settings.enabled !== false;
   return (
     <>
+      <SectionTitle>Rules and memory</SectionTitle>
+      <Card className="flex flex-wrap items-center gap-3 p-4">
+        <div className="min-w-0 flex-1">
+          <div className="text-sm">
+            {enabled ? <span className="text-ok">✓ On</span> : <span className="text-warn">✕ Off</span>} for sessions on this machine
+          </div>
+          <div className="text-xs text-muted">
+            {enabled
+              ? 'Sessions start with your rules, a memory digest and the bizzi-memory tools, and Claude memory is imported.'
+              : 'Sessions start with nothing from bizzi: no rules, memory digest or memory tools. Claude memory isn’t imported. Everything saved stays here for when you switch it back on.'}{' '}
+            Applies when an agent starts or resumes.
+          </div>
+        </div>
+        <Checkbox checked={enabled} onChange={(v) => void save.run({ enabled: v })} label="Use rules and memory" />
+      </Card>
+
       <SectionTitle
         actions={
           save.busy ? (

@@ -58,11 +58,15 @@ test('services share the knowledge store with the session-start hook', async () 
       ...ctx,
       emitGlobal: () => {},
     });
-    const start = await runtime.prepareStart(
-      { id: 's_1', machineId: 'm_TEST', workspaceId: 'w_1', agent: 'claude', mode: 'structured', status: 'starting', createdAt: '', updatedAt: '', lastSeq: 0 },
-      { id: 'w_1', machineId: 'm_TEST', name: 'w', path: tmp.path, kind: 'dir', createdAt: '' },
-    );
+    const session = { id: 's_1', machineId: 'm_TEST', workspaceId: 'w_1', agent: 'claude', mode: 'structured', status: 'starting', createdAt: '', updatedAt: '', lastSeq: 0 } as const;
+    const workspace = { id: 'w_1', machineId: 'm_TEST', name: 'w', path: tmp.path, kind: 'dir', createdAt: '' } as const;
+    const start = await runtime.prepareStart(session, workspace);
     assert.match(start.systemPromptAppend ?? '', /Seen by both/);
+    assert.ok(start.mcpServers?.['bizzi-memory']);
+
+    // Switched off: nothing injected, no bizzi-memory tools.
+    await knowledge.methods['knowledge.settings.set']!({ settings: { enabled: false } }, ctx);
+    assert.deepEqual(await runtime.prepareStart(session, workspace), {});
     assert.equal(store('m_TEST'), store('m_TEST'));
     runtime.close();
   } finally {

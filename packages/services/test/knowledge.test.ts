@@ -161,11 +161,11 @@ describe('knowledge extension', () => {
 
   it('settings get / set with preset, defaultAgentScope and overrides', async () => {
     const { ext, h, store } = await setup();
-    assert.deepEqual((await h.call(ext, 'knowledge.settings.get', {})).settings, { preset: 'balanced', defaultAgentScope: 'project' });
+    assert.deepEqual((await h.call(ext, 'knowledge.settings.get', {})).settings, { enabled: true, preset: 'balanced', defaultAgentScope: 'project' });
     const { settings } = await h.call(ext, 'knowledge.settings.set', {
       settings: { preset: 'strict', defaultAgentScope: 'workspace', overrides: { agentMemory: { session: 'live' } } },
     });
-    assert.deepEqual(settings, { preset: 'strict', defaultAgentScope: 'workspace', overrides: { agentMemory: { session: 'live' } } });
+    assert.deepEqual(settings, { enabled: true, preset: 'strict', defaultAgentScope: 'workspace', overrides: { agentMemory: { session: 'live' } } });
     assert.deepEqual((await h.call(ext, 'knowledge.settings.get', {})).settings, settings);
     // Stored where the MCP server process reads it.
     const { loadSettings } = await import('@bizzi/knowledge');
@@ -173,9 +173,9 @@ describe('knowledge extension', () => {
 
     // Partial update keeps the rest; null clears overrides.
     const next = (await h.call(ext, 'knowledge.settings.set', { settings: { preset: 'trusting', overrides: null } })).settings;
-    assert.deepEqual(next, { preset: 'trusting', defaultAgentScope: 'workspace' });
+    assert.deepEqual(next, { enabled: true, preset: 'trusting', defaultAgentScope: 'workspace' });
 
-    for (const bad of [{ preset: 'yolo' }, { defaultAgentScope: 'team' }, { overrides: { robots: {} } }, { overrides: { user: { global: 'maybe' } } }]) {
+    for (const bad of [{ enabled: 'no' }, { preset: 'yolo' }, { defaultAgentScope: 'team' }, { overrides: { robots: {} } }, { overrides: { user: { global: 'maybe' } } }]) {
       await assert.rejects(h.call(ext, 'knowledge.settings.set', { settings: bad }), isCode('bad_request'), JSON.stringify(bad));
     }
     await assert.rejects(h.call(ext, 'knowledge.settings.set', {}), isCode('bad_request'));
@@ -214,6 +214,25 @@ describe('knowledge extension', () => {
     const again = await (ext as KnowledgeExtension).harvestWorkspace(workspace.id);
     assert.deepEqual([again?.imported.length, again?.skipped[0]?.reason], [0, 'unchanged']);
     assert.equal(changedIds(h).length, 1);
+  });
+
+  it('switched off: no harvest; switching back on catches up', async () => {
+    const claudeHome = join(tempDir(), '.claude');
+    const { ext, h, store } = await setup({ claudeHome });
+    const off = (await h.call(ext, 'knowledge.settings.set', { settings: { enabled: false } })).settings;
+    assert.equal(off.enabled, false);
+    const wsPath = tempDir('bizzi-services-ws-');
+    const memDir = claudeMemoryDir(wsPath, claudeHome);
+    mkdirSync(memDir, { recursive: true });
+    writeFileSync(join(memDir, 'ports.md'), '---\nname: ports\ndescription: Dev ports\ntype: project\n---\n\nThe dev server runs on 5173.\n');
+    const { workspace } = await h.node.call('workspace.create', { path: wsPath });
+    await (ext as KnowledgeExtension).idle();
+    assert.equal(await (ext as KnowledgeExtension).harvestWorkspace(workspace.id), undefined);
+    assert.equal(store().list({ status: 'active' }).length, 0, 'nothing harvested while off');
+
+    await h.call(ext, 'knowledge.settings.set', { settings: { enabled: true } });
+    await waitFor(() => store().list({ status: 'active' }).length === 1, 'harvested after switching on');
+    await (ext as KnowledgeExtension).idle();
   });
 
   it('harvests when a workspace is added and on node start; harvested memories go live without inbox items (§8)', async () => {

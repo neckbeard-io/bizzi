@@ -48,6 +48,9 @@ export async function createKnowledgeRuntime(dataDir: string, logger: Logger): P
     prepareStart: (session, workspace, hints) => {
       // Terminal sessions type into a TUI; they get no injected prompt or MCP server for now.
       if (session.mode !== 'structured') return {};
+      const st = open(session.machineId);
+      // Rules and memory switched off on this machine: inject nothing, not even the tools.
+      if (!mod.loadSettings(st).enabled) return {};
       const m = machine?.();
       const context = {
         agent: session.agent,
@@ -62,7 +65,7 @@ export async function createKnowledgeRuntime(dataDir: string, logger: Logger): P
       // What the session is about ranks the memory digest: the workspace, the title and the first message.
       const query = [workspace.name, session.title, hints?.prompt].filter(Boolean).join('\n');
       return mod.knowledgeForSession(context, {
-        store: open(session.machineId),
+        store: st,
         ...(query ? { query } : {}),
         ...(m ? { machine: m } : {}),
         ...(env ? { env } : {}),
