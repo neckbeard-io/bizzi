@@ -72,6 +72,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - When bizzi has to restart while an agent is mid-turn, the agent picks its work back up on its own once bizzi is back, instead of waiting for your next message. After three crashes in a row with no message from you it waits for you instead; a run of ordinary restarts (updates, local installs) gets ten.
 
 ### Fixed
+- Claude memories that mention a file path outside their project no longer show up in every project on that machine: they stay with the project they came from, and ones imported earlier move back on their own.
 - When bizzi restarts (an update, a local install, a crash) after an agent finished its turn but left work running in the background, such as watching CI before merging, the agent is now told the work was stopped and picks it back up, instead of sitting idle as if it were done. Agent updates set to restart when idle also wait for that work to finish.
 - Agents can search earlier sessions again: `history_search` and `handoff_brief` refused every call with "its token was revoked", because the session's history access was cancelled the moment its agent started.
 - Typing in a long message no longer makes the conversation above jump up; when you're at the bottom, the latest output stays in view as the message box grows.
