@@ -430,3 +430,19 @@ test('bizzi-agents: the /history endpoint serves bizzi-memory with its own per-s
   await waitFor(() => h.node.sessions.get(me.id).session.status === 'ended', 'me ended');
   assert.equal((await post({ method: 'search', params: { query: 'x' } }, next.token)).status, 401);
 });
+
+test('session.context lists what bizzi-agents adds: instructions and each tool definition; the note only for other agents', async (t) => {
+  const h = await harness(t);
+  const { session, workspace } = await parentWithClient(t, h);
+  const parts = (await h.node.call('session.context', { sessionId: session.id })).injection?.parts ?? [];
+  assert.deepEqual(parts.map((p) => p.kind), ['mcp-instructions', 'mcp-tools']);
+  const tools = parts[1]!;
+  assert.equal(tools.server, MCP_SERVER_NAME);
+  assert.ok(tools.items?.some((i) => i.label === 'session_start'));
+  assert.equal(tools.tokens, tools.items!.reduce((n, i) => n + i.tokens, 0));
+
+  const { session: cx } = await h.node.call('session.create', { workspaceId: workspace.id, agent: 'codex' });
+  await waitFor(() => h.codex.starts.find((s) => s.sessionId === cx.id), 'codex start');
+  const codexParts = (await h.node.call('session.context', { sessionId: cx.id })).injection?.parts ?? [];
+  assert.equal(codexParts[0]?.label, 'Note about the bizzi-agents tools');
+});

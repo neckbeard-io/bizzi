@@ -39,6 +39,9 @@ New event `context.updated { used, window, usable?, compactAt?, categories?: { i
 
 - **Session header:** a thin bar showing `used / usable`; neutral below 60%, amber from 80%, red near compaction. The label reads "71% · compacts at 80%".
 - **Breakdown:** clicking the bar (long-press on the phone) shows a stacked bar by category, like Claude's `/context`, with "bizzi overhead" called out. This is where you notice that six MCP servers cost 30k tokens before you've typed anything.
+- **What each row is made of (`session.context`).** Opening the breakdown asks the node for two things, neither stored in the event log:
+  - `usage`: the running agent's breakdown with `details` per row. For Claude that's `getContextUsage({ detail: 'full' })`, the same numbers as `/context` (token-count API, no model turn): each memory file, each MCP server's loaded and deferred tools, each server's instructions, each built-in tool, each skill, the system prompt's sections. bizzi's own servers stay in the bizzi rows. Absent while the agent isn't running or when it can't say.
+  - `injection`: what bizzi added the last time the agent started or resumed, from the start hooks' reports (`PrepareStartResult.report`, kept on the live session and never sent to the agent). The parts are the machine card, each rule, each memory in the digest (and how many didn't fit), the tools notes, and each bizzi MCP server's instructions and tool definitions. Tool definitions are measured by building the server in process and listing its tools. Sizes are estimates at about 4 characters a token. When bizzi's additions are switched off (knowledge.md §3.3a) it says so instead.
 - **Not in the sidebar.** Context is per session; the sidebar stays as spec §11.1 describes. The sidebar's hover / long-press breakdown can include context % per session.
 
 ## 2. Context and cost when farming out

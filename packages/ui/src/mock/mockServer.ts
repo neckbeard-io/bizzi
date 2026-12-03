@@ -38,6 +38,8 @@ import {
   CAPS_BY_AGENT,
   CHECKOUT_DIFF,
   DEMO_CONTEXT,
+  DEMO_CONTEXT_DETAILED,
+  DEMO_INJECTION,
   FILES,
   GIT_STATUS,
   HUB_MACHINE,
@@ -748,6 +750,10 @@ export class MockCore implements MockHost {
       case 'session.get': {
         const s = this.session(p.sessionId);
         return { session: { ...s }, capabilities: CAPS_BY_AGENT[s.agent] };
+      }
+      case 'session.context': {
+        const s = this.session(p.sessionId);
+        return s.agent === 'claude' ? { usage: DEMO_CONTEXT_DETAILED, injection: DEMO_INJECTION } : { injection: DEMO_INJECTION };
       }
       case 'session.create': {
         const ws = this.workspaceMap.get(String(p.workspaceId));

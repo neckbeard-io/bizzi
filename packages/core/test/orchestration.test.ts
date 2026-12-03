@@ -488,3 +488,36 @@ test("bizzi's additions switched off everywhere or on this machine: no prompt te
   machineOn = true;
   assert.equal((await start()).systemPromptAppend, 'rules');
 });
+
+test('session.context: what bizzi added at the last start, never sent to the agent; switched off says so', async (t) => {
+  const tmp = tempDir();
+  const fake = new FakeAdapter();
+  let machineOn = true;
+  const node = await createNode({
+    dataDir: join(tmp.path, 'data'),
+    adapters: [fake],
+    version: '0',
+    machineExtras: () => machineOn,
+    prepareStart: () => ({ systemPromptAppend: 'rules', report: [{ kind: 'prompt', label: 'Rules (1)', tokens: 2, items: [{ label: 'Use pnpm', tokens: 2, id: 'k_1' }] }] }),
+    extensions: [{ methods: {}, prepareStart: () => ({ report: [{ kind: 'mcp-tools', label: 'tools', server: 'x', tokens: 9 }] }) }],
+  });
+  t.after(async () => {
+    await node.close();
+    tmp.cleanup();
+  });
+  const { workspace } = await node.call('workspace.create', { path: join(tmp.path, 'ws'), create: true });
+  const { session } = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
+  await idle(node, session.id);
+  assert.equal((fake.starts[0] as unknown as Record<string, unknown>).report, undefined);
+  const { injection, usage } = await node.call('session.context', { sessionId: session.id });
+  assert.equal(usage, undefined, 'the fake agent has no breakdown');
+  assert.deepEqual(injection?.parts.map((p) => p.label), ['Rules (1)', 'tools']);
+  assert.equal(injection?.off, undefined);
+
+  machineOn = false;
+  const b = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
+  await idle(node, b.session.id);
+  const off = (await node.call('session.context', { sessionId: b.session.id })).injection;
+  assert.equal(off?.off, 'machine');
+  assert.deepEqual(off?.parts, []);
+});

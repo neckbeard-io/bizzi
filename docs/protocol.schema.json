@@ -160,6 +160,15 @@
         "$ref": "#/$defs/result:session.get"
       }
     },
+    "session.context": {
+      "description": "What fills the session's context right now: `usage` asks the running agent for its breakdown with details (Claude; absent when the agent isn't running or can't say), and `injection` is what bizzi added when the agent last started (absent before it started since the node did).",
+      "params": {
+        "$ref": "#/$defs/params:session.context"
+      },
+      "result": {
+        "$ref": "#/$defs/result:session.context"
+      }
+    },
     "session.create": {
       "params": {
         "$ref": "#/$defs/params:session.create"
@@ -2063,6 +2072,13 @@
             "buffer",
             "deferred"
           ]
+        },
+        "details": {
+          "description": "What the row is made of (files, MCP servers, tools, prompt sections), largest first; only from `session.context`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContextDetail"
+          }
         }
       },
       "required": [
@@ -2070,6 +2086,26 @@
         "label",
         "tokens",
         "kind"
+      ]
+    },
+    "ContextDetail": {
+      "description": "One entry of a context row: a memory file, an MCP server's tools, a skill, a prompt section.",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "number"
+        },
+        "note": {
+          "description": "E.g. \"12 tools\", \"deferred: loaded when used\", the file's kind.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "tokens"
       ]
     },
     "ContextUsage": {
@@ -3141,6 +3177,62 @@
         "text"
       ]
     },
+    "InjectionPart": {
+      "description": "One thing bizzi added when the session's agent last started (`session.context`). Tokens are estimates (about 4 characters each), from the text and tool definitions bizzi sent.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "'prompt': text appended to the system prompt; 'mcp-instructions' / 'mcp-tools': an MCP server bizzi added.",
+          "type": "string",
+          "enum": [
+            "prompt",
+            "mcp-instructions",
+            "mcp-tools"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "number"
+        },
+        "server": {
+          "description": "The MCP server, for the mcp-* kinds.",
+          "type": "string"
+        },
+        "items": {
+          "description": "Its entries (each rule, memory or tool), in the order sent; `id` for knowledge items.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "tokens": {
+                "type": "number"
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "label",
+              "tokens"
+            ]
+          }
+        },
+        "note": {
+          "description": "E.g. \"3 more memories didn't fit\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "label",
+        "tokens"
+      ]
+    },
     "InputBlock": {
       "anyOf": [
         {
@@ -4042,6 +4134,7 @@
         "sessions.native",
         "sessions.list",
         "session.get",
+        "session.context",
         "session.create",
         "session.fork",
         "session.delete",
@@ -5065,6 +5158,25 @@
             },
             "params": {
               "$ref": "#/$defs/params:session.get"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "session.context"
+            },
+            "params": {
+              "$ref": "#/$defs/params:session.context"
             }
           }
         },
@@ -8185,6 +8297,34 @@
         "lastSeq"
       ]
     },
+    "SessionInjection": {
+      "description": "What bizzi added to a session the last time its agent started or resumed.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "When the agent started with it.",
+          "type": "string"
+        },
+        "off": {
+          "description": "bizzi added nothing because its additions were switched off on every machine or on this one.",
+          "type": "string",
+          "enum": [
+            "everywhere",
+            "machine"
+          ]
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InjectionPart"
+          }
+        }
+      },
+      "required": [
+        "at",
+        "parts"
+      ]
+    },
     "SessionMode": {
       "type": "string",
       "enum": [
@@ -10571,6 +10711,17 @@
         "sessionId"
       ]
     },
+    "params:session.context": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ]
+    },
     "params:session.create": {
       "type": "object",
       "properties": {
@@ -12008,6 +12159,17 @@
     },
     "result:session.clear": {
       "$ref": "#/$defs/Empty"
+    },
+    "result:session.context": {
+      "type": "object",
+      "properties": {
+        "usage": {
+          "$ref": "#/$defs/ContextUsage"
+        },
+        "injection": {
+          "$ref": "#/$defs/SessionInjection"
+        }
+      }
     },
     "result:session.create": {
       "type": "object",

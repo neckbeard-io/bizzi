@@ -48,7 +48,7 @@ export async function createKnowledgeRuntime(dataDir: string, logger: Logger): P
     bindHistory(fn) {
       history = fn;
     },
-    prepareStart: (session, workspace, hints) => {
+    prepareStart: async (session, workspace, hints) => {
       // Terminal sessions type into a TUI; they get no injected prompt or MCP server for now.
       if (session.mode !== 'structured') return {};
       const st = open(session.machineId);
@@ -65,12 +65,18 @@ export async function createKnowledgeRuntime(dataDir: string, logger: Logger): P
       const env = h ? { [mod.HISTORY_URL_ENV]: h.url, [mod.HISTORY_TOKEN_ENV]: h.token } : undefined;
       // What the session is about ranks the memory digest: the workspace, the title and the first message.
       const query = [workspace.name, session.title, hints?.prompt].filter(Boolean).join('\n');
-      return mod.knowledgeForSession(context, {
+      const out = mod.knowledgeForSession(context, {
         store: st,
         ...(query ? { query } : {}),
         ...(m ? { machine: m } : {}),
         ...(env ? { env } : {}),
       });
+      // How big the tool definitions are, for session.context; never in the way of the start.
+      const tools = await mod.knowledgeToolsPart(st, context).catch((err: unknown) => {
+        logger.log('debug', 'could not measure the bizzi-memory tools', { err: String(err) });
+        return undefined;
+      });
+      return tools ? { ...out, report: [...out.report, tools] } : out;
     },
     close() {
       store?.close();

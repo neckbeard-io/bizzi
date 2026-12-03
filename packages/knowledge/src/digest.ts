@@ -4,7 +4,8 @@
 
 import { fileURLToPath } from 'node:url';
 import { BizziError, inheritedImportArgs } from '@bizzi/protocol';
-import type { MachineInfo, McpServerSpec, StartSessionOptions } from '@bizzi/protocol';
+import type { InjectionPart, MachineInfo, McpServerSpec, StartSessionOptions } from '@bizzi/protocol';
+import { serverInstructions } from './mcp-tools.ts';
 import { rankMemories, resolveRules } from './resolver.ts';
 import { scopeLabel } from './scope.ts';
 import { contentWords } from './similar.ts';
@@ -69,6 +70,8 @@ export interface KnowledgeDigest {
   omittedMemories: number;
   approxTokens: number;
   memoryTokens: number;
+  /** What `text` is made of, for `session.context`: the machine card, each rule, each memory, the tools note. */
+  parts: InjectionPart[];
 }
 
 /** What the machine card is built from: facts the node has plus the user's tags and description. */
@@ -202,16 +205,45 @@ export function buildKnowledgeDigest(context: KnowledgeContext, opts: DigestOpti
   }
 
   const sections: string[] = [];
-  if (opts.machine) sections.push(renderMachineCard(opts.machine));
+  const parts: InjectionPart[] = [];
+  if (opts.machine) {
+    const card = renderMachineCard(opts.machine);
+    sections.push(card);
+    parts.push({ kind: 'prompt', label: 'Machine card', tokens: approxTokens(card) });
+  }
   const rulesText = renderRules(rules);
-  if (rulesText) sections.push(rulesText);
+  if (rulesText) {
+    sections.push(rulesText);
+    parts.push({
+      kind: 'prompt',
+      label: `Rules (${rules.length})`,
+      tokens: approxTokens(rulesText),
+      items: rules.map((r) => ({ label: oneLine(r.title), tokens: approxTokens(ruleLine(r)), id: r.id })),
+    });
+  }
   let memoryTokens = 0;
   if (lines.length > 0) {
     const text = [...memHeader, ...lines].join('\n');
     memoryTokens = approxTokens(text);
     sections.push(text);
   }
-  if (opts.includeToolsNote ?? context.agent !== 'claude') sections.push(`## bizzi-memory tools\n${TOOLS_NOTE}`);
+  const omitted = ranked.length - included.length;
+  if (lines.length > 0 || omitted > 0) {
+    parts.push({
+      kind: 'prompt',
+      label: `Memory digest (${included.length})`,
+      tokens: memoryTokens,
+      items: included.map((m, i) => ({ label: oneLine(m.item.title), tokens: approxTokens(lines[i] ?? ''), id: m.item.id })),
+      ...(omitted > 0
+        ? { note: `${omitted} more ${omitted === 1 ? 'memory' : 'memories'} didn't fit (about ${budget} tokens, ${maxMemories} at most); agents find them with memory_search` }
+        : {}),
+    });
+  }
+  if (opts.includeToolsNote ?? context.agent !== 'claude') {
+    const note = `## bizzi-memory tools\n${TOOLS_NOTE}`;
+    sections.push(note);
+    parts.push({ kind: 'prompt', label: 'Note about the bizzi-memory tools', tokens: approxTokens(note) });
+  }
   const text = sections.length ? `# bizzi knowledge\n\n${sections.join('\n\n')}\n` : '';
   return {
     text,
@@ -220,6 +252,7 @@ export function buildKnowledgeDigest(context: KnowledgeContext, opts: DigestOpti
     omittedMemories: ranked.length - included.length,
     approxTokens: approxTokens(text),
     memoryTokens,
+    parts,
   };
 }
 
@@ -274,17 +307,24 @@ export interface SessionKnowledgeOptions extends DigestOptions {
 export function knowledgeForSession(
   context: KnowledgeContext,
   opts: SessionKnowledgeOptions,
-): Required<Pick<StartSessionOptions, 'systemPromptAppend'>> & Pick<StartSessionOptions, 'mcpServers'> {
+): Required<Pick<StartSessionOptions, 'systemPromptAppend'>> & Pick<StartSessionOptions, 'mcpServers'> & { report: InjectionPart[] } {
   const withMcp = opts.withMcp !== false;
-  const systemPromptAppend = buildSystemPromptAppend(context, {
+  const digest = buildKnowledgeDigest(context, {
     ...opts,
     includeToolsNote: withMcp && (opts.includeToolsNote ?? context.agent !== 'claude'),
   });
-  if (!withMcp) return { systemPromptAppend };
+  const systemPromptAppend = digest.text;
+  if (!withMcp) return { systemPromptAppend, report: digest.parts };
   const spec = mcpServerSpec(context, {
     dbPath: opts.dbPath ?? opts.store.path,
     ...(opts.nodePath !== undefined ? { nodePath: opts.nodePath } : {}),
     ...(opts.env ? { env: opts.env } : {}),
   });
-  return { systemPromptAppend, mcpServers: { [MCP_SERVER_NAME]: spec } };
+  const instructions: InjectionPart = {
+    kind: 'mcp-instructions',
+    label: 'bizzi-memory server instructions',
+    server: MCP_SERVER_NAME,
+    tokens: approxTokens(serverInstructions(context)),
+  };
+  return { systemPromptAppend, mcpServers: { [MCP_SERVER_NAME]: spec }, report: [...digest.parts, instructions] };
 }

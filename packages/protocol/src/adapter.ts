@@ -6,6 +6,7 @@ import type {
   AgentKind,
   AgentProbe,
   ApprovalDecision,
+  ContextUsage,
   ImportedHistoryItem,
   InputBlock,
   ModelOption,
@@ -139,6 +140,8 @@ export interface AdapterSession {
    * (OpenCode: the shared server's `/api/info`). The core prefers it over the probe's version.
    */
   agentVersion?(): string | undefined;
+  /** The agent's context breakdown with per-row details (`session.context`); undefined when it can't say. */
+  contextDetails?(): Promise<ContextUsage | undefined>;
 }
 
 export interface AgentAdapter {

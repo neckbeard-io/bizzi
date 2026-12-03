@@ -8,6 +8,8 @@ import type {
   ContainerMount,
   ContainerStatus,
   ContextBaseline,
+  ContextUsage,
+  SessionInjection,
   ApprovalDecision,
   DeviceInfo,
   DeviceKind,
@@ -186,6 +188,12 @@ export interface Methods {
     result: { sessions: SessionInfo[] };
   };
   'session.get': { params: { sessionId: string }; result: { session: SessionInfo; capabilities: AgentCapabilities } };
+  /**
+   * What fills the session's context right now: `usage` asks the running agent for its breakdown with
+   * details (Claude; absent when the agent isn't running or can't say), and `injection` is what bizzi
+   * added when the agent last started (absent before it started since the node did).
+   */
+  'session.context': { params: { sessionId: string }; result: { usage?: ContextUsage; injection?: SessionInjection } };
   'session.create': {
     params: {
       workspaceId: string;
