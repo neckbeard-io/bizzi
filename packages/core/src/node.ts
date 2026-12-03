@@ -129,6 +129,9 @@ export interface NodeOptions {
 
 /** Protocol methods the core doesn't implement; they answer `unsupported` unless an extension claims them. */
 const UNIMPLEMENTED = [
+  // The launcher owns the hub link (`bizzi serve`'s hub extension).
+  'hub.status',
+  'hub.join',
   'agent.plan',
   'agent.install',
   'agent.login',

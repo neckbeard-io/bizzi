@@ -23,6 +23,7 @@ import {
   normalizeUrl,
   rememberHub,
   rememberMode,
+  requestJoinAfterPairing,
   rememberTarget,
   savedHub,
   savedTarget,
@@ -94,6 +95,8 @@ export function ConnectScreen(props: { error: string | null; pairCode?: string |
             initialCode={props.pairCode ?? ''}
             onPaired={(creds) => {
               rememberHub(creds);
+              // Desktop: this computer joins the hub as a machine too, once the window is on it.
+              if (local && !isMockHub(creds.hubUrl)) requestJoinAfterPairing(creds.hubUrl);
               props.onConnect(hubTarget(creds));
             }}
           />
@@ -277,6 +280,7 @@ function PairForm(props: { initialCode: string; onPaired: (creds: Awaited<Return
         Pair and connect
       </Button>
       <p className="text-center text-[11px] text-muted">
+        {window.bizzi?.connection ? 'This computer joins the hub as a machine too, and keeps working on its own. ' : null}
         This device creates its own key; the hub only learns the public half.
         {demoAvailable(window.location) ? (
           <>

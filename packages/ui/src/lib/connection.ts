@@ -184,6 +184,27 @@ export function rememberMode(mode: ConnectionMode): void {
   saveString(MODE_KEY, mode);
 }
 
+/**
+ * Desktop app: switch the window between this computer and the saved hub. The choice is remembered and the
+ * page reloads onto it (startup picks the target from the remembered mode).
+ */
+export function switchWindowTo(mode: 'local' | 'hub'): void {
+  saveString(MODE_KEY, mode);
+  window.location.reload();
+}
+
+/** Desktop app, after pairing the window with a hub: add this computer to that hub too, once it opens. */
+const JOIN_KEY = 'bizzi.joinHub';
+export function requestJoinAfterPairing(hubUrl: string): void {
+  saveString(JOIN_KEY, hubUrl);
+}
+/** The hub this window was just paired with, if it should add this computer to it (read once). */
+export function takeJoinRequest(): string | null {
+  const v = loadString(JOIN_KEY);
+  if (v) remove(JOIN_KEY);
+  return v;
+}
+
 /** Leave the current connection (the hub pairing stays, so it can be resumed). */
 export function forgetTarget(): void {
   remove(KEY);

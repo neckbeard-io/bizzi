@@ -27,6 +27,17 @@ export type MachineRole = 'node' | 'hub';
  */
 export type MachineInstall = 'desktop' | 'host' | 'container';
 
+/** This machine's link to a hub (`hub.status`, `hub.join`): which hub, its id there, and the link's state now. */
+export interface NodeHubLink {
+  /** The hub's base URL, e.g. `https://bizzi.example.com`. */
+  hubUrl: string;
+  /** This machine's id on the hub (its paired machine entry). */
+  deviceId: string;
+  /** `off`: paired, but not linked (e.g. the credential belongs to another machine; see `error`). */
+  state: 'connecting' | 'connected' | 'disconnected' | 'off';
+  error?: string;
+}
+
 export interface MachineInfo {
   id: string;
   name: string;

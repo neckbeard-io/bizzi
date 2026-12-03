@@ -838,6 +838,24 @@
         "$ref": "#/$defs/result:workspace.set"
       }
     },
+    "hub.status": {
+      "description": "The hub this machine is paired with (null: none) and whether it is connected.",
+      "params": {
+        "$ref": "#/$defs/params:hub.status"
+      },
+      "result": {
+        "$ref": "#/$defs/result:hub.status"
+      }
+    },
+    "hub.join": {
+      "description": "Pair this machine with a hub using a one-time machine code, save the credential and connect. Already paired with that hub: answers its link. Paired with another hub: `conflict`.",
+      "params": {
+        "$ref": "#/$defs/params:hub.join"
+      },
+      "result": {
+        "$ref": "#/$defs/result:hub.join"
+      }
+    },
     "pairing.create": {
       "description": "Create a one-time pairing code for a new device or node.",
       "params": {
@@ -4099,6 +4117,8 @@
         "fork.prepare",
         "fork.receive",
         "workspace.set",
+        "hub.status",
+        "hub.join",
         "pairing.create",
         "devices.list",
         "device.revoke",
@@ -4215,6 +4235,38 @@
         "protocol",
         "token",
         "machine"
+      ]
+    },
+    "NodeHubLink": {
+      "description": "This machine's link to a hub (`hub.status`, `hub.join`): which hub, its id there, and the link's state now.",
+      "type": "object",
+      "properties": {
+        "hubUrl": {
+          "description": "The hub's base URL, e.g. `https://bizzi.example.com`.",
+          "type": "string"
+        },
+        "deviceId": {
+          "description": "This machine's id on the hub (its paired machine entry).",
+          "type": "string"
+        },
+        "state": {
+          "description": "`off`: paired, but not linked (e.g. the credential belongs to another machine; see `error`).",
+          "type": "string",
+          "enum": [
+            "connecting",
+            "connected",
+            "disconnected",
+            "off"
+          ]
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hubUrl",
+        "deviceId",
+        "state"
       ]
     },
     "NodeLinkControlMsg": {
@@ -6510,6 +6562,44 @@
             },
             "params": {
               "$ref": "#/$defs/params:workspace.set"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "hub.status"
+            },
+            "params": {
+              "$ref": "#/$defs/params:hub.status"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "hub.join"
+            },
+            "params": {
+              "$ref": "#/$defs/params:hub.join"
             }
           }
         },
@@ -9661,6 +9751,24 @@
         }
       ]
     },
+    "params:hub.join": {
+      "type": "object",
+      "properties": {
+        "hubUrl": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hubUrl",
+        "code"
+      ]
+    },
+    "params:hub.status": {
+      "$ref": "#/$defs/Empty"
+    },
     "params:knowledge.accept": {
       "allOf": [
         {
@@ -11397,6 +11505,35 @@
     },
     "result:history.search": {
       "$ref": "#/$defs/HistorySearchResult"
+    },
+    "result:hub.join": {
+      "type": "object",
+      "properties": {
+        "link": {
+          "$ref": "#/$defs/NodeHubLink"
+        }
+      },
+      "required": [
+        "link"
+      ]
+    },
+    "result:hub.status": {
+      "type": "object",
+      "properties": {
+        "link": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeHubLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "link"
+      ]
     },
     "result:knowledge.accept": {
       "$ref": "#/$defs/Empty"

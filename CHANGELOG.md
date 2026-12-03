@@ -7,6 +7,8 @@ Entries are added with the change, not reconstructed at release time; the rules 
 ## Unreleased
 
 ### Added
+- A desktop app that connects to your hub now adds its own computer to it, so its workspaces and sessions show in the sidebar next to your other machines and keep working on their own when the hub is away. A window that's already on a hub offers **Add this computer** in the sidebar. Switch the window between **All machines** and **This computer** from the bottom of the sidebar, or with **Open this computer** while the hub can't be reached.
+- **Pair new machine** asks which kind of machine it is: a desktop app gets a code and where to type it; a host install or a container gets the exact command or `.env` lines to paste, with the code filled in.
 - Press Esc to stop the agent while it works, like the Stop button: from the message box or anywhere in the session. Esc still closes an open menu, dialog or find bar first, and stays with the program in a terminal session.
 - A session whose reply ends by asking you something ("Which ones do you want me to take on?") now shows as waiting on you, in amber with the question as its reason, in the sidebar, the Inbox and the waiting counts, and sends a phone notification. It stays that way after you look at it, until you reply or choose **Dismiss question** from the session's menu.
 - Find text in the open session with ⌘F (Ctrl+F on Windows and Linux) or Edit › Find in Session: every match is highlighted, with a count and Enter / ⇧Enter to step through them, including text inside collapsed tool calls, thoughts and long prompts, which open while you're on them. In a terminal session it searches the scrollback.

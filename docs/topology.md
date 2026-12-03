@@ -59,6 +59,8 @@ Exactly one install in your fleet has the hub role. Everything else pairs with i
 | `bizzi hub serve` | hub role: HTTP pairing/auth API, `/ws` for clients, `/ws/node` for nodes, the built UI at `/`; prints the setup code on first start |
 | `bizzi hub code [--kind node\|device]` | mint a pairing code directly on the hub host (headless/docker setups) |
 
+**A desktop app joins a hub in one step:** on its connect screen choose **Hub** and pair the window with a device code (Settings → Devices & machines → Pair new machine → Desktop app, or the setup code). The window then mints a machine code over the hub and hands it to its own core with `hub.join`, so the computer shows in the sidebar next to the other machines. A window already paired with a hub offers **Add this computer** in the sidebar instead. `hub.status` / `hub.join` only answer the machine's local connections: the hub never relays them and the node refuses them over its hub link. The window switches between **All machines** (the hub) and **This computer** (its own core, no hub needed) from the sidebar footer, and offers **Open this computer** while the hub can't be reached.
+
 First run: start the hub → pair your first device (browser/phone/desktop) with the setup code → from that device create a node pairing code → start each node with `--connect` and `BIZZI_PAIR_CODE`. `npm run smoke:hub` exercises this whole path. Push notifications: set `BIZZI_NTFY_URL` on the hub (ntfy topic), and/or turn on Web Push per browser under Settings → Devices & machines ([tech-choices.md](tech-choices.md) D9).
 
 ### 2.1 GUI-capable vs headless machines

@@ -9,6 +9,7 @@ import type { BizziNode, HubTransport } from '@bizzi/core';
 import {
   BizziError,
   HUB_FEATURE_NODE_REQUESTS,
+  NODE_LOCAL_METHODS,
   NODE_REQUEST_PREFIX,
   PROTOCOL_VERSION,
   type ChannelEvent,
@@ -369,6 +370,8 @@ class LinkClient implements HubLink {
         send({ id, result: {} });
         return;
       }
+      // A machine's own hub link is changed only from the machine itself, never through the hub.
+      if ((NODE_LOCAL_METHODS as readonly string[]).includes(method)) throw new BizziError('unauthorized', `${method} only works on the machine itself`);
       const result = await this.#node.dispatch(method, params);
       send({ id, result });
     } catch (err) {
