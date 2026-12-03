@@ -7,8 +7,9 @@ import { Icon } from '../../components/icons.tsx';
 import { PresenceDot } from '../../components/MachineSwitcher.tsx';
 import { QrCode } from '../../components/QrCode.tsx';
 import { SectionTitle } from '../../components/layout.tsx';
-import { Badge, Button, Card, CopyButton, Empty, ErrorText, Field, Input, Modal, Spinner, cx } from '../../components/ui.tsx';
+import { Badge, Button, Card, CopyButton, Empty, ErrorText, Field, Input, Modal, Segmented, Spinner, cx } from '../../components/ui.tsx';
 import { formatCountdown, formatRelative, machineKind } from '../../lib/format.ts';
+import { machineSetup } from '../../lib/pairing.ts';
 import { formatPairingCode } from '../../lib/qr.ts';
 
 /** Hub devices (phones, browsers, app windows: they only control) and machines (they run agents). */
@@ -140,15 +141,27 @@ function DeviceRow(props: { device: DeviceInfo; self: boolean; online?: boolean 
 }
 
 type Pairing = MethodResult<'pairing.create'>;
+type MachineKindChoice = 'desktop' | 'host' | 'container';
+
+const KIND_INTRO: Record<MachineKindChoice, string> = {
+  desktop: 'A computer with the bizzi app. It joins the hub as a machine and keeps working on its own.',
+  host: 'A Linux server, agents running directly on it as your user (its files, tools and Docker), as a service.',
+  container: 'The Docker image: agents sandboxed in a container, with their own home and tools.',
+};
 
 /** Create a one-time code and show it as text, QR (of the pairUrl) and link. */
 function PairingModal(props: { kind: DeviceKind; autoCreate?: boolean; onClose: () => void }): ReactNode {
   const store = useStore();
+  const { target } = useBizziContext();
+  const devHub = useBizzi((s) => /-dev\b/.test(s.connection.serverVersion ?? ''));
   const [name, setName] = useState('');
+  const [kindChoice, setKindChoice] = useState<MachineKindChoice>('desktop');
   const [pairing, setPairing] = useState<{ result: Pairing; at: string } | null>(null);
+  // A desktop app pairs its window with a device code, then adds its own core to the hub by itself.
+  const codeKind: DeviceKind = props.kind === 'node' && kindChoice === 'desktop' ? 'device' : props.kind;
   const create = useAction(async () => {
     const at = new Date().toISOString();
-    const result = await store.createPairing(props.kind, name.trim() || undefined);
+    const result = await store.createPairing(codeKind, name.trim() || undefined);
     setPairing({ result, at });
   });
   const paired = useBizzi((s) => {
@@ -165,6 +178,8 @@ function PairingModal(props: { kind: DeviceKind; autoCreate?: boolean; onClose: 
   const remaining = pairing ? Math.max(0, Date.parse(pairing.result.expiresAt) - now) : 0;
   const expired = pairing !== null && remaining === 0;
   const isNode = props.kind === 'node';
+  const hubUrl = target.hub?.hubUrl ?? pairing?.result.pairUrl.replace(/\/?#\/pair.*$/, '') ?? '';
+  const setup = pairing && isNode && kindChoice !== 'desktop' ? machineSetup(kindChoice, { hubUrl, code: pairing.result.code, name, dev: devHub }) : null;
 
   const submit = (e: FormEvent): void => {
     e.preventDefault();
@@ -201,11 +216,22 @@ function PairingModal(props: { kind: DeviceKind; autoCreate?: boolean; onClose: 
     >
       {!pairing ? (
         <form id="pairing-form" onSubmit={submit} className="flex flex-col gap-3">
-          <p className="text-sm text-muted">
-            {isNode
-              ? 'Creates a one-time code. On the new machine, run bizzi pair with the hub URL and this code; the machine then dials the hub and shows up under Machines.'
-              : 'Creates a one-time code. Scan the QR code with the bizzi app on the new device, open the link in its browser, or type the code on its connect screen.'}
-          </p>
+          {isNode ? (
+            <>
+              <Segmented<MachineKindChoice>
+                value={kindChoice}
+                onChange={setKindChoice}
+                items={[
+                  { value: 'desktop', label: 'Desktop app' },
+                  { value: 'host', label: 'Host (Linux)' },
+                  { value: 'container', label: 'Container' },
+                ]}
+              />
+              <p className="text-sm text-muted">{KIND_INTRO[kindChoice]} Creates a one-time code; the machine then shows in the sidebar.</p>
+            </>
+          ) : (
+            <p className="text-sm text-muted">Creates a one-time code. Scan the QR code with the bizzi app on the new device, open the link in its browser, or type the code on its connect screen.</p>
+          )}
           <Field label="Name (optional)" hint={isNode ? 'e.g. mac-mini, gpu-box' : 'e.g. Work phone'}>
             <Input value={name} onChange={(e) => setName(e.target.value)} autoFocus placeholder={isNode ? 'machine name' : 'device name'} />
           </Field>
@@ -217,19 +243,34 @@ function PairingModal(props: { kind: DeviceKind; autoCreate?: boolean; onClose: 
             <Icon name="check" size={26} />
           </div>
           <div className="font-medium">{paired.name} is paired</div>
-          <div className="text-sm text-muted">{isNode ? 'It appears under Machines once its node connects.' : 'It can now reach this hub.'}</div>
+          <div className="text-sm text-muted">{isNode ? 'It shows in the sidebar while it is online.' : 'It can now reach this hub.'}</div>
         </div>
       ) : (
         <div className="flex flex-col items-center gap-3">
-          <div className={cx('rounded-lg border border-border bg-white p-2', expired && 'opacity-30')}>
-            <QrCode value={pairing.result.pairUrl} size={200} title="Pairing QR code" />
-          </div>
+          {isNode ? null : (
+            <div className={cx('rounded-lg border border-border bg-white p-2', expired && 'opacity-30')}>
+              <QrCode value={pairing.result.pairUrl} size={200} title="Pairing QR code" />
+            </div>
+          )}
           <div className="text-center">
             <div className="text-[11px] font-medium tracking-wide text-muted uppercase">Pairing code</div>
             <div className={cx('font-mono text-3xl font-semibold tracking-[0.15em] select-all', expired && 'text-muted line-through')}>{formatPairingCode(pairing.result.code)}</div>
             <div className={cx('mt-1 text-xs', expired ? 'text-err' : 'text-muted')}>{expired ? 'Expired' : `Expires in ${formatCountdown(remaining)}`}</div>
           </div>
-          <div className="flex w-full min-w-0 items-center gap-2 rounded-md border border-border bg-panel-2 px-2 py-1.5">
+          {setup ? (
+            <div className="flex w-full min-w-0 flex-col gap-1.5">
+              <div className="text-sm text-muted">{kindChoice === 'host' ? 'On the server, as the user the agents should run as:' : 'On the server, in the folder with your docker-compose.yml:'}</div>
+              <pre className={cx('rounded-md border border-border bg-panel-2 px-2 py-1.5 font-mono text-xs break-all whitespace-pre-wrap', expired && 'opacity-40')}>{setup}</pre>
+              <CopyButton text={setup} label="Copy" className="self-end" />
+            </div>
+          ) : isNode ? (
+            <p className="w-full text-sm text-muted">
+              On that computer, open bizzi, choose <span className="font-medium text-fg">Disconnect</span> at the bottom of the sidebar, then{' '}
+              <span className="font-medium text-fg">Hub</span>, and enter <span className="font-mono text-fg">{hubUrl}</span> with this code (or paste the link below).
+              It joins as a machine by itself.
+            </p>
+          ) : null}
+          <div className={cx('flex w-full min-w-0 items-center gap-2 rounded-md border border-border bg-panel-2 px-2 py-1.5', setup && 'hidden')}>
             <Icon name="link" size={14} className="shrink-0 text-muted" />
             <a href={pairing.result.pairUrl} target="_blank" rel="noopener noreferrer" className="min-w-0 flex-1 truncate font-mono text-xs text-accent-text hover:underline">
               {pairing.result.pairUrl}

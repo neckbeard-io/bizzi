@@ -10,7 +10,7 @@ import { createContainersExtension } from '@bizzi/containers';
 import { createRoutingExtension, routerOptionsFromEnv, type RouterOptions } from '@bizzi/routing';
 import { loadAdapters } from './adapters.ts';
 import { createKnowledgeRuntime } from './knowledge.ts';
-import { startHubLink } from './link.ts';
+import { HubControl } from './link.ts';
 import { loadOrchestration } from './orchestration.ts';
 import { loadServices } from './services.ts';
 import { defaultDataDir, resolveDir, UsageError } from './util.ts';
@@ -132,7 +132,10 @@ export async function serve(argv: string[], version: string): Promise<void> {
   const routing = createRoutingExtension({ ...routerOpts, logger: logger.child({ component: 'router' }) }, { dbPath: join(dataDir, 'routing.db') });
   // ---- container workspaces (topology.md §7): only with a configured daemon (BIZZI_DOCKER_HOST, …)
   const containers = createContainersExtension({ logger: logger.child({ component: 'containers' }) });
-  const extensions: NodeExtension[] = [...(services?.extensions ?? []), ...(orchestration ? [orchestration] : []), routing, containers];
+  // ---- the hub link: started once the node is up; hub.status / hub.join for the desktop app
+  const hubUrl = values.connect || process.env.BIZZI_HUB_URL || undefined;
+  const hub = new HubControl({ dataDir, ...(hubUrl ? { url: hubUrl } : {}), ...(process.env.BIZZI_PAIR_CODE ? { pairCode: process.env.BIZZI_PAIR_CODE } : {}), logger });
+  const extensions: NodeExtension[] = [...(services?.extensions ?? []), ...(orchestration ? [orchestration] : []), routing, containers, hub.extension()];
 
   // Untitled sessions are named from their first message; a configured utility model refines that.
   const suggestTitle = await loadTitleSuggester(dataDir, logger);
@@ -180,8 +183,7 @@ export async function serve(argv: string[], version: string): Promise<void> {
   // the pipe closes, and a later stdout write must not take the node down with EPIPE.
   process.stdout.on('error', () => {});
   logger.log('info', 'node ready', { url: server.url, machineId: node.machine.id, dataDir, adapters: adapters.length });
-  const hubUrl = values.connect || process.env.BIZZI_HUB_URL || undefined;
-  const hubLink = startHubLink(node, { dataDir, url: hubUrl, pairCode: process.env.BIZZI_PAIR_CODE || undefined, logger });
+  hub.start(node);
 
   // First signal: drain, then stop. Second: stop now (running turns are cut off cleanly and continue
   // on the next start); the desktop app sends it when it hands over to a new core. Third: exit.
@@ -210,7 +212,7 @@ export async function serve(argv: string[], version: string): Promise<void> {
     try {
       const drained = await Promise.race([node.drain(drainSeconds * 1000), hurried]);
       if (!drained) logger.log('warn', 'drain timed out; stopping running turns', { activeTurns: node.sessions.activeTurns() });
-      await hubLink?.close();
+      await hub.close();
       await server.close();
       await node.close();
       logger.log('info', 'stopped');

@@ -195,3 +195,47 @@ test('hub serve, hub code, pair, serve --connect, and env auto-pairing', async (
     'node-two offline',
   );
 });
+
+test('hub.join pairs a running node with a hub; the hub never relays it', async (t) => {
+  const hubDir = tempDir();
+  const nodeDir = tempDir();
+  const procs: Proc[] = [];
+  t.after(async () => {
+    for (const p of procs) await p.stop();
+    hubDir.cleanup();
+    nodeDir.cleanup();
+  });
+  const hub = await spawnCli(['hub', 'serve', '--host', '127.0.0.1', '--port', '0', '--data-dir', hubDir.path]);
+  procs.push(hub);
+  const hubUrl = hub.first.url as string;
+  const clientUrl = hub.first.clientUrl as string;
+  const setup = readFileSync(join(hubDir.path, 'setup-code'), 'utf8').trim();
+  const { credential: owner } = await pairWithHub({ hubUrl, code: setup, kind: 'device', name: 'app window' });
+  const ownerToken = async () => (await requestToken({ hubUrl, deviceId: owner.deviceId, privateKey: owner.privateKey })).token;
+
+  // A desktop-style node with no hub configured.
+  const node = await spawnCli(['serve', '--fake', '--port', '0', '--data-dir', nodeDir.path, '--name', 'work-mac'], { BIZZI_TOKEN: 'tok-j' });
+  procs.push(node);
+  const local = node.first.url as string;
+  assert.deepEqual(await hubCall(local, 'tok-j', 'hub.status'), { link: null });
+
+  const { code } = await hubCall<{ code: string }>(clientUrl, await ownerToken(), 'pairing.create', { kind: 'node', name: 'work-mac' });
+  const joined = await hubCall<{ link: { hubUrl: string; state: string; deviceId: string } }>(local, 'tok-j', 'hub.join', { hubUrl, code });
+  assert.equal(joined.link.hubUrl, hubUrl);
+  assert.equal(joined.link.state, 'connected');
+  assert.ok(existsSync(join(nodeDir.path, 'hub-credential.json')));
+  await waitFor(
+    async () => {
+      const { machines } = await hubCall<{ machines: MachineInfo[] }>(clientUrl, await ownerToken(), 'machines.list');
+      return machines.some((m) => m.id === node.first.machineId && m.online && m.name === 'work-mac');
+    },
+    15_000,
+    'work-mac online',
+  );
+  // Joining the same hub again answers the link; another hub is a conflict.
+  assert.equal((await hubCall<{ link: { deviceId: string } }>(local, 'tok-j', 'hub.join', { hubUrl, code: 'USED-CODE' })).link.deviceId, joined.link.deviceId);
+  await assert.rejects(hubCall(local, 'tok-j', 'hub.join', { hubUrl: 'https://other.example.com', code: 'X' }), /already on the hub/);
+  // Through the hub, a device can't read or change a machine's hub link.
+  await assert.rejects(hubCall(clientUrl, await ownerToken(), 'hub.status', { machineId: node.first.machineId }), /only works on the machine itself/);
+  await assert.rejects(hubCall(clientUrl, await ownerToken(), 'hub.join', { machineId: node.first.machineId, hubUrl, code: 'X' }), /only works on the machine itself/);
+});

@@ -39,6 +39,7 @@ import type {
   LoginMode,
   MachineInfo,
   MachineRole,
+  NodeHubLink,
   ModelOption,
   NativeSession,
   OrchestrationSettings,
@@ -613,6 +614,15 @@ export interface Methods {
     params: { workspaceId: string; name?: string; color?: LabelColor | ''; icon?: string };
     result: { workspace: WorkspaceInfo };
   };
+
+  // ---- this machine's own hub link: local connections only, never relayed (NODE_LOCAL_METHODS in hub.ts)
+  /** The hub this machine is paired with (null: none) and whether it is connected. */
+  'hub.status': { params: Empty; result: { link: NodeHubLink | null } };
+  /**
+   * Pair this machine with a hub using a one-time machine code, save the credential and connect. Already
+   * paired with that hub: answers its link. Paired with another hub: `conflict`.
+   */
+  'hub.join': { params: { hubUrl: string; code: string }; result: { link: NodeHubLink } };
 
   // ---- hub only (see hub.ts for the HTTP pairing/auth API)
   /** Create a one-time pairing code for a new device or node. */

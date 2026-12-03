@@ -23,6 +23,9 @@ import { SIDEBAR_MIN, keyWidth, manualMax, clampManual, sidebarWidth } from '../
 import { pillLabel, updateOffered, useUpdates } from '../lib/updates.ts';
 import { AddWorkspaceDialog } from './AddWorkspaceDialog.tsx';
 import { Logo } from '../components/Logo.tsx';
+import { ThisComputerOnHub } from '../components/ThisComputerOnHub.tsx';
+import { hasLocalNode } from '../lib/localNode.ts';
+import { savedHub, switchWindowTo } from '../lib/connection.ts';
 import { InboxView } from './InboxView.tsx';
 import { MachinesView } from './MachinesView.tsx';
 import { MachineView } from './MachineView.tsx';
@@ -177,8 +180,30 @@ function useInboxCount(): number {
   return useBizzi(selectWaitingCount);
 }
 
+/**
+ * Desktop app: flip the window between the hub (every machine) and this computer alone. Only offered when
+ * both exist: the app's own core and a saved hub pairing.
+ */
+function WindowSwitch(): ReactNode {
+  const { target } = useBizziContext();
+  if (target.mock || !hasLocalNode()) return null;
+  if (target.hub)
+    return (
+      <Button variant="ghost" size="sm" icon="machine" title="Show only this computer, without the hub" onClick={() => switchWindowTo('local')}>
+        This computer
+      </Button>
+    );
+  if (target.source === 'electron' && savedHub())
+    return (
+      <Button variant="ghost" size="sm" icon="link" title="Show every machine on your hub" onClick={() => switchWindowTo('hub')}>
+        All machines
+      </Button>
+    );
+  return null;
+}
+
 function ConnectionBanner(): ReactNode {
-  const { client } = useBizziContext();
+  const { client, target } = useBizziContext();
   const conn = useBizzi((s) => s.connection);
   const [, tick] = useState(0);
   useEffect(() => {
@@ -192,12 +217,17 @@ function ConnectionBanner(): ReactNode {
     <div className="flex items-center gap-2 border-b border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-warn">
       <Spinner size={12} />
       <span className="min-w-0 flex-1 truncate">
-        {conn.sessions > 0 ? 'Connection lost' : 'Cannot reach the server'}
+        {conn.sessions > 0 ? 'Connection lost' : target.hub ? 'Cannot reach the hub' : "Cannot reach this computer's bizzi"}
         {conn.lastError ? ` (${conn.lastError.message})` : ''}. Retrying{secs > 0 ? ` in ${secs}s` : '…'}
       </span>
       <button type="button" className="font-medium underline-offset-2 hover:underline" onClick={() => client.reconnectNow()}>
         Retry now
       </button>
+      {target.hub && !target.mock && hasLocalNode() ? (
+        <button type="button" className="font-medium underline-offset-2 hover:underline" onClick={() => switchWindowTo('local')}>
+          Open this computer
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -332,6 +362,7 @@ function Sidebar(props: { route: Route }): ReactNode {
         <HeaderNav route={props.route} />
       </div>
       <UpdatePill />
+      <ThisComputerOnHub />
       <GroupByToggle />
       <div className="scrollbar-thin flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-1 pt-1 pb-2">
         <div ref={treeRef}>
@@ -345,6 +376,7 @@ function Sidebar(props: { route: Route }): ReactNode {
       <div className="flex items-center gap-1 border-t border-sidebar-border px-2 py-2">
         <ThemeToggle />
         <div className="flex-1" />
+        <WindowSwitch />
         <Button variant="ghost" size="sm" icon="logout" onClick={disconnect}>
           {target.source === 'mock' ? 'Exit demo' : 'Disconnect'}
         </Button>
