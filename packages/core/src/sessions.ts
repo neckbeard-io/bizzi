@@ -80,8 +80,13 @@ export type PrepareStart = (
 /**
  * Run several hooks in order and merge their results: env and mcpServers are merged (later wins on a
  * key clash), systemPromptAppend texts are joined with a blank line, the last launcher wins.
+ * While `extrasOff` says bizzi's additions are switched off, a session keeps what its agent needs to run
+ * (env, a container launcher) and gets no injected prompt text and no bizzi MCP servers.
  */
-export function composePrepareStart(hooks: readonly PrepareStart[] | (() => readonly PrepareStart[])): PrepareStart {
+export function composePrepareStart(
+  hooks: readonly PrepareStart[] | (() => readonly PrepareStart[]),
+  extrasOff?: () => ExtrasOff | undefined,
+): PrepareStart {
   return async (session, workspace, hints) => {
     const list = typeof hooks === 'function' ? hooks() : hooks;
     const out: PrepareStartResult = {};
@@ -94,10 +99,18 @@ export function composePrepareStart(hooks: readonly PrepareStart[] | (() => read
       if (r.systemPromptAppend?.trim()) prompts.push(r.systemPromptAppend.trim());
       if (r.launcher) out.launcher = r.launcher;
     }
+    if (extrasOff?.()) {
+      delete out.mcpServers;
+      return out;
+    }
     if (prompts.length > 0) out.systemPromptAppend = prompts.join('\n\n');
     return out;
   };
 }
+
+/** Why bizzi adds nothing to a session: switched off on every machine (`UserPrefs.sessionExtras`) or on this one. */
+export type ExtrasOff = 'everywhere' | 'machine';
+
 
 /** Agent-to-agent fields for a session started by another session (spec §12.1). */
 export interface HelperOptions {

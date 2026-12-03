@@ -78,6 +78,10 @@ export function parseUserPrefsPatch(params: unknown): Partial<UserPrefs> {
     }
     out.preferredProfiles = next;
   }
+  if (r.sessionExtras !== undefined) {
+    if (typeof r.sessionExtras !== 'boolean') throw new BizziError('bad_request', 'prefs.sessionExtras must be a boolean');
+    out.sessionExtras = r.sessionExtras;
+  }
   return out;
 }
 
@@ -130,6 +134,7 @@ export function mergeUserPrefs(current: UserPrefs, patch: Partial<UserPrefs>): U
   if (patch.codeFont !== undefined) next.codeFont = patch.codeFont;
   if (patch.agentProfiles !== undefined) next.agentProfiles = patch.agentProfiles.map((p) => ({ ...p }));
   if (patch.preferredProfiles !== undefined) next.preferredProfiles = { ...patch.preferredProfiles };
+  if (patch.sessionExtras !== undefined) next.sessionExtras = patch.sessionExtras;
   return next;
 }
 
@@ -249,7 +254,7 @@ export class PrefsTable {
 }
 
 /** The core's built-in `themes.*` and `prefs.*` handlers (local mode); a separate connection to `dbPath`. */
-export function themesExtension(dbPath: string): NodeExtension {
+export function themesExtension(dbPath: string): NodeExtension & { prefs(): UserPrefs } {
   let db: DatabaseSync | undefined;
   let table: ThemeTable | undefined;
   let prefs: PrefsTable | undefined;
@@ -262,6 +267,8 @@ export function themesExtension(dbPath: string): NodeExtension {
     return prefs;
   };
   return {
+    /** The stored prefs ({} before start or after stop). */
+    prefs: () => prefs?.get() ?? {},
     methods: {
       'themes.list': () => ({ themes: t().list() }),
       'theme.save': (p: unknown) => ({ theme: t().save(p) }),

@@ -104,9 +104,14 @@ Batched inbox cards, one per finished session ("3 suggested memories, 1 rule"); 
 - When the agent omits it: the user setting decides, default **project**.
 - Optional: a cheap model reclassifies (e.g. absolute paths → machine/workspace; personal style → global) and flags its change in the inbox card.
 
-### 3.3a On/off (a user setting, per machine)
+### 3.3a On/off (user settings: every machine, and per machine)
 
-`KnowledgeSettings.enabled` (default on) switches the whole layer off on a machine: the session-start hook returns nothing (no rules, digest, machine card or bizzi-memory MCP server), and Claude harvest does nothing. The store, the Knowledge page and the methods keep working. Switching back on runs the start-up harvest to catch up. It applies when an agent starts or resumes, since that's when injection happens.
+Two switches turn off everything bizzi adds to agent sessions: the rules, the memory digest, the machine card, and the bizzi-memory and bizzi-agents MCP servers (with their notes). A session gets these only when both switches are on.
+
+- **Every machine:** `UserPrefs.sessionExtras` (default on). It lives with the user's prefs, on the hub when there is one. The hub sends it to each node when the node links and whenever it changes (`prefs.set`, only this key), and the node keeps the last value it got, so the switch holds while the hub is away and reaches machines added later. A node without a hub uses its own prefs.
+- **This machine:** `KnowledgeSettings.enabled` (default on). Off also stops Claude harvest on that machine; switching back on runs the start-up harvest to catch up.
+
+The node core applies both in one place (`composePrepareStart`, which merges the start hooks): while either is off, a session keeps what its agent needs to run (env, a container launcher) and gets no prompt text and no bizzi MCP servers. The store, the Knowledge page and the methods keep working. It applies when an agent starts or resumes, since that's when injection happens.
 
 ### 3.4 Native memory (a user setting, per agent)
 

@@ -920,6 +920,13 @@ export class BizziStore {
     }
   }
 
+  /** Merge a prefs patch on the server (the hub's when connected to one); returns the stored prefs. */
+  async savePrefs(patch: Partial<UserPrefs>): Promise<UserPrefs> {
+    const { prefs } = await this.client.request('prefs.set', { prefs: patch });
+    this.patch({ prefs });
+    return prefs;
+  }
+
   /**
    * Replace one agent's saved profiles (the others are kept) and, when given, which one is preselected
    * (`null` clears it back to Default). Returns the stored prefs.

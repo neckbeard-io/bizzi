@@ -38,6 +38,7 @@ export {
   Sessions,
   TERMINAL_SNAPSHOT_MAX_BYTES,
   composePrepareStart,
+  type ExtrasOff,
   type AgentEnvProvider,
   type CreateExtras,
   type HelperOptions,

@@ -64,9 +64,10 @@ test('services share the knowledge store with the session-start hook', async () 
     assert.match(start.systemPromptAppend ?? '', /Seen by both/);
     assert.ok(start.mcpServers?.['bizzi-memory']);
 
-    // Switched off: nothing injected, no bizzi-memory tools.
+    // Switched off on this machine: the node reads it through `enabled` and drops the additions.
+    assert.equal(runtime.enabled('m_TEST'), true);
     await knowledge.methods['knowledge.settings.set']!({ settings: { enabled: false } }, ctx);
-    assert.deepEqual(await runtime.prepareStart(session, workspace), {});
+    assert.equal(runtime.enabled('m_TEST'), false);
     assert.equal(store('m_TEST'), store('m_TEST'));
     runtime.close();
   } finally {
