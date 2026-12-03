@@ -77,13 +77,18 @@ hub revokes the node's previous key automatically. To revoke a device, use *Devi
 
 ## More machines
 
-- **Agent-only Linux machine:** use the same compose file without the `hub` service. Set
+Machines come in three kinds ([topology.md](../docs/topology.md) §0): **desktop** (the bizzi app),
+**host** (a headless install on the machine as your user) and **container** (the node image, sandboxed).
+This file covers the last two.
+
+- **Agent-only Linux machine (container):** use the same compose file without the `hub` service. Set
   `BIZZI_HUB_URL=wss://bizzi.example.com/ws/node` and `BIZZI_PAIR_CODE=<node code>` in `.env`, then
   `docker compose up -d node`.
-- **A node on the host itself, not in a container** (Linux): for machines whose agents should work on
+- **Host install, not in a container** (Linux): for machines whose agents should work on
   the machine (its compose stacks, logs, crashes, other services) rather than in a sandbox. See
-  [Host node](#host-node-no-container) below.
-- **A Mac or any other non-container install:** `bizzi pair https://bizzi.example.com <node code>` once,
+  [Host install](#host-install-no-container) below.
+- **A Mac:** install the desktop app; it is a machine on its own and can join the hub. For a Mac
+  without the app (or any other non-container install): `bizzi pair https://bizzi.example.com <node code>` once,
   then `bizzi serve` (it connects with the saved credential), or `bizzi serve --connect <url>`.
 - **Container workspaces** ([topology.md](../docs/topology.md) §7): set `BIZZI_DOCKER_HOST=tcp://dind:2376`
   in `.env`, then `docker compose --profile containers up -d`. The `dind` sidecar is the node's own
@@ -120,7 +125,7 @@ hub revokes the node's previous key automatically. To revoke a device, use *Devi
   server, plus `BIZZI_NTFY_TOKEN`). The hub notifies about approval requests, agent questions, and
   turns that ran longer than 20 s. Bursts are debounced per session, and tapping a notification opens
   `BIZZI_PUBLIC_URL/#/s/<session>`.
-- **Web Push (on by default):** browsers turn it on per device under Settings → Devices →
+- **Web Push (on by default):** browsers turn it on per device under Settings → Devices & machines →
   Notifications. The hub keeps its VAPID key in `/data/vapid.json`; set `BIZZI_VAPID_SUBJECT`
   (`mailto:you@example.com`) for Safari, or `BIZZI_WEBPUSH=0` to turn it off.
 - No published ports. It sits on the `proxy` network (for the reverse proxy) and on `internal` (for the
@@ -137,11 +142,11 @@ hub revokes the node's previous key automatically. To revoke a device, use *Devi
   append to that header (nginx: `$proxy_add_x_forwarded_for`) and the hub should share a network only
   with the proxy and its node.
 
-## Host node (no container)
+## Host install (no container)
 
 The node container keeps agents away from the host: they see only `/workspaces`, their own home, and no
 Docker socket. Sometimes that's the opposite of what you want, e.g. "why did sonarr crash", "add a
-service to docker-compose.yaml", "free up disk space". A host node runs agents directly on the machine as
+service to docker-compose.yaml", "free up disk space". A host install runs agents directly on the machine as
 your user, with your files, your tools and logins (`~/.local/bin/claude` and friends), and your Docker:
 
 ```sh
@@ -160,7 +165,7 @@ curl -fsSL https://raw.githubusercontent.com/neckbeard-io/bizzi/main/scripts/ins
 - Logs: `journalctl --user -u bizzi-node -f`.
 - **There is no sandbox.** Agents can do anything your user can, and with the `docker` group that is
   root-equivalent. Keep approvals on for sessions there, and pick which machine a session runs on on
-  purpose. A machine can run both: a host node for admin work and the node container for untrusted
+  purpose. A machine can run both: a host install for admin work and the node container for untrusted
   work, under different names.
 
 ## The node container

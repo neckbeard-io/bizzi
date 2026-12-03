@@ -1,4 +1,4 @@
-import type { KeepAwakeState, SessionStatus, Usage } from '@bizzi/protocol';
+import type { KeepAwakeState, MachineInfo, SessionStatus, Usage } from '@bizzi/protocol';
 
 export function formatTokens(n: number | undefined): string {
   if (n === undefined || !Number.isFinite(n)) return '–';
@@ -155,6 +155,24 @@ export function errorInfo(e: unknown): { message: string; code: string | null; o
   const code = typeof e === 'object' && e !== null && typeof (e as { code?: unknown }).code === 'string' ? (e as { code: string }).code : null;
   const message = e instanceof Error ? e.message : typeof e === 'object' && e !== null && typeof (e as { message?: unknown }).message === 'string' ? (e as { message: string }).message : String(e);
   return { message, code, offline: code === 'machine_offline' };
+}
+
+/**
+ * How bizzi runs on a machine (topology.md §0), as a short label and a one-line explanation. Older nodes
+ * don't report it: a container flag still says container, anything else is unknown (null).
+ */
+export function machineKind(m: Pick<MachineInfo, 'install' | 'container'>): { label: string; hint: string } | null {
+  const install = m.install ?? (m.container ? 'container' : undefined);
+  switch (install) {
+    case 'desktop':
+      return { label: 'desktop', hint: 'The bizzi app: agents run as you on this computer, which also has its own window.' };
+    case 'host':
+      return { label: 'host', hint: 'Headless install: agents run directly on the machine as your user, with its files, tools and Docker.' };
+    case 'container':
+      return { label: 'container', hint: "Runs in a container: agents are sandboxed, with the container's own home and tools, not the host's." };
+    default:
+      return null;
+  }
 }
 
 /** "online", "last seen 5 min ago", or "offline". */

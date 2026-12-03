@@ -332,6 +332,8 @@ export interface HelperMachine {
   headful: boolean;
   /** The node runs in a container: its agents use the container's home and tools, not the host's. */
   container?: boolean;
+  /** How bizzi runs there: desktop app, host install or container (MachineInfo.install). */
+  install?: MachineInfo['install'];
   tags: string[];
   description?: string;
   lastSeenAt?: string;
@@ -573,6 +575,7 @@ export class Orchestrator {
       os: m.os,
       headful: m.headful,
       ...(m.container ? { container: true } : {}),
+      ...(m.install ? { install: m.install } : {}),
       tags: [...(m.tags ?? [])],
       ...(m.description ? { description: m.description } : {}),
       ...(m.lastSeenAt && !isSelf ? { lastSeenAt: m.lastSeenAt } : {}),

@@ -232,6 +232,8 @@ export class CoreManager {
     try {
       const env: NodeJS.ProcessEnv = { ...process.env, ...launch.env };
       if (!launch.env?.['ELECTRON_RUN_AS_NODE']) delete env['ELECTRON_RUN_AS_NODE'];
+      // The machine shows as a desktop app on the hub (MachineInfo.install).
+      env['BIZZI_INSTALL'] = 'desktop';
       child = spawn(launch.command, args, {
         stdio: ['ignore', 'pipe', errFd],
         env,

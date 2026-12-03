@@ -8,7 +8,7 @@
 #   macOS  bizzi.app in /Applications (or ~/Applications when /Applications isn't writable)
 #   Linux  the AppImage in ~/.local/share/bizzi, `bizzi` in ~/.local/bin, and a launcher entry
 #
-# With --node (Linux), a headless node instead: no app or window, agents run directly on this machine
+# With --node (Linux), a host install instead: no app or window, agents run directly on this machine
 # as you, with your files, tools, logins and Docker. The core and its Node runtime come out of the same
 # AppImage into ~/.local/share/bizzi-node, `bizzi-node` goes in ~/.local/bin, and a systemd user
 # service (bizzi-node.service) keeps it running. Re-run it to update.
@@ -19,9 +19,9 @@
 #   --dir <path>    install somewhere else (macOS: the folder holding bizzi.app)
 #   --no-launch     don't open bizzi afterwards
 #   --uninstall     remove the app; your data in ~/.bizzi stays
-#   --node          Linux: install a headless node that runs agents on this machine (no app)
+#   --node          Linux: host install, agents run directly on this machine (no app)
 #   --hub <url>     with --node: pair with this hub (https://bizzi.example.com)
-#   --code <code>   with --node: the node pairing code (Machines › Add a machine, or `bizzi hub code --kind node`)
+#   --code <code>   with --node: the node pairing code (Settings → Devices & machines → Pair new machine, or `bizzi hub code --kind node`)
 #   --name <name>   with --node: the machine name on the hub (default: hostname)
 #   --no-start      with --node: install, but don't enable or start the service
 #   -h, --help      show this help
@@ -72,10 +72,10 @@ ${BOLD}Options${NC}
   --dir <path>    install somewhere else (macOS: the folder holding bizzi.app)
   --no-launch     don't open bizzi afterwards
   --uninstall     remove the app; your data in ~/.bizzi stays
-                  (with --node: remove the headless node and its service)
+                  (with --node: remove the host install and its service)
   -h, --help      show this help
 
-${BOLD}Headless node${NC} (Linux): agents run directly on this machine as you, not in a container
+${BOLD}Host install${NC} (Linux, headless): agents run directly on this machine as you, not in a container
   --node          install the node and a systemd user service instead of the app
   --hub <url>     pair with this hub, e.g. https://bizzi.example.com
   --code <code>   the node pairing code
@@ -265,7 +265,7 @@ EOF
   fi
 }
 
-# ── Headless node (Linux) ─────────────────────────────────────────────
+# ── Host install (Linux, headless) ─────────────────────────────────────────────
 #
 # The node runs as you on the host, not in a container: agents see your files, your tools (whatever
 # your PATH has now), your logins and your Docker. That's the point (manage the machine itself:
@@ -289,7 +289,7 @@ unpack_node() {
     || die "Couldn't unpack ${appimage##*/}."
   local res="${work}/squashfs-root/resources"
   [ -x "${res}/node/bin/node" ] && [ -f "${res}/core/apps/cli/src/main.ts" ] \
-    || die "${appimage##*/} has no bundled core; it's older than the headless node install."
+    || die "${appimage##*/} has no bundled core; it's older than the host install."
   rm -rf "$dest"
   mkdir -p "$dest"
   mv "${res}/core" "${res}/node" "$dest/"
@@ -300,7 +300,7 @@ unpack_node() {
 write_node_wrapper() {
   cat > "${LINUX_BIN}/bizzi-node.new" <<'EOF'
 #!/bin/sh
-# bizzi headless node (install.sh --node): serve, pair, status, version.
+# bizzi host install (install.sh --node): serve, pair, status, version.
 d="${HOME}/.local/share/bizzi-node/current"
 cli="$d/core/apps/cli/src"
 if [ -f "$cli/workspaces-hook.ts" ] && [ ! -e "$d/core/node_modules/@bizzi" ]; then
@@ -348,7 +348,7 @@ install_node_linux() {
   local dest="${NODE_DIR}/versions/${version}"
   mkdir -p "$NODE_DIR/versions" "$LINUX_BIN"
 
-  info "Installing the headless node to ${BOLD}${dest}${NC}"
+  info "Installing bizzi (host install) to ${BOLD}${dest}${NC}"
   unpack_node "$appimage" "${dest}.new"
   rm -rf "$dest"
   mv "${dest}.new" "$dest"
@@ -408,7 +408,7 @@ install_node_linux() {
 }
 
 uninstall_node() {
-  info "Removing the headless bizzi node"
+  info "Removing the bizzi host install"
   if have_user_systemd; then
     systemctl --user disable --now bizzi-node >/dev/null 2>&1 || true
   fi

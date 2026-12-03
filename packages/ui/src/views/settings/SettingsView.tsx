@@ -26,7 +26,7 @@ export function SettingsView(props: { section: SettingsSection }): ReactNode {
     { value: 'knowledge', label: 'Knowledge' },
     { value: 'permissions', label: 'Permissions' },
   ];
-  if (hub) items.push({ value: 'devices', label: 'Devices' });
+  if (hub) items.push({ value: 'devices', label: 'Devices & machines' });
   // The desktop app updates itself; browsers and phones get new UI from the server they talk to.
   const updates = updateBridge() !== undefined;
   if (updates) items.push({ value: 'updates', label: 'Updates' });

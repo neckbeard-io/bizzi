@@ -20,6 +20,13 @@ export type SessionStatus =
 
 export type MachineRole = 'node' | 'hub';
 
+/**
+ * How bizzi runs on a machine (topology.md §0): `desktop`, the bizzi app (agents run as you, with a window);
+ * `host`, a headless install on the machine as your user (`install.sh --node`, `bizzi serve`); `container`,
+ * the node image, sandboxed from the host.
+ */
+export type MachineInstall = 'desktop' | 'host' | 'container';
+
 export interface MachineInfo {
   id: string;
   name: string;
@@ -33,6 +40,8 @@ export interface MachineInfo {
    * inside it, in the container's own home, never the host's. Absent from nodes that predate it.
    */
   container?: boolean;
+  /** How bizzi runs here (desktop app, host install, container). Absent from nodes that predate it. */
+  install?: MachineInstall;
   alwaysOn: boolean;
   /** User-set labels (`gui`, `prod-access`, …); see `isMachineTag`. Set with `machine.set`. */
   tags: string[];

@@ -82,7 +82,7 @@ export {
   type WaitUntil,
 } from './orchestration.ts';
 export { addTurn, budgetReached, parseBudget, type Spent } from './budget.ts';
-export { buildMachineInfo, detectContainer, detectHeadful } from './machine.ts';
+export { buildMachineInfo, detectContainer, detectHeadful, detectInstall } from './machine.ts';
 export { normalizeRemoteUrl, parseBranchLine, parsePorcelainZ } from './git.ts';
 // ---- cross-machine work (spec §5.4, §12.4, topology.md §6)
 export { HUB_REQUEST_TIMEOUT_MS, HubPort, type HubPortState, type HubTransport } from './hub-port.ts';

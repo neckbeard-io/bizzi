@@ -13,7 +13,7 @@ import { PresenceDot } from '../components/MachineSwitcher.tsx';
 import { Page, PageHeader, SectionTitle } from '../components/layout.tsx';
 import { Badge, Button, Card, CopyButton, Empty, ErrorText, Field, Input, Spinner, Textarea, cx } from '../components/ui.tsx';
 import { WidgetRow } from '../components/Widget.tsx';
-import { keepAwakeSummary, machinePresence } from '../lib/format.ts';
+import { keepAwakeSummary, machineKind, machinePresence } from '../lib/format.ts';
 import { parseTags } from '../lib/knowledge.ts';
 import { LABEL_COLOR_NAME } from '../lib/labels.ts';
 import { agentActions, hasUpdate } from '../lib/provision.ts';
@@ -67,7 +67,7 @@ export function MachineView(props: { machineId?: string }): ReactNode {
         <PageHeader
           title={name}
           style={stripeStyle(machine?.color)}
-          subtitle={machine ? `${machine.hostname} · bizzi ${machine.bizziVersion}${serverVersion && !hub ? ` · server ${serverVersion}` : ''}` : undefined}
+          subtitle={machine ? `${machine.hostname} · bizzi ${machine.bizziVersion}${serverVersion && !hub && serverVersion !== machine.bizziVersion ? ` · core ${serverVersion}` : ''}` : undefined}
           back={() => navigate({ name: 'machines' })}
           actions={
             <>
@@ -230,6 +230,7 @@ function Fact(props: { label: string; children: ReactNode }): ReactNode {
 function MachineCard(props: { machine: MachineInfo; online: boolean }): ReactNode {
   const m = props.machine;
   const awake = m.online && m.keepAwake?.active ? keepAwakeSummary(m.keepAwake) : undefined;
+  const kind = machineKind(m);
   return (
     <Card className="p-4">
       <div className="mb-3 flex items-center gap-2">
@@ -243,11 +244,11 @@ function MachineCard(props: { machine: MachineInfo; online: boolean }): ReactNod
       </div>
       <div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
         <Fact label="Host">{m.hostname}</Fact>
+        <Fact label="Runs as">{kind ? <span title={kind.hint}>{kind.label}</span> : 'unknown'}</Fact>
         <Fact label="Platform">
           {m.os} / {m.arch}
-          {m.container ? ' · container' : ''}
         </Fact>
-        <Fact label="Display">{m.headful ? 'headful (GUI)' : 'headless'}</Fact>
+        <Fact label="Display">{m.headful ? 'GUI' : 'no GUI'}</Fact>
         <Fact label="Power">
           {awake ? (
             <span className="inline-flex items-center gap-1" title={`${awake}. Change it under Machine settings · keep awake.`}>
@@ -260,7 +261,7 @@ function MachineCard(props: { machine: MachineInfo; online: boolean }): ReactNod
             'may sleep'
           )}
         </Fact>
-        <Fact label="Roles">{m.roles.join(', ')}</Fact>
+        {m.roles.includes('hub') ? <Fact label="Hub">this machine is the hub</Fact> : null}
         <Fact label="Version">{m.bizziVersion}</Fact>
       </div>
       <MachinePurpose machine={m} online={props.online} />
@@ -268,7 +269,7 @@ function MachineCard(props: { machine: MachineInfo; online: boolean }): ReactNod
   );
 }
 
-/** Agents on a containerized node live in the container, so the host's installs don't count. */
+/** Agents on a container machine live in the container, so the host's installs don't count. */
 function ContainerHint(props: { name: string }): ReactNode {
   return (
     <p className="mb-3 flex items-start gap-2 rounded-lg border border-border bg-panel px-3 py-2 text-sm text-muted">
@@ -276,7 +277,7 @@ function ContainerHint(props: { name: string }): ReactNode {
       <span>
         {props.name} runs bizzi inside a container. Agents are found, installed and signed in there, in the container's own home folder,
         so tools installed on the host don't show up here. Install and sign in from these cards even if the host already has them. For agents
-        that should work on the host itself (its Docker, logs and files), run a host node there too: <code className="font-mono text-xs">install.sh --node</code>.
+        that should work on the host itself (its Docker, logs and files), add a host install there too: <code className="font-mono text-xs">install.sh --node</code>.
       </span>
     </p>
   );
