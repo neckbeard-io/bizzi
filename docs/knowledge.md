@@ -104,6 +104,10 @@ Batched inbox cards, one per finished session ("3 suggested memories, 1 rule"); 
 - When the agent omits it: the user setting decides, default **project**.
 - Optional: a cheap model reclassifies (e.g. absolute paths → machine/workspace; personal style → global) and flags its change in the inbox card.
 
+### 3.3a On/off (a user setting, per machine)
+
+`KnowledgeSettings.enabled` (default on) switches the whole layer off on a machine: the session-start hook returns nothing (no rules, digest, machine card or bizzi-memory MCP server), and Claude harvest does nothing. The store, the Knowledge page and the methods keep working. Switching back on runs the start-up harvest to catch up. It applies when an agent starts or resumes, since that's when injection happens.
+
 ### 3.4 Native memory (a user setting, per agent)
 
 Native stores are per agent and per machine, so sharing between Claude and Codex in the same workspace requires bizzi to sit in the middle:

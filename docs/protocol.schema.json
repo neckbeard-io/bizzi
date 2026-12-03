@@ -3713,6 +3713,10 @@
     "KnowledgeSettings": {
       "type": "object",
       "properties": {
+        "enabled": {
+          "description": "The whole rules and memory layer on this machine. Off: sessions get no rules, memory digest, machine card or bizzi-memory tools, and native memory isn't harvested. Absent (older nodes) means on.",
+          "type": "boolean"
+        },
         "preset": {
           "$ref": "#/$defs/KnowledgePreset"
         },
@@ -10000,6 +10004,10 @@
             "settings": {
               "type": "object",
               "properties": {
+                "enabled": {
+                  "description": "The whole rules and memory layer on this machine. Off: sessions get no rules, memory digest, machine card or bizzi-memory tools, and native memory isn't harvested. Absent (older nodes) means on.",
+                  "type": "boolean"
+                },
                 "preset": {
                   "$ref": "#/$defs/KnowledgePreset"
                 },

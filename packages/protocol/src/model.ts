@@ -802,6 +802,11 @@ export interface KnowledgeItemInfo {
 export type KnowledgePreset = 'trusting' | 'balanced' | 'strict';
 
 export interface KnowledgeSettings {
+  /**
+   * The whole rules and memory layer on this machine. Off: sessions get no rules, memory digest,
+   * machine card or bizzi-memory tools, and native memory isn't harvested. Absent (older nodes) means on.
+   */
+  enabled?: boolean;
   preset: KnowledgePreset;
   /** Scope used when an agent writes without naming one. */
   defaultAgentScope: KnowledgeScopeLevel;
