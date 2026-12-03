@@ -745,6 +745,7 @@ class Node implements BizziNode {
         return { sessions: s.list(optString(p, 'workspaceId'), spawnedBy !== undefined ? { spawnedBy } : {}) };
       },
       'session.get': (p) => s.get(reqString(p, 'sessionId')),
+      'session.context': (p) => s.context(reqString(p, 'sessionId')),
       'session.create': async (p) => {
         const params: MethodParams<'session.create'> = {
           workspaceId: reqString(p, 'workspaceId'),

@@ -33,6 +33,9 @@ import {
   type SessionContext,
   type SessionEventMap,
   type SessionInfo,
+  type InjectionPart,
+  type SessionInjection,
+  type ContextUsage,
   type SessionMode,
   type SessionStatus,
   type StartSessionOptions,
@@ -62,7 +65,12 @@ import {
 } from './titles.ts';
 import type { Workspaces } from './workspaces.ts';
 
-export type PrepareStartResult = Partial<Pick<StartSessionOptions, 'env' | 'mcpServers' | 'systemPromptAppend' | 'launcher'>>;
+export type PrepareStartResult = Partial<Pick<StartSessionOptions, 'env' | 'mcpServers' | 'systemPromptAppend' | 'launcher'>> & {
+  /** What the hook added and how big it is, for `session.context` (not sent to the agent). */
+  report?: InjectionPart[];
+  /** Set by the composer: bizzi's additions were switched off, so the session got none. */
+  extrasOff?: ExtrasOff;
+};
 
 /** What bizzi knows about why an agent process is starting. */
 export interface StartHints {
@@ -91,6 +99,7 @@ export function composePrepareStart(
     const list = typeof hooks === 'function' ? hooks() : hooks;
     const out: PrepareStartResult = {};
     const prompts: string[] = [];
+    const report: InjectionPart[] = [];
     for (const hook of list) {
       const r = await hook({ ...session }, workspace, hints ? { ...hints } : undefined);
       if (!r) continue;
@@ -98,12 +107,16 @@ export function composePrepareStart(
       if (r.mcpServers) out.mcpServers = { ...out.mcpServers, ...r.mcpServers };
       if (r.systemPromptAppend?.trim()) prompts.push(r.systemPromptAppend.trim());
       if (r.launcher) out.launcher = r.launcher;
+      if (r.report) report.push(...r.report);
     }
-    if (extrasOff?.()) {
+    const off = extrasOff?.();
+    if (off) {
       delete out.mcpServers;
+      out.extrasOff = off;
       return out;
     }
     if (prompts.length > 0) out.systemPromptAppend = prompts.join('\n\n');
+    if (report.length > 0) out.report = report;
     return out;
   };
 }
@@ -276,6 +289,8 @@ interface Runtime {
   lastReply?: string;
   /** `session.create` `promptHint`, for PrepareStart (not persisted). */
   promptHint?: string;
+  /** What bizzi added when the agent last started (`session.context`; not persisted). */
+  injection?: SessionInjection;
   adapter?: AgentAdapter;
   handle?: AdapterSession;
   starting?: Promise<AdapterSession>;
@@ -633,6 +648,24 @@ export class Sessions {
   }
 
   // --- agent processes and restarts (updates.md §2–§5) ------------------------------------------------
+
+  /**
+   * `session.context`: the running agent's context breakdown with details, and what bizzi added when it
+   * last started. The agent is asked only while it runs; it never starts one.
+   */
+  async context(id: string): Promise<{ usage?: ContextUsage; injection?: SessionInjection }> {
+    const rt = this.#get(id);
+    const out: { usage?: ContextUsage; injection?: SessionInjection } = {};
+    if (rt.injection) out.injection = rt.injection;
+    if (rt.handle?.contextDetails && !rt.deleted) {
+      const usage = await rt.handle.contextDetails().catch((err: unknown) => {
+        this.#d.logger.log('debug', 'contextDetails failed', { sessionId: id, err: String(err) });
+        return undefined;
+      });
+      if (usage) out.usage = usage;
+    }
+    return out;
+  }
 
   /** The running agent process: version and real executable path recorded at spawn. */
   agentProcess(id: string): AgentProcessInfo {
@@ -1543,7 +1576,8 @@ export class Sessions {
       }
       const ws = this.#d.workspaces.get(rt.info.workspaceId);
       this.#d.workspaces.assertPresent(ws);
-      const extra = this.#d.prepareStart ? await this.#d.prepareStart({ ...rt.info }, ws, hintsFor(o.prompt || rt.promptHint)) : {};
+      const { report, extrasOff, ...extra } = this.#d.prepareStart ? await this.#d.prepareStart({ ...rt.info }, ws, hintsFor(o.prompt || rt.promptHint)) : ({} as PrepareStartResult);
+      rt.injection = { at: new Date().toISOString(), ...(extrasOff ? { off: extrasOff } : {}), parts: report ?? [] };
       const agentEnv = this.#d.agentEnv ? await this.#d.agentEnv(rt.info.agent) : {};
       const opts: StartSessionOptions = { ...extra, sessionId, mode: rt.info.mode, cwd: ws.path };
       const env = { ...extra.env, ...agentEnv };

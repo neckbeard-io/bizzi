@@ -1,5 +1,5 @@
 import { NO_CAPABILITIES } from '@bizzi/protocol';
-import type { AccountUsage, AgentCapabilities, AgentListing, ContextUsage, MachineInfo, SessionInfo, WidgetValue, WorkspaceInfo } from '@bizzi/protocol';
+import type { AccountUsage, AgentCapabilities, AgentListing, ContextDetail, ContextUsage, MachineInfo, SessionInfo, SessionInjection, WidgetValue, WorkspaceInfo } from '@bizzi/protocol';
 
 export const MACHINE: MachineInfo = {
   id: 'm_laptop',
@@ -632,6 +632,78 @@ export const DEMO_CONTEXT: ContextUsage = {
     { id: 'messages', label: 'Messages', tokens: 91_700, kind: 'used' },
     { id: 'buffer', label: 'Autocompact buffer', tokens: 40_000, kind: 'buffer' },
     { id: 'free', label: 'Free space', tokens: 18_000, kind: 'free' },
+  ],
+};
+
+/** `session.context` in the mock: DEMO_CONTEXT with each row's details, as Claude reports them. */
+export const DEMO_CONTEXT_DETAILED: ContextUsage = {
+  ...DEMO_CONTEXT,
+  categories: DEMO_CONTEXT.categories!.map((c) => {
+    const details: Record<string, ContextDetail[]> = {
+      tools: [
+        { label: 'Bash', tokens: 4_100 },
+        { label: 'Agent', tokens: 3_200 },
+        { label: 'Edit', tokens: 1_900 },
+        { label: 'Read', tokens: 1_700 },
+      ],
+      mcp: [
+        { label: 'claude_ai_Gmail', tokens: 12_400, note: '28 tools' },
+        { label: 'playwright', tokens: 8_100, note: '25 tools' },
+        { label: 'mcp-arr', tokens: 5_800, note: '61 tools' },
+      ],
+      bizzi: [
+        { label: 'Added to the system prompt', tokens: 1_500, note: 'estimated' },
+        { label: 'bizzi-memory', tokens: 1_600, note: 'server instructions' },
+        { label: 'bizzi-agents', tokens: 1_200, note: 'server instructions' },
+      ],
+      memory: [
+        { label: '~/repo/app/AGENTS.md', tokens: 1_700, note: 'Project' },
+        { label: '~/.claude/CLAUDE.md', tokens: 700, note: 'User' },
+      ],
+    };
+    return details[c.id] ? { ...c, details: details[c.id] } : c;
+  }),
+};
+
+/** What bizzi added at the last start, for the mock's `session.context`. */
+export const DEMO_INJECTION: SessionInjection = {
+  at: new Date(Date.now() - 40 * 60_000).toISOString(),
+  parts: [
+    { kind: 'prompt', label: 'Machine card', tokens: 60 },
+    {
+      kind: 'prompt',
+      label: 'Rules (2)',
+      tokens: 310,
+      items: [
+        { label: 'Use pnpm, never npm', tokens: 40, id: 'k_rule1' },
+        { label: 'Every change goes through a PR against dev', tokens: 190, id: 'k_rule2' },
+      ],
+    },
+    {
+      kind: 'prompt',
+      label: 'Memory digest (3)',
+      tokens: 420,
+      items: [
+        { label: 'Staging DB is on server-a:5433', tokens: 90, id: 'k_mem1' },
+        { label: 'Flaky e2e test on macOS runners', tokens: 140, id: 'k_mem2' },
+        { label: 'Release checklist', tokens: 150, id: 'k_mem3' },
+      ],
+      note: "4 more memories didn't fit (about 1200 tokens, 15 at most); agents find them with memory_search",
+    },
+    { kind: 'mcp-instructions', label: 'bizzi-memory server instructions', server: 'bizzi-memory', tokens: 700 },
+    {
+      kind: 'mcp-tools',
+      label: 'bizzi-memory tool definitions (13)',
+      server: 'bizzi-memory',
+      tokens: 5_500,
+      items: [
+        { label: 'memory_add', tokens: 990 },
+        { label: 'rule_add', tokens: 920 },
+        { label: 'knowledge_update', tokens: 680 },
+      ],
+    },
+    { kind: 'mcp-instructions', label: 'bizzi-agents server instructions', server: 'bizzi-agents', tokens: 640 },
+    { kind: 'mcp-tools', label: 'bizzi-agents tool definitions (12)', server: 'bizzi-agents', tokens: 4_300 },
   ],
 };
 

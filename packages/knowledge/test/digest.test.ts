@@ -10,9 +10,10 @@ import {
   buildKnowledgeDigest,
   buildSystemPromptAppend,
   knowledgeForSession,
+  knowledgeToolsPart,
   mcpServerSpec,
 } from '../src/index.ts';
-import type { KnowledgeStore, NewKnowledgeItem } from '../src/index.ts';
+import type { KnowledgeStore, MachineCardFacts, NewKnowledgeItem } from '../src/index.ts';
 import { CTX, M1, P1, W1, memStore } from './helpers.ts';
 
 function put(store: KnowledgeStore, over: Partial<NewKnowledgeItem> & Pick<NewKnowledgeItem, 'title'>) {
@@ -159,4 +160,43 @@ test("with the session's prompt, memories from scopes wider than the project nee
   assert.deepEqual(titles('how do I test this in chrome without breaking it'), ['Chrome must stay untouched', 'Release asset names']);
   // Only common words: treated as no prompt (they'd match everything).
   assert.deepEqual(titles('how do we make this'), ['Chrome must stay untouched', 'Release asset names', 'Sonos amp drops out']);
+});
+
+test('the digest reports its parts: machine card, each rule, each memory, what did not fit, the MCP instructions', () => {
+  const { store } = memStore();
+  const rule = put(store, { type: 'rule', kind: undefined, title: 'Use pnpm', scope: { level: 'global' }, body: 'Not npm.' });
+  const mem = put(store, { title: 'Staging DB', body: 'On server-a:5433.' });
+  for (let i = 0; i < 3; i++) put(store, { title: `Filler ${i}`, body: 'x'.repeat(200) });
+  const machine: MachineCardFacts = { name: 'mac', os: 'darwin', arch: 'arm64', headful: true, alwaysOn: false, tags: [] };
+  const d = buildKnowledgeDigest({ ...CTX, agent: 'codex' }, { store, machine, maxMemories: 2 });
+  const labels = d.parts.map((p) => p.label);
+  assert.deepEqual(labels, ['Machine card', 'Rules (1)', 'Memory digest (2)', 'Note about the bizzi-memory tools']);
+  const rules = d.parts[1]!;
+  assert.deepEqual(rules.items?.map((i) => [i.label, i.id]), [['Use pnpm', rule.id]]);
+  const digest = d.parts[2]!;
+  assert.equal(digest.tokens, d.memoryTokens);
+  assert.equal(digest.items?.length, 2);
+  assert.ok(digest.items?.every((i) => i.id && i.tokens > 0));
+  assert.ok(store.get(mem.id));
+  assert.match(digest.note ?? '', /^2 more memories didn't fit/);
+  // Every part's text is in the prompt, so the parts add up to about the whole append.
+  const sum = d.parts.reduce((n, p) => n + p.tokens, 0);
+  assert.ok(sum <= d.approxTokens && sum > d.approxTokens * 0.9, `${sum} vs ${d.approxTokens}`);
+
+  const opts = knowledgeForSession({ ...CTX, agent: 'claude' }, { store, dbPath: '/data/k.db' });
+  const instr = opts.report.find((p) => p.kind === 'mcp-instructions');
+  assert.equal(instr?.server, MCP_SERVER_NAME);
+  assert.ok((instr?.tokens ?? 0) > 100);
+  // Claude gets the server's instructions instead of the note.
+  assert.ok(!opts.report.some((p) => p.label === 'Note about the bizzi-memory tools'));
+});
+
+test('knowledgeToolsPart measures the tool definitions the session gets', async () => {
+  const { store } = memStore();
+  const part = await knowledgeToolsPart(store, CTX);
+  assert.equal(part.kind, 'mcp-tools');
+  assert.ok((part.items?.length ?? 0) >= 10);
+  assert.ok(part.items?.some((i) => i.label === 'memory_add'));
+  assert.equal(part.tokens, part.items!.reduce((n, i) => n + i.tokens, 0));
+  assert.equal(await knowledgeToolsPart(store, CTX), part, 'cached');
 });

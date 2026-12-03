@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { BizziError, newId, sameMcpServers } from '@bizzi/protocol';
 import type {
+  ContextUsage,
   AccountUsage,
   AdapterSession,
   ApprovalDecision,
@@ -243,6 +244,17 @@ export class ClaudeSession implements AdapterSession {
     if (!steerId) return;
     this.#steers.delete(uuid);
     this.#emit({ type: 'turn.steer.delivered', data: { steerId } });
+  }
+
+  /**
+   * The context breakdown with per-row details, like `/context` (`session.context`). Counted with the
+   * token-count API ('full', no model turn); falls back to the cheaper estimate if that fails.
+   */
+  async contextDetails(): Promise<ContextUsage | undefined> {
+    const q = this.#q;
+    if (!q?.getContextUsage) return undefined;
+    const r = await q.getContextUsage({ detail: 'full' }).catch(() => q.getContextUsage!({ detail: 'summary' }));
+    return r ? contextFromSdk(r, this.#cfg.injection, { details: true }) : undefined;
   }
 
   async interrupt(): Promise<void> {

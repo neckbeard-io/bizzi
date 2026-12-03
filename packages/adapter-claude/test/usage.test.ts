@@ -299,3 +299,53 @@ test('readPlanUsage tolerates a missing or throwing method', async () => {
     undefined,
   );
 });
+
+test('contextFromSdk with details: what each row is made of, bizzi kept apart; the summary has none', () => {
+  const r = ctxResponse({
+    categories: [
+      { id: 'system_prompt', name: 'System prompt', tokens: 3000, color: 'x', kind: 'used' },
+      { id: 'system_tools', name: 'System tools', tokens: 12000, color: 'x', kind: 'used' },
+      { id: 'mcp_tools', name: 'MCP tools', tokens: 4200, color: 'x', kind: 'used' },
+      { id: 'mcp_tools_deferred', name: 'MCP tools (deferred)', tokens: 900, color: 'x', kind: 'deferred' },
+      { id: 'mcp_instructions', name: 'MCP server instructions', tokens: 900, color: 'x', kind: 'used' },
+      { id: 'memory_files', name: 'Memory files', tokens: 2000, color: 'x', kind: 'used' },
+      { id: 'free_space', name: 'Free space', tokens: 100000, color: 'x', kind: 'free' },
+    ],
+    memoryFiles: [
+      { path: '/r/AGENTS.md', type: 'Project', tokens: 1500 },
+      { path: '/h/.claude/CLAUDE.md', type: 'User', tokens: 500 },
+    ],
+    mcpTools: [
+      { name: 'mcp__bizzi-memory__memory_add', serverName: 'bizzi-memory', tokens: 1200 },
+      { name: 'mcp__bizzi-memory__rule_add', serverName: 'bizzi-memory', tokens: 900, isLoaded: false },
+      { name: 'mcp__linear__create_issue', serverName: 'linear', tokens: 2000 },
+      { name: 'mcp__linear__list', serverName: 'linear', tokens: 1000 },
+    ],
+    mcpInstructions: [
+      { serverName: 'bizzi-memory', tokens: 700 },
+      { serverName: 'linear', tokens: 200 },
+    ],
+    systemTools: [
+      { name: 'Bash', tokens: 7000 },
+      { name: 'Read', tokens: 5000 },
+    ],
+  });
+  const inj = { systemPromptAppend: 'x'.repeat(400), mcpServers: ['bizzi-memory'] };
+  const ctx = contextFromSdk(r, inj, { details: true })!;
+  const row = (id: string) => ctx.categories!.find((c) => c.id === id);
+  assert.deepEqual(row('memory_files')?.details, [
+    { label: '/r/AGENTS.md', tokens: 1500, note: 'Project' },
+    { label: '/h/.claude/CLAUDE.md', tokens: 500, note: 'User' },
+  ]);
+  assert.deepEqual(row('mcp_tools')?.details, [{ label: 'linear', tokens: 3000, note: '2 tools' }]);
+  assert.deepEqual(row('mcp_instructions')?.details, [{ label: 'linear', tokens: 200 }]);
+  assert.deepEqual(row('system_tools')?.details?.map((d) => d.label), ['Bash', 'Read']);
+  assert.deepEqual(row('bizzi')?.details, [
+    { label: 'bizzi-memory', tokens: 1200, note: '1 tool' },
+    { label: 'bizzi-memory', tokens: 700, note: 'server instructions' },
+    { label: 'Added to the system prompt', tokens: 100, note: 'estimated' },
+  ]);
+  assert.deepEqual(row('bizzi_deferred')?.details, [{ label: 'bizzi-memory', tokens: 900, note: '1 tool, loaded when used' }]);
+  // The summary kept in context.updated stays small.
+  assert.ok(contextFromSdk(r, inj)!.categories!.every((c) => c.details === undefined));
+});

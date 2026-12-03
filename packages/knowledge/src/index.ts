@@ -83,6 +83,7 @@ export { LIST_BODY_CHARS, registerBrowseTools } from './mcp-browse.ts';
 export { HISTORY_TOKEN_ENV, HISTORY_URL_ENV, historySourceFromEnv, httpHistorySource, registerHistoryTools } from './history.ts';
 export type { HistorySearchArgs, HistorySource } from './history.ts';
 export { MCP_SERVER_VERSION, createKnowledgeMcpServer, parseServerConfig, serverInstructions } from './mcp-tools.ts';
+export { knowledgeToolsPart, toolDefinitionTokens } from './measure.ts';
 export type { KnowledgeMcpOptions, McpServerConfig } from './mcp-tools.ts';
 export {
   CLAUDE_HARVEST_TAG,

@@ -910,6 +910,11 @@ export class BizziStore {
     return models;
   }
 
+  /** `session.context`: the agent's breakdown with details and what bizzi added at the last start. */
+  async sessionContext(sessionId: string): Promise<MethodResult<'session.context'>> {
+    return this.client.request('session.context', { sessionId });
+  }
+
   /** User-wide prefs; an older server without `prefs.*` leaves them null. */
   async loadPrefs(): Promise<void> {
     try {

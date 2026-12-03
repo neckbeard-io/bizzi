@@ -564,6 +564,42 @@ export interface ContextCategory {
   label: string;
   tokens: number;
   kind: 'used' | 'free' | 'buffer' | 'deferred';
+  /** What the row is made of (files, MCP servers, tools, prompt sections), largest first; only from `session.context`. */
+  details?: ContextDetail[];
+}
+
+/** One entry of a context row: a memory file, an MCP server's tools, a skill, a prompt section. */
+export interface ContextDetail {
+  label: string;
+  tokens: number;
+  /** E.g. "12 tools", "deferred: loaded when used", the file's kind. */
+  note?: string;
+}
+
+/**
+ * One thing bizzi added when the session's agent last started (`session.context`). Tokens are estimates
+ * (about 4 characters each), from the text and tool definitions bizzi sent.
+ */
+export interface InjectionPart {
+  /** 'prompt': text appended to the system prompt; 'mcp-instructions' / 'mcp-tools': an MCP server bizzi added. */
+  kind: 'prompt' | 'mcp-instructions' | 'mcp-tools';
+  label: string;
+  tokens: number;
+  /** The MCP server, for the mcp-* kinds. */
+  server?: string;
+  /** Its entries (each rule, memory or tool), in the order sent; `id` for knowledge items. */
+  items?: { label: string; tokens: number; id?: string }[];
+  /** E.g. "3 more memories didn't fit". */
+  note?: string;
+}
+
+/** What bizzi added to a session the last time its agent started or resumed. */
+export interface SessionInjection {
+  /** When the agent started with it. */
+  at: string;
+  /** bizzi added nothing because its additions were switched off on every machine or on this one. */
+  off?: 'everywhere' | 'machine';
+  parts: InjectionPart[];
 }
 
 /**
