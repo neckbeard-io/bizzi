@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, useSyncExternal
 import type { ReactNode } from 'react';
 import { BizziClient, BizziStore, hubTokenProvider } from '@bizzi/client';
 import type { BizziState, FetchLike, SocketFactory, StoreCache, StoreSnapshot, TokenProvider } from '@bizzi/client';
-import { connectionKey, staleDesktopKeys, type ConnectionTarget } from '../lib/connection.ts';
+import { connectionKey, desktopConnection, staleDesktopKeys, type ConnectionTarget } from '../lib/connection.ts';
 import { restorableHash } from '../lib/router.ts';
 import { keys, loadJson, loadString, remove, saveJson, saveString } from '../lib/storage.ts';
 
@@ -98,7 +98,13 @@ export function BizziProvider(props: { target: ConnectionTarget; onDisconnect: (
       };
       window.addEventListener('online', wake);
       document.addEventListener('visibilitychange', onVisible);
+      // The desktop's core restarted on a new port (an update, a local install): reconnect there in
+      // place, so the window keeps everything on screen instead of starting over.
+      const unsubCore = target.source === 'electron' ? window.bizzi?.onConnection?.((c) => client.retarget(c.url, c.token)) : undefined;
+      const now = target.source === 'electron' ? desktopConnection() : undefined;
+      if (now && (now.url !== target.url || now.token !== target.token)) client.retarget(now.url, now.token);
       cleanup = () => {
+        unsubCore?.();
         window.removeEventListener('online', wake);
         window.removeEventListener('hashchange', saveRoute);
         document.removeEventListener('visibilitychange', onVisible);

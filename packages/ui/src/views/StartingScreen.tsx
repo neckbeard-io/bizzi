@@ -9,7 +9,7 @@ const STATUS_AFTER_MS = 1_000;
 /** Still not up after this long: offer a way out (a core that fails outright already gets a native dialog). */
 const ESCAPE_AFTER_MS = 10_000;
 
-/** Desktop app, core not up yet: shown instead of the connect screen until the app reloads onto it. */
+/** Desktop app, core not up yet: shown instead of the connect screen until the app hands the page its connection. */
 export function StartingScreen(props: { onConfigure: () => void }): ReactNode {
   const [elapsed, setElapsed] = useState<'splash' | 'status' | 'slow'>('splash');
   useEffect(() => {

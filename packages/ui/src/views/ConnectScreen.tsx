@@ -22,6 +22,8 @@ import {
   isMockHub,
   normalizeUrl,
   rememberHub,
+  desktopConnection,
+  electronTarget,
   rememberMode,
   requestJoinAfterPairing,
   rememberTarget,
@@ -35,14 +37,14 @@ type Mode = 'local' | 'hub' | 'node';
 
 /** First screen: this computer (desktop app), a hub (pair with a code or QR), or a node URL + token. */
 export function ConnectScreen(props: { error: string | null; pairCode?: string | null; onConnect: (t: ConnectionTarget) => void }): ReactNode {
-  const local = window.bizzi?.connection;
+  const local = desktopConnection();
   const [hub, setHub] = useState(savedHub);
   const [mode, setMode] = useState<Mode>(() => (props.pairCode || !local ? 'hub' : 'local'));
 
   const connectLocal = (): void => {
     if (!local) return;
     rememberMode('local');
-    props.onConnect(local.token === undefined ? { url: local.url, source: 'electron' } : { url: local.url, token: local.token, source: 'electron' });
+    props.onConnect(electronTarget(local));
   };
 
   return (
@@ -280,7 +282,7 @@ function PairForm(props: { initialCode: string; onPaired: (creds: Awaited<Return
         Pair and connect
       </Button>
       <p className="text-center text-[11px] text-muted">
-        {window.bizzi?.connection ? 'This computer joins the hub as a machine too, and keeps working on its own. ' : null}
+        {desktopConnection() ? 'This computer joins the hub as a machine too, and keeps working on its own. ' : null}
         This device creates its own key; the hub only learns the public half.
         {demoAvailable(window.location) ? (
           <>

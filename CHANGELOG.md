@@ -75,6 +75,8 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - When bizzi has to restart while an agent is mid-turn, the agent picks its work back up on its own once bizzi is back, instead of waiting for your next message. After three crashes in a row with no message from you it waits for you instead; a run of ordinary restarts (updates, local installs) gets ten.
 
 ### Fixed
+- When bizzi restarts (an update or a local install), the window no longer loads and then suddenly reloads and redraws everything: it waits for the new core and carries on in place, and a window showing your hub isn't touched at all.
+- The model picker in the message box no longer turns into a plain text field after bizzi restarts: if a machine can't list its models for a moment, the list is fetched again once it's back.
 - Claude memories that mention a file path outside their project no longer show up in every project on that machine: they stay with the project they came from, and ones imported earlier move back on their own.
 - When bizzi restarts (an update, a local install, a crash) after an agent finished its turn but left work running in the background, such as watching CI before merging, the agent is now told the work was stopped and picks it back up, instead of sitting idle as if it were done. Agent updates set to restart when idle also wait for that work to finish.
 - Agents can search earlier sessions again: `history_search` and `handoff_brief` refused every call with "its token was revoked", because the session's history access was cancelled the moment its agent started.

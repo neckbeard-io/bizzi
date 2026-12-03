@@ -18,13 +18,13 @@ import {
   systemPreferences,
   Tray,
 } from 'electron';
-import type { LogLevel, ServeReady } from '@bizzi/protocol';
+import type { LogLevel } from '@bizzi/protocol';
 import { createLogger, fileSink, stderrSink } from '../core/log.ts';
 import { ensureCoreCopy, pruneCoreCopies, readCoreId } from '../core/copy.ts';
 import { CoreManager, type CoreStatus } from '../core/manager.ts';
 import { coreNodeArgs, resolveCoreEntry, resolveCoreRuntime, resolveDataDir, testBuildFor } from '../core/runtime.ts';
 import { DEFAULT_CHROME, overlayFor, parseChrome, titleBarFor, windowChromeOptions, type ChromeColors } from '../shared/chrome.ts';
-import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_FULLSCREEN, IPC_HUB_ALLOW, IPC_HUB_FORGET, IPC_NAVIGATE, isMenuCommand, isMenuRoute, type Bootstrap, type MenuCommand } from '../shared/ipc.ts';
+import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_CONNECTION, IPC_FULLSCREEN, IPC_HUB_ALLOW, IPC_HUB_FORGET, IPC_NAVIGATE, connectionChanged, isMenuCommand, isMenuRoute, type BizziConnection, type Bootstrap, type MenuCommand } from '../shared/ipc.ts';
 import { initialBounds, parseWindowState, type WindowState } from '../shared/window-state.ts';
 import { IPC_UPDATE_ACTION, IPC_UPDATE_STATE, parseUpdateAction } from '../shared/update.ts';
 import { filePrefs, UpdateController } from '../update/controller.ts';
@@ -100,10 +100,13 @@ let stopCoreOnQuit = false;
  */
 const bundledCoreId = app.isPackaged && !env['BIZZI_CORE_ENTRY'] ? readCoreId(process.resourcesPath) : null;
 /**
- * The connection the current page bootstrapped with; a different one triggers a reload. Undefined
- * while a load is under way and the page hasn't asked yet: it will pick up the current one.
+ * The connection the current page was last given (at bootstrap or over `IPC_CONNECTION`); a different
+ * one is sent to it. Undefined while a load is under way and the page hasn't asked yet: it will pick
+ * up the current one.
  */
-let loadedConn: ServeReady | null | undefined;
+let loadedConn: BizziConnection | null | undefined;
+/** Smoke runs: the page changed (it moved onto a new core connection); wait for it to settle again. */
+let smokeSettle: (() => void) | null = null;
 
 const manager = new CoreManager({
   dataDir,
@@ -316,7 +319,7 @@ async function onReady(): Promise<void> {
   }
 
   // The window comes up right away and shows "starting" until the core is there (replacing an
-  // out-of-date core takes a moment); then it reloads onto the connection (onCoreStatus).
+  // out-of-date core takes a moment); then it moves onto the connection in place (onCoreStatus).
   createWindow();
   if (updateTarget.method !== 'unsupported') updates.start();
   const conn = await manager.start();
@@ -350,9 +353,9 @@ function trustedSender(e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): 
 function bootstrap(): Bootstrap {
   const status = manager.status;
   const c = status.connection;
-  loadedConn = c;
+  loadedConn = c ? { url: c.url, token: c.token } : null;
   return {
-    connection: c ? { url: c.url, token: c.token } : null,
+    connection: loadedConn,
     // No connection yet but one is on its way: the UI waits instead of offering to configure one.
     coreStarting: !c && status.state !== 'stopping' && status.state !== 'stopped',
     appVersion: app.getVersion(),
@@ -398,12 +401,16 @@ function accentColor(): string | null {
 function onCoreStatus(status: CoreStatus): void {
   updateTray(status);
   const c = status.connection;
-  if (!c || !win || quitting) return;
+  const next = c ? { url: c.url, token: c.token } : null;
+  if (!win || win.isDestroyed() || quitting) return;
   if (loadedConn === undefined) return; // still loading; the page bootstraps with this connection
-  if (loadedConn && loadedConn.url === c.url && loadedConn.token === c.token) return;
-  log.log('info', 'core connection changed; reloading window', { url: c.url });
-  loadedConn = undefined;
-  win.webContents.reload();
+  if (!connectionChanged(loadedConn, next)) return;
+  // The page moves onto the new core in place (a reconnect keeps everything on screen); reloading it
+  // would redraw the whole window from scratch on every core restart.
+  log.log('info', 'core connection changed; telling the window', { url: next.url });
+  loadedConn = next;
+  win.webContents.send(IPC_CONNECTION, next);
+  smokeSettle?.();
 }
 
 function loadHubOrigins(): string[] {
@@ -633,7 +640,7 @@ function originOf(url: string): string {
 
 /**
  * Smoke check (BIZZI_SMOKE_MS=n, presence.ts): once the page has settled n ms after its last load
- * (it reloads when the core connects), run the BIZZI_SMOKE_EVAL check, save smoke.png and
+ * or core connection change, run the BIZZI_SMOKE_EVAL check, save smoke.png and
  * smoke.json, then quit, with exit code 1 when the check failed.
  */
 function smokeTest(w: BrowserWindow, o: SmokeOptions): void {
@@ -644,9 +651,16 @@ function smokeTest(w: BrowserWindow, o: SmokeOptions): void {
   });
   const outDir = o.outDir ?? dataDir;
   let timer: NodeJS.Timeout | null = null;
-  w.webContents.on('did-finish-load', () => {
+  let loaded = false;
+  const settle = (): void => {
+    if (!loaded) return; // the first load starts the clock
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => void run(), o.delayMs);
+  };
+  smokeSettle = settle;
+  w.webContents.on('did-finish-load', () => {
+    loaded = true;
+    settle();
   });
   const run = async (): Promise<void> => {
     let page: unknown = null;

@@ -1,10 +1,16 @@
 // IPC between renderer (preload) and main: a one-shot synchronous read of the bootstrap data the
-// preload exposes as `window.bizzi`, the theme's chrome colors after each theme change, and menu
-// navigation. The renderer talks to the core directly over ws.
+// preload exposes as `window.bizzi`, the core's connection whenever it changes, the theme's chrome
+// colors after each theme change, and menu navigation. The renderer talks to the core directly over ws.
 
 import type { TitleBar } from './chrome.ts';
 
 export const IPC_BOOTSTRAP = 'bizzi:bootstrap';
+/**
+ * Main → renderer: the core's connection changed (it came up, or was replaced and listens on a new
+ * port). The preload keeps it for `window.bizzi.getConnection()` and tells `onConnection` listeners, so
+ * the page moves onto the new core in place instead of reloading.
+ */
+export const IPC_CONNECTION = 'bizzi:connection';
 /** Renderer → main, fire and forget: `ChromeColors` (validated in main with `parseChrome`). */
 export const IPC_CHROME = 'bizzi:chrome';
 /** Main → renderer: a UI hash route (`#/inbox`) picked from the application menu; the preload sets it. */
@@ -46,9 +52,20 @@ export interface BizziConnection {
   token: string;
 }
 
+export function isConnection(v: unknown): v is BizziConnection {
+  if (typeof v !== 'object' || v === null) return false;
+  const c = v as Record<string, unknown>;
+  return typeof c['url'] === 'string' && /^wss?:\/\//.test(c['url']) && typeof c['token'] === 'string';
+}
+
+/** Whether the page must be told about `next`, given the connection it was last given (`null`: none yet). */
+export function connectionChanged(given: BizziConnection | null, next: BizziConnection | null): next is BizziConnection {
+  return next !== null && (given === null || given.url !== next.url || given.token !== next.token);
+}
+
 export interface Bootstrap {
   connection: BizziConnection | null;
-  /** No connection yet, but the core is starting (or being replaced): the main process reloads the page once it's up. */
+  /** No connection yet, but the core is starting (or being replaced): `IPC_CONNECTION` follows once it's up. */
   coreStarting?: boolean;
   appVersion: string;
   /** System accent color as `rrggbbaa` (macOS, Windows), for the UI's Device theme; null elsewhere. */
