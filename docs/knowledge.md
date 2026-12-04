@@ -262,6 +262,15 @@ Every session gets a short generated block about where it runs, built from facts
 
 Built: `renderMachineCard` in `@bizzi/knowledge` puts it first in the launch-mode digest (`## This machine`, before the rules). It says "always on" only when the node reports it. The node never detects whether a machine sleeps (`alwaysOn` is false unless set), so the card doesn't claim that it does.
 
+### 9.2a Workspace directory (later)
+
+The machine card says where a session runs, but not where the user's other work is. An agent asked about a sibling project ("check how the api repo calls the model server") has to look for it, often with `find ~` or `grep -r ~`. That's slow, and on a Mac it walks into Desktop, Documents, Downloads, Music and the Photos library, so macOS shows a privacy prompt for each, repeated for every search. bizzi already knows the answer: the sidebar lists each machine's workspaces with their paths.
+
+- **What:** a generated list in the machine card, one line per workspace on this machine: name, path, and `git` or `dir`. For example: `api: ~/repo/api (git)`. Optionally, the other machines' workspaces from the hub's index as `machine: name → path`, so "acme runs on the mac mini" doesn't need a search either.
+- **Cheap by design:** names and paths only, about 10 tokens a line, so 15 workspaces cost about 150 tokens. Cap it (say 40 lines, most recently used first, then "and N more"). The rest come from a tool call.
+- **Doesn't leak knowledge:** it lists where projects are and nothing from inside them. Rules, memories and history stay scoped as in §2.1, and a session in one workspace still can't read another workspace's memories. A workspace can be left out of the list (a per-workspace setting), and the list follows the on/off switch (§3.3a).
+- **Doesn't forbid searching:** agents can still search the home folder when that's what the user wants. The list only means they rarely need to.
+
 ### 9.3 Capabilities: what a machine is for
 
 "No production access" on the mac mini isn't a restriction to enforce; it's a fact about the machine, like "has a GUI". Facts decide **where work goes**; rules decide **how work is done** once it's there.
