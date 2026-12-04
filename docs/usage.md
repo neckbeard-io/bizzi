@@ -113,7 +113,7 @@ interface AccountUsage {
 
 ### 3.4 UI
 
-- **Desktop: bottom bar.** One compact meter per login, most constrained first. Each quota pool is a two-row stack, the shortest window on top and the longest below, always in that order (never "whichever is fuller"), so the rows don't swap as usage moves. A login with several pools (agy: Gemini, Claude/GPT) shows one named stack per pool:
+- **Desktop: bottom bar.** One compact meter per login, in a fixed order (by agent, then label) so meters never swap places as usage moves. Each quota pool is a two-row stack, the shortest window on top and the longest below, always in that order (never "whichever is fuller"), so the rows don't swap as usage moves. A login with several pools (agy: Gemini, Claude/GPT) shows one named stack per pool:
 
   ```
   [C] max  5h ▓▓▓▓▓░░░ 62% ↻1h20    [A] google  Gemini 5h ▓▓▓▓▓░ 70% ↻2h19   Claude/GPT 5h ▓▓▓▓▓▓ 100% ↻3h11    [L] billed $554 / $2,474 (22%)

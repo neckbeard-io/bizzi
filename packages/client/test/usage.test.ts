@@ -11,6 +11,7 @@ import {
   meterStacks,
   reduceTimeline,
   selectAccounts,
+  selectAccountsInOrder,
   timelineItems,
   versionChip,
   widgetStale,
@@ -125,6 +126,11 @@ test('accounts: most constrained first, amber from 80%, red when limited', () =>
     selectAccounts(s).map((a) => a.accountId),
     ['lim', 'codex', 'claude', 'api'],
   );
+  // The bar's layout order doesn't follow usage: agent, then label.
+  const agy = account('agy', { agent: 'agy', windows: [{ id: 'g', label: 'g', usedPercent: 0, windowMins: 300 }] });
+  const ordered = (accts: AccountUsage[]): string[] => selectAccountsInOrder({ accounts: Object.fromEntries(accts.map((a, i) => [i, a])) } as unknown as BizziState).map((a) => a.accountId);
+  assert.deepEqual(ordered([agy, codex, claude]), ['claude', 'codex', 'agy']);
+  assert.deepEqual(ordered([{ ...agy, windows: [{ id: 'g', label: 'g', usedPercent: 99 }] }, claude, codex]), ['claude', 'codex', 'agy']);
   assert.equal(windowShortLabel(claude.windows?.[0] as never), '5h');
   assert.equal(windowShortLabel({ id: 'seven_day', label: '7-day', usedPercent: 1 }), '7d');
   assert.equal(formatResetIn('2026-11-10T11:20:00Z', now), '1h20');
