@@ -144,7 +144,7 @@ It takes about 20 s. It builds only the signed `bizzi.app`, with no `.zip` or `.
 seconds (default 5), quits the app, and swaps the bundle. Quitting gives running turns up to 30 s
 to finish. Run from an agent inside that bizzi, the tool call returns first, and the session resumes
 after the relaunch. The swap is logged to `~/.bizzi/logs/local-install.log`, and the replaced bundle
-is kept in `~/.bizzi/local-install/previous.app`.
+is kept in `~/.bizzi/local-install/previous/bizzi.app`.
 
 The version is `<next release>-local.<UTC timestamp>`, e.g. `0.1.2-local.202611261530`. That sorts
 above `0.1.2-dev.N`, so the Dev channel doesn't replace it with an older CI build, and below
