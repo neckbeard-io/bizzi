@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react';
 import type { ReactNode } from 'react';
-import { accountConstraint, accountTone, formatAge, formatResetIn, meterStacks, primaryWindow, selectAccounts, selectWidgets, windowShortLabel, windowTone } from '@bizzi/client';
+import { accountConstraint, accountTone, formatAge, formatResetIn, meterStacks, primaryWindow, selectAccounts, selectAccountsInOrder, selectWidgets, windowShortLabel, windowTone } from '@bizzi/client';
 import type { AccountUsage } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { useAction, useMediaQuery, useNow } from '../../app/hooks.ts';
@@ -24,18 +24,19 @@ function planWord(a: AccountUsage): string {
 }
 
 /**
- * Desktop bottom bar (usage.md §3.4): one compact meter per login, most constrained first, plus `bar`
- * widgets. Narrow windows show the most constrained login and `+n`. Click opens the usage panel.
+ * Desktop bottom bar (usage.md §3.4): one compact meter per login in a fixed order, plus `bar` widgets.
+ * Narrow windows show the most constrained login and `+n`. Click opens the usage panel.
  */
 export function UsageBar(): ReactNode {
-  const accounts = useBizzi(selectAccounts, accountsEqual);
+  const accounts = useBizzi(selectAccountsInOrder, accountsEqual);
+  const top = useBizzi((s) => selectAccounts(s)[0] ?? null);
   const widgets = useBizzi((s) => selectWidgets(s, 'bar'), widgetsEqual);
   const toast = useToast();
   const roomy = useMediaQuery('(min-width: 1280px)');
   const now = useNow(30_000, accounts.length + widgets.length > 0);
   const [open, setOpen] = useState(false);
   if (accounts.length === 0 && widgets.length === 0 && !toast) return null;
-  const shown = roomy ? accounts : accounts.slice(0, 1);
+  const shown = roomy ? accounts : top ? [top] : [];
   const more = accounts.length - shown.length + (roomy ? 0 : widgets.length);
   return (
     <div className="flex h-11 w-full shrink-0 items-center border-t border-border bg-panel">
@@ -135,7 +136,7 @@ export function UsageChip(): ReactNode {
 
 /** Every login with each window, reset times and machines; then every widget with a refresh button. */
 export function UsagePanel(props: { onClose: () => void }): ReactNode {
-  const accounts = useBizzi(selectAccounts, accountsEqual);
+  const accounts = useBizzi(selectAccountsInOrder, accountsEqual);
   const widgets = useBizzi((s) => Object.values(s.widgets), widgetsEqual);
   const machines = useBizzi((s) => s.machines);
   const usageState = useBizzi((s) => s.usageState);
