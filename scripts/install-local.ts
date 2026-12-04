@@ -19,8 +19,10 @@
 // above 0.1.2-dev.N, so the Dev channel doesn't replace it with an older CI build, and below 0.1.2,
 // so the next stable release is still offered. To go back to CI builds: `bash scripts/install.sh --dev`.
 //
-// The replaced bundle is kept in ~/.bizzi/local-install/previous.app (one level; with --target, in
-// <target>.local-install/) and the swap is logged to ~/.bizzi/logs/local-install.log.
+// The replaced bundle is kept in ~/.bizzi/local-install/previous/bizzi.app (one level; with --target,
+// in <target>.local-install/) and the swap is logged to ~/.bizzi/logs/local-install.log. It keeps the
+// name bizzi.app because a core that outlives the swap is still attributed to that bundle, and macOS
+// names the bundle in its privacy prompts ("previous" would like to access…).
 
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -57,7 +59,8 @@ if (!target) die('no installed bizzi.app found; pass --target, or install one fi
 if (target.startsWith(repo)) die(`${target} is inside the checkout; that's a test build, not the installed app`);
 // A --target gets its own backup next to it, so trying this on a scratch copy leaves yours alone.
 const backupDir = values.target ? `${target}.local-install` : join(home, '.bizzi', 'local-install');
-const backup = join(backupDir, 'previous.app');
+const backupParent = join(backupDir, 'previous');
+const backup = join(backupParent, 'bizzi.app');
 const delay = Number(values.delay);
 if (!Number.isFinite(delay) || delay < 0) die('--delay must be a non-negative number of seconds');
 
@@ -109,7 +112,9 @@ echo "--- $(date): installing ${label.replace(/[`$"\\]/g, '')}"
 TARGET=${shq(target)}
 STAGED=${shq(staged)}
 STAGE=${shq(stageDir)}
+PREV=${shq(backupParent)}
 BACKUP=${shq(backup)}
+LEGACY=${shq(join(backupDir, 'previous.app'))}
 sleep ${delay}
 WAS_RUNNING=0
 if pgrep -f ${shq(mainExe)} >/dev/null; then
@@ -120,11 +125,13 @@ if pgrep -f ${shq(mainExe)} >/dev/null; then
   if pgrep -f ${shq(mainExe)} >/dev/null; then echo "bizzi did not quit within 90 s; install abandoned"; rm -rf "$STAGE"; exit 1; fi
   sleep 0.5
 fi
-rm -rf "$BACKUP.old"
-[ -e "$BACKUP" ] && mv "$BACKUP" "$BACKUP.old"
+rm -rf "$PREV.old"
+[ -e "$PREV" ] && mv "$PREV" "$PREV.old"
+mkdir -p "$PREV"
 if ! mv "$TARGET" "$BACKUP"; then
   echo "could not move the old bundle aside"
-  [ -e "$BACKUP.old" ] && mv "$BACKUP.old" "$BACKUP"
+  rm -rf "$PREV"
+  [ -e "$PREV.old" ] && mv "$PREV.old" "$PREV"
   rm -rf "$STAGE"
   [ "$WAS_RUNNING" = 1 ] && open "$TARGET"
   exit 1
@@ -133,12 +140,13 @@ if ! mv "$STAGED" "$TARGET" 2>/dev/null && ! ditto "$STAGED" "$TARGET"; then
   echo "could not install the new bundle; restoring the old one"
   rm -rf "$TARGET"
   mv "$BACKUP" "$TARGET"
-  [ -e "$BACKUP.old" ] && mv "$BACKUP.old" "$BACKUP"
+  rm -rf "$PREV"
+  [ -e "$PREV.old" ] && mv "$PREV.old" "$PREV"
   rm -rf "$STAGE"
   [ "$WAS_RUNNING" = 1 ] && open "$TARGET"
   exit 1
 fi
-rm -rf "$BACKUP.old" "$STAGE"
+rm -rf "$PREV.old" "$STAGE" "$LEGACY" "$LEGACY.old"
 echo "installed; previous bundle kept in $BACKUP"
 ${values['no-launch'] ? '' : 'open "$TARGET"\n'}echo "done"
 `;
