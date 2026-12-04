@@ -124,6 +124,20 @@ interface AccountUsage {
 - **Phone:** no persistent bottom bar (the tab bar is there). A usage chip in the Machines and Inbox headers shows the most constrained login; tapping it opens the same panel as a sheet. Push notifications at 80% and 95% of a plan window and when a login is limited, so you can switch before a helper tree stalls.
 - **Where they also appear:** the fan-out preflight (§2) and the session header's model picker ("Opus · plan 5h 62%").
 
+### 3.5 Arranging the bar (later)
+
+The bar's fixed order (§3.4) is a default. Eventually you choose the **order** and **visibility** of everything in it.
+
+- **Items:** every login (keyed `agent:accountId`) and every `bar` widget (keyed `machineId:widgetId`) go in one list, so a widget can sit between two logins. Today widgets always come after logins.
+- **Arranging:** an **Arrange** mode in the usage panel (and Settings › Usage) lists every item with a drag handle and a show/hide toggle (👁 / ⊘, not color alone). Dragging a meter in the bar itself is a nice extra, not required. **Reset to default** brings back §3.4's order with everything shown.
+- **Storage:** user-wide, like the theme: `UserPrefs.usageBar?: { order: string[]; hidden: string[] }` through `prefs.get` / `prefs.set` (theming.md §5), so every device shows the same bar and a change on one repaints the others. localStorage is only the first-paint cache.
+- **New and missing items:** a login or widget that isn't in `order` yet (a new login, a new machine's widget) is **shown**, placed after the ordered ones in default order. New things are never hidden silently. A key in `order` whose item is gone (logged out, machine offline) keeps its place, so the item comes back where it was.
+- **Hidden means hidden from the bar only.** A hidden login still appears in the usage panel (dimmed, "hidden from bar"), still counts in the fan-out preflight and budgets, and still sends the 80% / 95% / limited notifications.
+- **Narrow bar and phone chip:** these show the most constrained **visible** login. If every login is hidden, the chip shows only the gauge.
+- **Maybe later:** per-item detail, such as which windows a login shows (5h only, or 5h + 7d), or a group's pools on their own.
+
+Open: should hidden logins pop back into the bar on their own when they get limited? (Leaning no, since the notification already covers it.) Is there a need for a per-device override (a smaller set on a laptop screen)?
+
 ## 4. Widgets (small plugins)
 
 The LiteLLM meter in the bottom bar is the first case: indirect usage that no adapter knows about. Others: GPU gateway load, CI status for the current branch, a deploy's health. bizzi needs a small, safe way to add them without touching the app.
@@ -182,6 +196,7 @@ Values are cached on the node and relayed through the hub like events; a stale v
 ## 5. Phasing
 
 - **M2:** `context.updated` and the session header bar; per-login snapshots from the Claude and Codex adapters; the desktop bottom bar and the phone chip; `http` and `command` widgets.
+- **Later:** arranging the bar (§3.5).
 - **M4:** helper `budget`, `session_read` `maxTokens`, baselines, the fan-out preflight and the tree view (with spec §12).
 
 ## 6. Open questions
