@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode, TouchEvent as ReactTouchEvent, WheelEvent as ReactWheelEvent } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode, TouchEvent as ReactTouchEvent, WheelEvent as ReactWheelEvent } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { waitingSteers } from '@bizzi/client';
 import type { SteerItem } from '@bizzi/client';
@@ -15,6 +15,9 @@ import { RevealProvider, useTimelineFind } from './FindBar.tsx';
 import { ActivityGroup, TimelineRow } from './items.tsx';
 
 const EMPTY: readonly string[] = [];
+/** A scroll this soon (ms) after the reader's last wheel, touch or key counts as theirs (covers momentum). */
+const USER_SCROLL_MS = 600;
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
 /**
  * Virtualized session timeline. Only visible rows are mounted; each row subscribes to its own item.
@@ -33,6 +36,9 @@ export function Timeline(props: { sessionId: string }): ReactNode {
   // scrollTop after the last scroll event or programmatic scroll, to tell which way the reader moved.
   const lastTop = useRef(0);
   const touchY = useRef<number | null>(null);
+  // When the reader last scrolled by hand, and whether they hold the scrollbar: only their moves up stop following.
+  const lastInput = useRef(0);
+  const pointerDown = useRef(false);
   const [showJump, setShowJump] = useState(false);
   const [pinnedIndex, setPinnedIndex] = useState(-1);
   const store = useStore();
@@ -141,7 +147,8 @@ export function Timeline(props: { sessionId: string }): ReactNode {
   const onScroll = useCallback(() => {
     const el = parentRef.current;
     if (!el) return;
-    const following = followAfterScroll({ prevTop: lastTop.current, top: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, following: pinned.current });
+    const user = pointerDown.current || performance.now() - lastInput.current < USER_SCROLL_MS;
+    const following = followAfterScroll({ prevTop: lastTop.current, top: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, following: pinned.current, user });
     lastTop.current = el.scrollTop;
     pinned.current = following;
     setShowJump(!following);
@@ -157,9 +164,25 @@ export function Timeline(props: { sessionId: string }): ReactNode {
     setShowJump(true);
   };
   const onWheel = (e: ReactWheelEvent): void => {
+    lastInput.current = performance.now();
     if (e.deltaY < 0) stopFollowing();
   };
+  const onKeyDown = (e: ReactKeyboardEvent): void => {
+    if (SCROLL_KEYS.has(e.key)) lastInput.current = performance.now();
+  };
+  const onPointerDown = (): void => {
+    pointerDown.current = true;
+    const up = (): void => {
+      pointerDown.current = false;
+      lastInput.current = performance.now();
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
   const onTouchMove = (e: ReactTouchEvent): void => {
+    lastInput.current = performance.now();
     const y = e.touches[0]?.clientY;
     if (y === undefined) return;
     if (touchY.current !== null && y > touchY.current + 2) stopFollowing();
@@ -211,6 +234,8 @@ export function Timeline(props: { sessionId: string }): ReactNode {
           ref={parentRef}
           onScroll={onScroll}
           onWheel={onWheel}
+          onKeyDown={onKeyDown}
+          onPointerDown={onPointerDown}
           onTouchStart={(e) => {
             touchY.current = e.touches[0]?.clientY ?? null;
           }}
