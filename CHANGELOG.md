@@ -78,6 +78,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - macOS permissions you give bizzi (Desktop, Documents and Downloads folders, Photos, Accessibility, Screen Recording) now stay granted when bizzi updates, instead of being asked for again after every version. macOS asks once more after this update.
 - The usage meters in the bottom bar stay in the same order (by agent) instead of swapping places as usage goes up and down.
 - You can read a reply from its top while the agent is still writing it: scrolling up even a little now stops the conversation from following new output, instead of being pulled back down with every new line. Scroll back to the bottom, or click **Latest**, to follow again.
+- Opening a long conversation, or coming back to one after bizzi restarts, no longer leaves you partway up its history: only your own scrolling stops the view from following new output.
 - When bizzi restarts (an update or a local install), the window no longer loads and then suddenly reloads and redraws everything: it waits for the new core and carries on in place, and a window showing your hub isn't touched at all.
 - The model picker in the message box no longer turns into a plain text field after bizzi restarts: if a machine can't list its models for a moment, the list is fetched again once it's back.
 - Claude memories that mention a file path outside their project no longer show up in every project on that machine: they stay with the project they came from, and ones imported earlier move back on their own.
