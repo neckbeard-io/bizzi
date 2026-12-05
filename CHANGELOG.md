@@ -75,6 +75,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - When bizzi has to restart while an agent is mid-turn, the agent picks its work back up on its own once bizzi is back, instead of waiting for your next message. After three crashes in a row with no message from you it waits for you instead; a run of ordinary restarts (updates, local installs) gets ten.
 
 ### Fixed
+- macOS permissions you give bizzi (Desktop, Documents and Downloads folders, Photos, Accessibility, Screen Recording) now stay granted when bizzi updates, instead of being asked for again after every version. macOS asks once more after this update.
 - The usage meters in the bottom bar stay in the same order (by agent) instead of swapping places as usage goes up and down.
 - You can read a reply from its top while the agent is still writing it: scrolling up even a little now stops the conversation from following new output, instead of being pulled back down with every new line. Scroll back to the bottom, or click **Latest**, to follow again.
 - When bizzi restarts (an update or a local install), the window no longer loads and then suddenly reloads and redraws everything: it waits for the new core and carries on in place, and a window showing your hub isn't touched at all.

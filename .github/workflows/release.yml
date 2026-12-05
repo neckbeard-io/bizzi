@@ -121,6 +121,26 @@ jobs:
 
       - run: npm ci --strict-allow-scripts
 
+      # The certificate macOS builds sign with, so privacy grants carry over between versions
+      # (scripts/release/mac-signing.ts). Without the secrets the build signs ad-hoc.
+      - name: Signing identity (macOS)
+        if: runner.os == 'macOS'
+        env:
+          P12: ${{ secrets.MACOS_SIGNING_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+        run: |
+          if [ -z "$P12" ]; then echo "::warning::MACOS_SIGNING_P12 isn't set; signing ad-hoc, so installs lose their macOS permissions on update"; exit 0; fi
+          KC="$RUNNER_TEMP/bizzi-signing.keychain-db"
+          KC_PASSWORD="$(openssl rand -hex 24)"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security create-keychain -p "$KC_PASSWORD" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PASSWORD" "$KC"
+          security import "$RUNNER_TEMP/signing.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KC_PASSWORD" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/signing.p12"
+
       # UI build + esbuild + stage (Node runtime from nodejs.org, core deps) + electron-builder.
       - name: Build
         run: node scripts/release/build-desktop.ts --version ${{ needs.setup.outputs.version }}

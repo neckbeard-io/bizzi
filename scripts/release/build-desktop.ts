@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { chooseSigning, findIdentities } from './mac-signing.ts';
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const desktop = join(repo, 'apps', 'desktop');
@@ -51,15 +52,19 @@ const builder = [npx, 'electron-builder', '--publish', 'never', `-c.extraMetadat
 const base = `bizzi-${version}`;
 
 if (process.platform === 'darwin') {
-  // Unpacked app only: signing and the archives happen here, where the ad-hoc signature is checked.
+  // Unpacked app only: signing and the archives happen here, where the signature is checked.
   run(builder[0], [...builder.slice(1), '--mac', '--dir'], desktop, { CSC_IDENTITY_AUTO_DISCOVERY: 'false' });
   const dir = readdirSync(release).find((d) => d.startsWith('mac') && existsSync(join(release, d, 'bizzi.app')));
   if (!dir) throw new Error('build-desktop: electron-builder produced no bizzi.app');
   const app = join(release, dir, 'bizzi.app');
-  // Ad-hoc signature: Apple Silicon refuses to run unsigned code, and the updater checks it
-  // (codesign --verify) before swapping bundles. A Developer ID + notarization replaces this later.
-  run('codesign', ['--force', '--deep', '--sign', '-', app]);
+  // Apple Silicon refuses to run unsigned code, and the updater checks the signature
+  // (codesign --verify) before swapping bundles. A stable identity keeps macOS privacy grants
+  // across builds (mac-signing.ts); without one, ad-hoc. Developer ID + notarization comes later.
+  const signing = chooseSigning(process.env.BIZZI_MAC_SIGN_IDENTITY, findIdentities());
+  log(`signing with ${signing.label}`);
+  run('codesign', ['--force', '--deep', '--sign', signing.identity, app]);
   run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app]);
+  run('codesign', ['--display', '--requirements', '-', app]);
   if (values['app-only']) {
     await verifyPackagedCore();
     log(`app: ${app}`);

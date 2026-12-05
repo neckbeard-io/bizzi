@@ -188,7 +188,18 @@ is logged to `~/.bizzi/logs/update.log`.
 No build is signed with a paid certificate yet, so each OS pushes back on the first install. That's
 expected; don't debug it as breakage.
 
-- **macOS:** ad-hoc signed (`codesign --sign -`, verified in the build). A downloaded `.dmg` is
+- **macOS:** signed with a self-signed certificate, "bizzi code signing" (`scripts/release/mac-signing.ts`,
+  verified in the build). It isn't trusted by Gatekeeper, but it keeps macOS privacy grants
+  (folders, Photos, Accessibility, Screen Recording) across versions: macOS records a grant against
+  "identifier `dev.bizzi.desktop` signed by this certificate", which every later build matches. An
+  ad-hoc signature (`codesign --sign -`) records the build's exact hash instead, so each build lost
+  every grant. Releases sign with the certificate in the `MACOS_SIGNING_P12` /
+  `MACOS_SIGNING_P12_PASSWORD` secrets and fall back to ad-hoc with a warning without them. Local
+  builds sign with the one in your login keychain: `npm run signing:setup` creates it (`--github`
+  also stores it as those secrets, so local builds and releases count as the same app), and the
+  first build asks once for your login password (choose *Always Allow*). Without it they're ad-hoc.
+  Override with `BIZZI_MAC_SIGN_IDENTITY` (a hash or name; `-` for ad-hoc). Don't replace the
+  certificate casually: a new one resets everyone's grants once. A downloaded `.dmg` is
   quarantined, and macOS 15+ calls the app *damaged*. Fix it once after installing:
   `xattr -dr com.apple.quarantine /Applications/bizzi.app`. Self-updates aren't quarantined.
   A clean double-click install later needs a Developer ID certificate, Hardened Runtime and

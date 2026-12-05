@@ -41,7 +41,7 @@ mac:
   target:
     - target: dmg
       arch: [arm64, x64]
-  identity: null # unsigned; signing + notarization later (stable identity matters for privacy grants)
+  identity: null # signed in scripts/release/build-desktop.ts (mac-signing.ts); notarization later
   hardenedRuntime: false
 
 linux:
