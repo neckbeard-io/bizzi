@@ -35,6 +35,8 @@ export interface BizziBridge {
   onConnection?: (cb: (c: { url: string; token?: string }) => void) => () => void;
   /** Desktop app: no connection yet, but its core is starting; `onConnection` fires once it's up. */
   coreStarting?: boolean;
+  /** Desktop app: write a line to core.log (proc "ui"). */
+  log?: (level: string, msg: string, fields?: Record<string, unknown>) => void;
   platform?: string;
   /**
    * The desktop hid the native title bar (theming.md §8). `overlay`: the UI reserves a themed strip of this

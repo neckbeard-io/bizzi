@@ -86,7 +86,10 @@ export class ClientConn implements ClientHandle {
       sub.off();
     }
     this.#subs.clear();
-    if (this.#device) this.#relay.removeClient(this);
+    if (this.#device) {
+      this.#relay.removeClient(this);
+      this.#log.log('info', 'client disconnected');
+    }
   }
 
   #send(msg: ServerMsg): void {
@@ -147,7 +150,7 @@ export class ClientConn implements ClientHandle {
     this.#relay.store.touchDevice(device.id, new Date().toISOString());
     const client = p.client as { name?: unknown } | undefined;
     this.#log = this.#log.child({ deviceId: device.id, client: typeof client?.name === 'string' ? client.name : undefined });
-    this.#log.log('debug', 'client connected');
+    this.#log.log('info', 'client connected', { device: device.name });
     this.#send({ id, result: this.#relay.helloResult() } as ServerMsg);
   }
 

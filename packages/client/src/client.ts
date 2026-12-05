@@ -237,6 +237,7 @@ export class BizziClient {
       if (st.gapTimer) clearTimeout(st.gapTimer);
       st.gapTimer = null;
     }
+    this.logger.log('info', 'server moved; reconnecting there', { url: urlHost(url) });
     this.setConn({ state: 'reconnecting', url, attempt: 0, nextRetryAt: null });
     this.openSocket();
   }
@@ -654,8 +655,18 @@ export class BizziClient {
   }
 
   private setConn(patch: Partial<ConnectionInfo>): void {
+    const before = this.conn;
     this.conn = { ...this.conn, ...patch };
     const c = this.conn;
+    if (c.state !== before.state || c.url !== before.url) {
+      this.logger.log(c.state === 'closed' && c.lastError ? 'warn' : 'info', 'connection', {
+        state: c.state,
+        from: before.state,
+        url: c.url ? urlHost(c.url) : null,
+        ...(c.attempt ? { attempt: c.attempt } : {}),
+        ...(c.lastError && c.state !== 'open' ? { error: c.lastError.code } : {}),
+      });
+    }
     for (const l of this.connListeners) this.safe(() => l(c));
   }
 
@@ -665,5 +676,15 @@ export class BizziClient {
     } catch (e) {
       this.logger.log('error', 'listener threw', { error: e instanceof Error ? (e.stack ?? e.message) : String(e) });
     }
+  }
+}
+
+/** scheme://host:port of a server URL for logs (never a path or query that could carry a credential). */
+function urlHost(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.protocol}//${u.host}`;
+  } catch {
+    return '?';
   }
 }

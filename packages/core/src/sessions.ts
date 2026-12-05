@@ -411,6 +411,12 @@ export class Sessions {
     this.#repairTitles();
     // Child helpers of sessions that were closed (before a crash, say) stop too.
     for (const rt of [...this.#byId.values()]) if (rt.info.status === 'ended') this.#cascade(rt.info.id);
+    const all = [...this.#byId.values()];
+    this.#log.log('info', 'sessions loaded', {
+      total: all.length,
+      open: all.filter((rt) => rt.info.status !== 'ended').length,
+      resuming: all.filter((rt) => rt.state.nodeRestarted !== undefined || rt.state.interruptedTurn !== undefined).length,
+    });
   }
 
   #loadRows(): void {
@@ -779,6 +785,14 @@ export class Sessions {
     if (helper?.queued) rt.state.queued = true;
     if (p.promptHint?.trim()) rt.promptHint = p.promptHint.trim();
     this.#register(rt);
+    this.#log.log('info', 'session created', {
+      sessionId: info.id,
+      workspaceId: info.workspaceId,
+      agent: info.agent,
+      mode: info.mode,
+      ...(info.spawnedBy ? { spawnedBy: info.spawnedBy } : {}),
+      ...(p.resumeRef ? { resumed: true } : {}),
+    });
     // Before the agent starts, so the earlier conversation sits above anything the resumed session adds.
     if (p.resumeRef && ws.kind !== 'container') await this.#importHistory(rt, ws.path, p.resumeRef);
     if (rt.state.queued) {
@@ -954,6 +968,7 @@ export class Sessions {
     rt.deleting ??= (async () => {
       // From here on nothing is appended or persisted for this session (stop events included).
       rt.deleted = true;
+      this.#log.log('info', 'session removed', { sessionId: id, workspaceId: rt.info.workspaceId, status: rt.info.status });
       await this.#stopHandle(rt);
       const ch = sessionChannel(id);
       this.#d.store.deleteSession(id, ch);
@@ -2152,6 +2167,9 @@ export class Sessions {
     let pendingChanged = false;
     const setStatus = (s: SessionStatus) => {
       if (info.status !== s) {
+        // Every status change goes through here: the log says what moved each session and why.
+        const reason = body.type === 'session.status' ? body.data.reason : undefined;
+        this.#log.log('info', 'session status', { sessionId: info.id, from: info.status, to: s, via: body.type, ...(reason ? { reason } : {}) });
         info.status = s;
         changed = true;
       }

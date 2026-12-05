@@ -1,9 +1,10 @@
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
-import { BizziClient, BizziStore, hubTokenProvider } from '@bizzi/client';
+import { BizziClient, BizziStore, hubTokenProvider, logShownSessions } from '@bizzi/client';
 import type { BizziState, FetchLike, SocketFactory, StoreCache, StoreSnapshot, TokenProvider } from '@bizzi/client';
 import { connectionKey, desktopConnection, staleDesktopKeys, type ConnectionTarget } from '../lib/connection.ts';
 import { restorableHash } from '../lib/router.ts';
+import { createUiLogger } from '../lib/uiLog.ts';
 import { keys, loadJson, loadString, remove, saveJson, saveString } from '../lib/storage.ts';
 
 export interface BizziContextValue {
@@ -61,11 +62,16 @@ export function BizziProvider(props: { target: ConnectionTarget; onDisconnect: (
       const key = connectionKey(target);
       if (target.source === 'electron') for (const k of staleDesktopKeys(keys())) remove(k);
       const machineKey = `bizzi.machine.${key}`;
-      const client = new BizziClient({ clientName: '@bizzi/ui', clientVersion: '0.0.1', ...(createSocket ? { createSocket } : {}) });
+      // One window connection's lines carry where it points, so a hub window and a local one tell apart.
+      const logger = createUiLogger({ target: target.hub ? 'hub' : target.source });
+      logger.log('info', 'window connecting', { url: target.hub ? target.hub.hubUrl : target.source === 'electron' ? 'this computer' : 'saved node' });
+      const client = new BizziClient({ clientName: '@bizzi/ui', clientVersion: '0.0.1', logger: logger.child({ component: 'client' }), ...(createSocket ? { createSocket } : {}) });
       const store = new BizziStore(client, {
         initialMachineId: loadString(machineKey),
+        logger: logger.child({ component: 'store' }),
         ...(cache ? { cache } : {}),
       });
+      const stopSessionLog = target.mock ? () => {} : logShownSessions(store, logger);
       let lastMachine = store.getState().selectedMachineId;
       const unsubMachine = store.subscribe(() => {
         const id = store.getState().selectedMachineId;
@@ -100,10 +106,17 @@ export function BizziProvider(props: { target: ConnectionTarget; onDisconnect: (
       document.addEventListener('visibilitychange', onVisible);
       // The desktop's core restarted on a new port (an update, a local install): reconnect there in
       // place, so the window keeps everything on screen instead of starting over.
-      const unsubCore = target.source === 'electron' ? window.bizzi?.onConnection?.((c) => client.retarget(c.url, c.token)) : undefined;
+      const unsubCore =
+        target.source === 'electron'
+          ? window.bizzi?.onConnection?.((c) => {
+              logger.log('info', 'core restarted; moving the window onto it');
+              client.retarget(c.url, c.token);
+            })
+          : undefined;
       const now = target.source === 'electron' ? desktopConnection() : undefined;
       if (now && (now.url !== target.url || now.token !== target.token)) client.retarget(now.url, now.token);
       cleanup = () => {
+        stopSessionLog();
         unsubCore?.();
         window.removeEventListener('online', wake);
         window.removeEventListener('hashchange', saveRoute);
