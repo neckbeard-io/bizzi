@@ -361,11 +361,30 @@ test('session.steer emits turn.steered and the fake echoes it', async (t) => {
   await ch.waitFor('message.delta');
   await node.call('session.steer', { sessionId: s.id, input: text('also add tests') });
   const steered = ch.find('turn.steered');
-  assert.deepEqual(steered?.data, { turnId, input: text('also add tests') });
+  assert.equal(steered?.data.turnId, turnId);
+  assert.deepEqual(steered?.data.input, text('also add tests'));
+  assert.match(steered?.data.steerId ?? '', /^st_/);
+  assert.equal(ch.find('turn.steer.delivered'), undefined, 'no receipts without the capability');
   const echo = await ch.waitFor('message.completed', (e) => e.data.text === 'steered: also add tests');
   assert.equal(echo.data.role, 'assistant');
   assert.ok(steered!.seq < echo.seq);
   assert.deepEqual(fake.last?.steered, [text('also add tests')]);
+  await node.call('session.interrupt', { sessionId: s.id });
+  await ch.waitFor('turn.completed');
+});
+
+test('a steer receipt the adapter sends before steer() resolves follows turn.steered', async (t) => {
+  const fake = new FakeAdapter({ capabilities: { steerReceipts: true } });
+  const { node, workspace } = await setup(t, [fake]);
+  const s = await idleSession(node, workspace.id);
+  const ch = record(node, sessionChannel(s.id));
+  await node.call('session.send', { sessionId: s.id, input: text('/slow 3000') });
+  await ch.waitFor('message.delta');
+  await node.call('session.steer', { sessionId: s.id, input: text('look here') });
+  const steered = ch.find('turn.steered');
+  const delivered = await ch.waitFor('turn.steer.delivered');
+  assert.equal(delivered.data.steerId, steered?.data.steerId);
+  assert.equal(delivered.seq, steered!.seq + 1);
   await node.call('session.interrupt', { sessionId: s.id });
   await ch.waitFor('turn.completed');
 });

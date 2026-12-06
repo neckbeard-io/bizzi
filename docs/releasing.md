@@ -129,6 +129,30 @@ node scripts/release/build-desktop.ts --version 0.1.0-local   # this machine's p
 On a Mac this takes a couple of minutes and produces the `.dmg` and `.zip`. Other platforms build
 only on their own runners, because the core's native addons are installed for the host.
 
+### Installing a local build
+
+To run checkout code in the bizzi you use day to day without waiting for CI and an update, run this on macOS:
+
+```sh
+npm run install:local                 # build the working tree, then quit, swap and reopen /Applications/bizzi.app
+npm run install:local -- --skip-ui    # reuse packages/ui/dist
+npm run install:local -- --rollback   # put back the bundle the last install replaced
+```
+
+It takes about 20 s. It builds only the signed `bizzi.app`, with no `.zip` or `.dmg` (`build-desktop.ts
+--app-only`), and checks that the packaged core starts. Then a detached script waits `--delay`
+seconds (default 5), quits the app, and swaps the bundle. Quitting gives running turns up to 30 s
+to finish. Run from an agent inside that bizzi, the tool call returns first, and the session resumes
+after the relaunch. The swap is logged to `~/.bizzi/logs/local-install.log`, and the replaced bundle
+is kept in `~/.bizzi/local-install/previous/bizzi.app`.
+
+The version is `<next release>-local.<UTC timestamp>`, e.g. `0.1.2-local.202611261530`. That sorts
+above `0.1.2-dev.N`, so the Dev channel doesn't replace it with an older CI build, and below
+`0.1.2`, so the next stable release is still offered. To go back to CI builds, run
+`bash scripts/install.sh --dev`. The installed app keeps its own data (`~/.bizzi`); test builds stay
+apart as before. `--target <path>/bizzi.app` installs somewhere else, e.g. a scratch copy, and keeps
+that copy's backup next to it.
+
 ## The self-updater
 
 `apps/desktop/src/update/` (main process), with the UI in Settings › Updates and a pill under the
@@ -149,16 +173,33 @@ sidebar header:
 | .deb | running from `/opt/` | open the package in the system installer (needs root); nothing restarts |
 | unsupported | source checkout, App Translocation, read-only location | explains why; the release page link stays |
 
-Quitting stops the core this app spawned (it drains for up to 30 s), so the swap waits for that. A
-core started separately (launchd `bizzi serve`, Docker) keeps running its own version. The swap is
-logged to `~/.bizzi/logs/update.log`.
+The core keeps running through the swap: a packaged app runs it from its own copy,
+`~/.bizzi/core/<core id>/`, not from inside the bundle, and quitting leaves it running. The core id is
+a content hash of the core and its Node runtime, stamped at build time (`apps/desktop/scripts/stage.ts`)
+and ignoring the version number. When the relaunched app comes up, it compares ids. The same id (a UI-only change,
+or a release that only bumps the version) means it re-adopts the running core and no session notices.
+A different id means the core changed: it is stopped (draining for up to 30 s) and started again from
+a fresh copy, and old copies are removed. **Quit and Stop Sessions** in the tray menu stops the core
+too. A core started separately (launchd `bizzi serve`, Docker) keeps running its own version. The swap
+is logged to `~/.bizzi/logs/update.log`.
 
 ## Signing, and what installers have to do about it
 
 No build is signed with a paid certificate yet, so each OS pushes back on the first install. That's
 expected; don't debug it as breakage.
 
-- **macOS:** ad-hoc signed (`codesign --sign -`, verified in the build). A downloaded `.dmg` is
+- **macOS:** signed with a self-signed certificate, "bizzi code signing" (`scripts/release/mac-signing.ts`,
+  verified in the build). It isn't trusted by Gatekeeper, but it keeps macOS privacy grants
+  (folders, Photos, Accessibility, Screen Recording) across versions: macOS records a grant against
+  "identifier `dev.bizzi.desktop` signed by this certificate", which every later build matches. An
+  ad-hoc signature (`codesign --sign -`) records the build's exact hash instead, so each build lost
+  every grant. Releases sign with the certificate in the `MACOS_SIGNING_P12` /
+  `MACOS_SIGNING_P12_PASSWORD` secrets and fall back to ad-hoc with a warning without them. Local
+  builds sign with the one in your login keychain: `npm run signing:setup` creates it (`--github`
+  also stores it as those secrets, so local builds and releases count as the same app), and the
+  first build asks once for your login password (choose *Always Allow*). Without it they're ad-hoc.
+  Override with `BIZZI_MAC_SIGN_IDENTITY` (a hash or name; `-` for ad-hoc). Don't replace the
+  certificate casually: a new one resets everyone's grants once. A downloaded `.dmg` is
   quarantined, and macOS 15+ calls the app *damaged*. Fix it once after installing:
   `xattr -dr com.apple.quarantine /Applications/bizzi.app`. Self-updates aren't quarantined.
   A clean double-click install later needs a Developer ID certificate, Hardened Runtime and

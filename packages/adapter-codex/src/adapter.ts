@@ -7,16 +7,30 @@ import {
   type AgentCapabilities,
   type AgentProbe,
   type EmitFn,
+  type ImportedHistoryItem,
   type Logger,
   type ModelOption,
+  type NativeSession,
   type SessionMode,
   type StartSessionOptions,
 } from '@bizzi/protocol';
-import type { GetAccountResponse, InitializeParams, Model, ModelListParams, ModelListResponse } from './codex-types.ts';
+import type {
+  GetAccountResponse,
+  InitializeParams,
+  Model,
+  ModelListParams,
+  ModelListResponse,
+  Thread,
+  ThreadItem,
+  ThreadListParams,
+  ThreadListResponse,
+  ThreadReadParams,
+  ThreadReadResponse,
+} from './codex-types.ts';
 import { codexVersion, findCodex } from './locate.ts';
 import { PERMISSION_MODE_NAMES } from './permissions.ts';
 import { AppServerProcess, describeExit, type SpawnSpec } from './process.ts';
-import { CodexSession } from './session.ts';
+import { CodexSession, toolStartFor } from './session.ts';
 
 export const ADAPTER_VERSION = '0.0.1';
 
@@ -57,6 +71,7 @@ export const CODEX_STRUCTURED_CAPABILITIES: AgentCapabilities = {
   modes: ['structured'],
   streaming: 'token',
   steer: true,
+  steerReceipts: true,
   interrupt: true,
   fork: true,
   resume: true,
@@ -219,6 +234,60 @@ export class CodexAdapter implements AgentAdapter {
     );
   }
 
+  /**
+   * Codex threads recorded in `cwd` (`sessions.native`), newest first, from a short-lived app-server's
+   * `thread/list`. Sub-agent threads are left out: they belong to their parent's conversation.
+   */
+  async listNativeSessions(cwd: string, opts: { limit: number }): Promise<Omit<NativeSession, 'sessionId'>[]> {
+    const path = await this.#codexPath();
+    if (!path) throw new BizziError('agent_unavailable', 'codex executable not found');
+    return this.#withProbeServer(
+      path,
+      async (proc, timeout) => {
+        const params: ThreadListParams = { cwd, limit: Math.min(opts.limit * 2, 200), sortKey: 'updated_at', sortDirection: 'desc' };
+        const res = await proc.rpc.request<ThreadListResponse>('thread/list', params, timeout);
+        return res.data
+          .filter((t) => !t.parentThreadId && !t.ephemeral)
+          .slice(0, opts.limit)
+          .map(toNativeSession);
+      },
+      (e, proc) => {
+        const exit = proc?.exitInfo;
+        throw new Error(`could not list codex threads: ${exit ? describeExit(exit, proc?.stderrTail() ?? '') : (e as Error).message}`);
+      },
+    );
+  }
+
+  /**
+   * A Codex thread as imported history (`history.imported`), from a short-lived app-server's
+   * `thread/read`: the user's messages, Codex's replies and one line per tool call, last `maxItems`.
+   */
+  async readNativeHistory(ref: string, opts: { maxItems: number }): Promise<{ items: ImportedHistoryItem[]; omitted: number } | undefined> {
+    const path = await this.#codexPath();
+    if (!path) return undefined;
+    return this.#withProbeServer(
+      path,
+      async (proc, timeout) => {
+        const params: ThreadReadParams = { threadId: ref, includeTurns: true };
+        const res = await proc.rpc.request<ThreadReadResponse>('thread/read', params, timeout);
+        const all: ImportedHistoryItem[] = [];
+        for (const turn of res.thread.turns) {
+          const at = turn.startedAt ? new Date(turn.startedAt * 1000).toISOString() : undefined;
+          for (const item of turn.items) {
+            const h = historyItem(item);
+            if (h) all.push(at ? { ...h, at } : h);
+          }
+        }
+        const items = all.slice(-opts.maxItems);
+        return { items, omitted: all.length - items.length };
+      },
+      (e, proc) => {
+        const exit = proc?.exitInfo;
+        throw new Error(`could not read codex thread ${ref}: ${exit ? describeExit(exit, proc?.stderrTail() ?? '') : (e as Error).message}`);
+      },
+    );
+  }
+
   async start(opts: StartSessionOptions, emit: EmitFn, ctx: AdapterContext): Promise<AdapterSession> {
     if (opts.mode !== 'structured') {
       throw new BizziError('unsupported', `the codex adapter only supports structured mode (got '${opts.mode}')`);
@@ -277,4 +346,34 @@ export function toModelOption(m: Model): ModelOption {
 /** Entry point used by the CLI to discover adapters. */
 export function createAdapters(options: CodexAdapterOptions = {}): AgentAdapter[] {
   return [new CodexAdapter(options)];
+}
+
+const PREVIEW_CHARS = 200;
+
+function toNativeSession(t: Thread): Omit<NativeSession, 'sessionId'> {
+  const s: Omit<NativeSession, 'sessionId'> = { agent: 'codex', ref: t.id, updatedAt: new Date(t.updatedAt * 1000).toISOString() };
+  if (t.createdAt) s.startedAt = new Date(t.createdAt * 1000).toISOString();
+  if (t.name?.trim()) s.title = t.name.trim();
+  const preview = t.preview?.replace(/\s+/g, ' ').trim();
+  if (preview) s.preview = preview.length > PREVIEW_CHARS ? `${preview.slice(0, PREVIEW_CHARS - 1)}…` : preview;
+  return s;
+}
+
+const HISTORY_TEXT_CHARS = 4000;
+
+function clipText(text: string): string {
+  return text.length > HISTORY_TEXT_CHARS ? `${text.slice(0, HISTORY_TEXT_CHARS - 1)}…` : text;
+}
+
+function historyItem(item: ThreadItem): ImportedHistoryItem | undefined {
+  if (item.type === 'userMessage') {
+    const text = item.content
+      .map((c) => (c.type === 'text' ? c.text : ''))
+      .join(' ')
+      .trim();
+    return text ? { kind: 'user', text: clipText(text) } : undefined;
+  }
+  if (item.type === 'agentMessage') return item.text.trim() ? { kind: 'assistant', text: clipText(item.text.trim()) } : undefined;
+  const tool = toolStartFor(item);
+  return tool ? { kind: 'tool', name: tool.name, toolKind: tool.kind, text: tool.title.replace(/\s+/g, ' ').slice(0, 200) } : undefined;
 }

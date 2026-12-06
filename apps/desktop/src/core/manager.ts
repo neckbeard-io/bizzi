@@ -7,7 +7,14 @@
 //   crash, read the ready line from stdout, and restart it with backoff if it dies.
 // - stop: only a core this app spawned is stopped (SIGTERM, which drains), never an attached one.
 //   Ownership is recorded in `<dataDir>/desktop-core.json` so a relaunched app re-adopts a core
-//   that a crashed instance had spawned.
+//   that an earlier instance had spawned.
+// - detach: what quitting does when the core runs from its own copy (copy.ts): the core and its
+//   sessions keep running, and the next launch re-adopts it. The owner file records the core's id;
+//   a relaunched app whose bundle carries a different id restarts that core (the core changed), and
+//   one with the same id just attaches (only the UI or the version changed).
+// - stopping a core is quick: SIGTERM starts its drain, and a second SIGTERM after a grace period
+//   tells it to stop without waiting for turns. It records the turns it cuts off and continues them
+//   on the next start, so a restart onto new code doesn't wait for running work to finish.
 //
 // Electron-free, so it is testable under plain Node.
 
@@ -49,10 +56,25 @@ export interface CoreManagerOptions {
   readyTimeoutMs?: number;
   healthIntervalMs?: number;
   healthTimeoutMs?: number;
+  /** How long a stopping core may stop after the second SIGTERM before it is killed. Default 15 s. */
   stopTimeoutMs?: number;
+  /** How long `stop()` lets running turns finish before the second SIGTERM. Default 5 s. */
+  drainMs?: number;
+  /** The same when replacing an out-of-date core: the new one continues cut-off turns. Default 0.5 s. */
+  handoffMs?: number;
   backoff?: BackoffOptions;
   health?: HealthCheck;
   onStatus?: (status: CoreStatus) => void;
+  /**
+   * The id of the core this app would spawn (copy.ts). When set, an owned core with another id is
+   * restarted on attach. Null/undefined: never restart on attach (dev runs, older builds).
+   */
+  coreId?: string | null;
+}
+
+interface OwnerRecord {
+  pid: number;
+  coreId?: string;
 }
 
 const OWNER_FILE = 'desktop-core.json';
@@ -72,6 +94,7 @@ export class CoreManager {
   #healthTimer: NodeJS.Timeout | null = null;
   #healthFailures = 0;
   #ensuring: Promise<void> | null = null;
+  #runningCoreId: string | null = null;
 
   constructor(opts: CoreManagerOptions) {
     this.#o = opts;
@@ -87,6 +110,11 @@ export class CoreManager {
       lastError: this.#lastError,
       restarts: this.#restarts,
     };
+  }
+
+  /** The id of the core in use when this app owns it (from the owner file or this spawn). */
+  get runningCoreId(): string | null {
+    return this.#runningCoreId;
   }
 
   get logFile(): string {
@@ -110,13 +138,29 @@ export class CoreManager {
     const conn = this.#conn;
     if (this.#owned && conn) {
       this.#log.log('info', 'stopping core', { pid: conn.pid });
-      await this.#terminate(conn.pid, this.#child);
+      await this.#terminate(conn.pid, this.#child, this.#o.drainMs ?? 5000);
       await rm(join(this.#o.dataDir, OWNER_FILE), { force: true });
     } else if (conn) {
       this.#log.log('info', 'detaching from core (not spawned by this app)', { pid: conn.pid });
     }
     this.#conn = null;
     this.#owned = false;
+    this.#child = null;
+    this.#setState('stopped');
+  }
+
+  /** Lets go of the core without stopping it: it keeps serving, and the next launch re-adopts it. */
+  async detach(): Promise<void> {
+    if (this.#state === 'stopped') return;
+    this.#setState('stopping');
+    this.#clearTimers();
+    await this.#ensuring?.catch(() => {});
+    const conn = this.#conn;
+    if (conn) this.#log.log('info', 'leaving the core running', { pid: conn.pid, owned: this.#owned });
+    // Our end of its stdout pipe goes away with us; the core ignores EPIPE after its ready line.
+    this.#child?.stdout?.destroy();
+    this.#child?.unref();
+    this.#conn = null;
     this.#child = null;
     this.#setState('stopped');
   }
@@ -155,7 +199,19 @@ export class CoreManager {
 
   async #attach(ready: ServeReady): Promise<void> {
     const owner = await this.#readOwner();
-    this.#owned = owner === ready.pid;
+    const mine = owner && owner.pid === ready.pid ? owner : null;
+    const want = this.#o.coreId;
+    if (mine && want && mine.coreId !== want) {
+      // The bundle carries a different core than the one running: restart it on the new code.
+      this.#log.log('info', 'running core is out of date; restarting it', { pid: ready.pid, running: mine.coreId ?? null, bundled: want });
+      await this.#terminate(ready.pid, null, this.#o.handoffMs ?? 500);
+      await rm(join(this.#o.dataDir, OWNER_FILE), { force: true });
+      if (this.#isStopping()) return;
+      await this.#spawn();
+      return;
+    }
+    this.#owned = mine !== null;
+    this.#runningCoreId = mine?.coreId ?? null;
     this.#child = null;
     this.#conn = ready;
     this.#since = Date.now();
@@ -176,6 +232,8 @@ export class CoreManager {
     try {
       const env: NodeJS.ProcessEnv = { ...process.env, ...launch.env };
       if (!launch.env?.['ELECTRON_RUN_AS_NODE']) delete env['ELECTRON_RUN_AS_NODE'];
+      // The machine shows as a desktop app on the hub (MachineInfo.install).
+      env['BIZZI_INSTALL'] = 'desktop';
       child = spawn(launch.command, args, {
         stdio: ['ignore', 'pipe', errFd],
         env,
@@ -208,7 +266,7 @@ export class CoreManager {
     }
 
     if (this.#isStopping()) {
-      await this.#terminate(ready.pid, child);
+      await this.#terminate(ready.pid, child, 0);
       return;
     }
 
@@ -217,7 +275,10 @@ export class CoreManager {
     this.#owned = true;
     this.#since = Date.now();
     this.#lastError = undefined;
-    await writeFile(join(this.#o.dataDir, OWNER_FILE), JSON.stringify({ pid: ready.pid, startedAt: new Date().toISOString() }) + '\n');
+    this.#runningCoreId = this.#o.coreId ?? null;
+    const record: OwnerRecord & { startedAt: string } = { pid: ready.pid, startedAt: new Date().toISOString() };
+    if (this.#o.coreId) record.coreId = this.#o.coreId;
+    await writeFile(join(this.#o.dataDir, OWNER_FILE), JSON.stringify(record) + '\n');
     child.once('exit', (code, signal) => this.#onChildExit(child, code, signal));
     this.#log.log('info', 'core ready', { pid: ready.pid, url: ready.url, machineId: ready.machineId });
     this.#setState('running');
@@ -277,34 +338,33 @@ export class CoreManager {
     }, delay);
   }
 
-  async #terminate(pid: number, child: ChildProcess | null): Promise<void> {
-    const timeoutMs = this.#o.stopTimeoutMs ?? 30_000;
+  /**
+   * SIGTERM (the core drains), then after `drainMs` a second SIGTERM (it stops now, recording the
+   * turns it cuts off), then after `stopTimeoutMs` SIGKILL.
+   */
+  async #terminate(pid: number, child: ChildProcess | null, drainMs: number): Promise<void> {
+    const timeoutMs = this.#o.stopTimeoutMs ?? 15_000;
     const gone = child
       ? new Promise<void>((resolve) => {
           if (child.exitCode !== null || child.signalCode !== null) resolve();
           else child.once('exit', () => resolve());
         })
-      : waitForPidExit(pid, timeoutMs + 1000);
-    try {
-      process.kill(pid, 'SIGTERM');
-    } catch {
-      return; // already gone
-    }
-    const timedOut = await Promise.race([gone.then(() => false), sleep(timeoutMs).then(() => true)]);
-    if (timedOut) {
-      this.#log.log('warn', 'core did not drain in time; killing it', { pid, timeoutMs });
-      try {
-        process.kill(pid, 'SIGKILL');
-      } catch {
-        // gone in the meantime
-      }
-    }
+      : waitForPidExit(pid, drainMs + timeoutMs + 1000);
+    const exitedWithin = (ms: number) => Promise.race([gone.then(() => true), sleep(ms).then(() => false)]);
+    if (!signal(pid, 'SIGTERM')) return; // already gone
+    if (await exitedWithin(drainMs)) return;
+    this.#log.log('info', 'asking the core to stop without waiting for turns', { pid, drainMs });
+    if (!signal(pid, 'SIGTERM')) return;
+    if (await exitedWithin(timeoutMs)) return;
+    this.#log.log('warn', 'core did not stop in time; killing it', { pid, timeoutMs });
+    signal(pid, 'SIGKILL');
   }
 
-  async #readOwner(): Promise<number | null> {
+  async #readOwner(): Promise<OwnerRecord | null> {
     try {
-      const v = JSON.parse(await readFile(join(this.#o.dataDir, OWNER_FILE), 'utf8')) as { pid?: unknown };
-      return typeof v.pid === 'number' ? v.pid : null;
+      const v = JSON.parse(await readFile(join(this.#o.dataDir, OWNER_FILE), 'utf8')) as { pid?: unknown; coreId?: unknown };
+      if (typeof v.pid !== 'number') return null;
+      return typeof v.coreId === 'string' ? { pid: v.pid, coreId: v.coreId } : { pid: v.pid };
     } catch {
       return null;
     }
@@ -324,6 +384,16 @@ export class CoreManager {
     if (this.#state === 'stopped') return;
     this.#state = state;
     this.#o.onStatus?.(this.status);
+  }
+}
+
+/** False when the process is already gone. */
+function signal(pid: number, sig: NodeJS.Signals): boolean {
+  try {
+    process.kill(pid, sig);
+    return true;
+  } catch {
+    return false;
   }
 }
 

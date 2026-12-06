@@ -140,6 +140,7 @@ export function toItemInfo(item: KnowledgeItem): KnowledgeItemInfo {
 
 export function toWireSettings(s: KnowledgeSettings): WireSettings {
   return {
+    enabled: s.enabled,
     preset: s.policy.preset,
     defaultAgentScope: s.defaultAgentScope,
     ...(s.policy.overrides && Object.keys(s.policy.overrides).length > 0 ? { overrides: s.policy.overrides } : {}),
@@ -264,6 +265,8 @@ export function createKnowledgeExtension(opts: KnowledgeExtensionOptions): Knowl
   }
 
   async function harvestWorkspace(ctx: ExtensionContext, workspaceId: string): Promise<HarvestResult | undefined> {
+    // Switched off: leave native memory alone; switching back on catches up (knowledge.settings.set).
+    if (!loadSettings(getStore(ctx)).enabled) return undefined;
     const ws = await workspaceById(ctx, workspaceId);
     if (!ws) return undefined;
     const dir = claudeMemoryDir(ws.path, claudeHome);
@@ -475,12 +478,14 @@ export function createKnowledgeExtension(opts: KnowledgeExtensionOptions): Knowl
 
       'knowledge.settings.get': w((_p, _ctx, st) => ({ settings: toWireSettings(loadSettings(st)) })),
 
-      'knowledge.settings.set': w((p, _ctx, st) => {
+      'knowledge.settings.set': w((p, ctx, st) => {
         const raw = p.settings;
         if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new BizziError('bad_request', 'settings must be an object');
         const s = raw as Params;
         const preset = oneOf(s, 'preset', POLICY_PRESETS);
         const defaultAgentScope = oneOf(s, 'defaultAgentScope', SESSION_SCOPE_LEVELS);
+        if (s.enabled !== undefined && typeof s.enabled !== 'boolean') throw new BizziError('bad_request', 'settings.enabled must be a boolean');
+        const enabled = s.enabled as boolean | undefined;
         const cur = loadSettings(st);
         const policy = { ...cur.policy };
         if (preset) policy.preset = preset;
@@ -489,7 +494,11 @@ export function createKnowledgeExtension(opts: KnowledgeExtensionOptions): Knowl
           if (ov && Object.keys(ov).length > 0) policy.overrides = ov;
           else delete policy.overrides;
         }
-        const next = saveSettings(st, { policy, ...(defaultAgentScope ? { defaultAgentScope } : {}) });
+        const next = saveSettings(st, { policy, ...(defaultAgentScope ? { defaultAgentScope } : {}), ...(enabled !== undefined ? { enabled } : {}) });
+        // Switched back on: catch up on native memory saved while it was off.
+        if (enabled && !cur.enabled && opts.harvest !== false) {
+          track(harvestAll(ctx).catch((err) => ctx.logger.log('warn', 'Claude memory harvest after switching on failed', { err: String(err) })));
+        }
         return { settings: toWireSettings(next) };
       }),
 

@@ -5,6 +5,8 @@ export interface AgentCapabilities {
   modes: SessionMode[];
   streaming: 'token' | 'message' | 'none';
   steer: boolean;
+  /** The adapter emits `turn.steer.delivered` when steered input reaches the model. */
+  steerReceipts?: boolean;
   interrupt: boolean;
   fork: boolean;
   resume: boolean;
@@ -31,6 +33,8 @@ export interface AgentCapabilities {
   questions?: boolean;
   /** The adapter emits `context.updated` (usage.md §1). */
   context?: boolean;
+  /** The adapter emits `background.updated` (background work between turns). */
+  backgroundTasks?: boolean;
   /** The adapter emits `account.usage` snapshots (usage.md §3). */
   accountUsage?: boolean;
 }

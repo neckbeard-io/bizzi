@@ -4,16 +4,20 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { createJsonLogger, createNode, isLogLevel, startServer, type BizziServer, type NodeExtension } from '@bizzi/core';
-import type { AgentAdapter, ServeReady } from '@bizzi/protocol';
+import { createJsonLogger, createNode, isLogLevel, platformPermissionsBackend, platformPowerBackend, startServer, type BizziServer, type NodeExtension } from '@bizzi/core';
+import { cleanNpmScriptEnv, type AgentAdapter, type Logger, type ServeReady } from '@bizzi/protocol';
 import { createContainersExtension } from '@bizzi/containers';
 import { createRoutingExtension, routerOptionsFromEnv, type RouterOptions } from '@bizzi/routing';
 import { loadAdapters } from './adapters.ts';
 import { createKnowledgeRuntime } from './knowledge.ts';
-import { startHubLink } from './link.ts';
+import { HubControl } from './link.ts';
 import { loadOrchestration } from './orchestration.ts';
 import { loadServices } from './services.ts';
 import { defaultDataDir, resolveDir, UsageError } from './util.ts';
+import { loadTitleSuggester } from './titles.ts';
+
+/** How long a stop may take after the second signal before the process exits anyway. */
+const STOP_BACKSTOP_MS = 15_000;
 
 export const SERVE_HELP = `Usage: bizzi serve [options]
 
@@ -37,7 +41,10 @@ other BIZZI_ROUTER_* variables, as for "bizzi hub serve". The model only has to 
 machine; a hub without a classifier of its own borrows this one (route.score).
 
 Prints one JSON "ready" line on stdout when listening; logs go to stderr.
-SIGTERM/SIGINT drain running turns (up to $BIZZI_DRAIN_SECONDS, default 120) before exiting.`;
+SIGTERM/SIGINT drain running turns (up to $BIZZI_DRAIN_SECONDS, default 120) before exiting; a second
+signal stops without waiting.
+Turns still running then are continued automatically on the next start
+(BIZZI_RESUME_INTERRUPTED=0 turns that off).`;
 
 function parsePort(v: string): number {
   const n = Number(v);
@@ -83,6 +90,7 @@ export async function serve(argv: string[], version: string): Promise<void> {
   const level = values['log-level'] ?? process.env.BIZZI_LOG_LEVEL ?? 'info';
   if (!isLogLevel(level)) throw new UsageError(`invalid log level: ${level}`);
   const logger = createJsonLogger({ level });
+  dropNpmScriptEnv(logger);
   const port = parsePort(values.port);
   const dataDir = resolveDir(values['data-dir'] ?? defaultDataDir());
   const token = values.token || process.env.BIZZI_TOKEN || randomBytes(24).toString('base64url');
@@ -124,18 +132,38 @@ export async function serve(argv: string[], version: string): Promise<void> {
   const routing = createRoutingExtension({ ...routerOpts, logger: logger.child({ component: 'router' }) }, { dbPath: join(dataDir, 'routing.db') });
   // ---- container workspaces (topology.md §7): only with a configured daemon (BIZZI_DOCKER_HOST, …)
   const containers = createContainersExtension({ logger: logger.child({ component: 'containers' }) });
-  const extensions: NodeExtension[] = [...(services?.extensions ?? []), ...(orchestration ? [orchestration] : []), routing, containers];
+  // ---- the hub link: started once the node is up; hub.status / hub.join for the desktop app
+  const hubUrl = values.connect || process.env.BIZZI_HUB_URL || undefined;
+  const hub = new HubControl({ dataDir, ...(hubUrl ? { url: hubUrl } : {}), ...(process.env.BIZZI_PAIR_CODE ? { pairCode: process.env.BIZZI_PAIR_CODE } : {}), logger });
+  const extensions: NodeExtension[] = [...(services?.extensions ?? []), ...(orchestration ? [orchestration] : []), routing, containers, hub.extension()];
 
+  // Untitled sessions are named from their first message; a configured utility model refines that.
+  const suggestTitle = await loadTitleSuggester(dataDir, logger);
+
+  const power = platformPowerBackend();
+  // Prompts need the logged-in GUI session; node.machine isn't built yet, so it's read when asked.
+  let headful = (): boolean => true;
+  const permissions = platformPermissionsBackend(process.platform, () => headful());
   const node = await createNode({
     dataDir,
     machineName: values.name,
     adapters,
     logger,
     version,
-    ...(knowledge ? { prepareStart: knowledge.prepareStart } : {}),
+    ...(knowledge ? { prepareStart: knowledge.prepareStart, machineExtras: () => knowledge.enabled(node.machine.id) } : {}),
     ...(extensions.length > 0 ? { extensions } : {}),
+    // Turns cut off by the last shutdown continue on their own (updates.md §7); 0 turns that off.
+    resumeInterrupted: process.env.BIZZI_RESUME_INTERRUPTED !== '0',
+    ...(suggestTitle ? { suggestTitle } : {}),
+    // Holds this machine awake while its agents work, per the machine's keep-awake setting (spec §8.1).
+    ...(power ? { power } : {}),
+    // macOS privacy permissions for agents (spec §8.2): checked and asked for from the machine page.
+    ...(permissions ? { permissions } : {}),
   });
   knowledge?.bindMachine(() => node.machine);
+  headful = () => node.machine.headful;
+  const historyEndpoint = orchestration?.historyEndpoint?.bind(orchestration);
+  if (historyEndpoint) knowledge?.bindHistory(historyEndpoint);
   let server: BizziServer;
   try {
     server = await startServer(node, { host: values.host, port, token, logger });
@@ -151,23 +179,40 @@ export async function serve(argv: string[], version: string): Promise<void> {
   writeFileSync(serveJson, JSON.stringify(ready) + '\n', { mode: 0o600 });
   process.on('exit', removeServeJson);
   process.stdout.write(JSON.stringify(ready) + '\n');
+  // The desktop app reads the ready line and may then quit, leaving this core running: its end of
+  // the pipe closes, and a later stdout write must not take the node down with EPIPE.
+  process.stdout.on('error', () => {});
   logger.log('info', 'node ready', { url: server.url, machineId: node.machine.id, dataDir, adapters: adapters.length });
-  const hubUrl = values.connect || process.env.BIZZI_HUB_URL || undefined;
-  const hubLink = startHubLink(node, { dataDir, url: hubUrl, pairCode: process.env.BIZZI_PAIR_CODE || undefined, logger });
+  hub.start(node);
 
-  let shuttingDown = false;
+  // First signal: drain, then stop. Second: stop now (running turns are cut off cleanly and continue
+  // on the next start); the desktop app sends it when it hands over to a new core. Third: exit.
+  let signals = 0;
+  let hurry: () => void = () => {};
+  const hurried = new Promise<false>((resolve) => (hurry = () => resolve(false)));
   const shutdown = async (signal: NodeJS.Signals) => {
-    if (shuttingDown) {
-      logger.log('warn', 'second signal; exiting without waiting for turns', { signal });
+    signals++;
+    if (signals === 2) {
+      logger.log('info', 'second signal; stopping without waiting for turns', { signal, activeTurns: node.sessions.activeTurns() });
+      hurry();
+      // Backstop: a stop that hangs must not keep the next core from starting.
+      setTimeout(() => {
+        logger.log('warn', 'stop took too long; exiting', {});
+        removeServeJson();
+        process.exit(1);
+      }, STOP_BACKSTOP_MS).unref();
+      return;
+    }
+    if (signals > 2) {
+      logger.log('warn', 'third signal; exiting now', { signal });
       removeServeJson();
       process.exit(1);
     }
-    shuttingDown = true;
     logger.log('info', 'draining', { signal, activeTurns: node.sessions.activeTurns(), drainSeconds });
     try {
-      const drained = await node.drain(drainSeconds * 1000);
+      const drained = await Promise.race([node.drain(drainSeconds * 1000), hurried]);
       if (!drained) logger.log('warn', 'drain timed out; stopping running turns', { activeTurns: node.sessions.activeTurns() });
-      await hubLink?.close();
+      await hub.close();
       await server.close();
       await node.close();
       logger.log('info', 'stopped');
@@ -189,4 +234,18 @@ export function readReady(path: string): ServeReady | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Started from an npm script (`npm run dev`, or an app reopened by one), the node would pass npm's
+ * script environment on to every agent session and terminal: `npm_config_local_prefix` and friends
+ * point npm at bizzi's checkout, and PATH starts with its `node_modules/.bin`. Take it out of this
+ * process's environment before anything is spawned; what the user set stays.
+ */
+export function dropNpmScriptEnv(logger: Logger, env: NodeJS.ProcessEnv = process.env): void {
+  const { env: clean, removed, removedPath } = cleanNpmScriptEnv(env);
+  if (!removed.length && !removedPath.length) return;
+  for (const k of removed) delete env[k];
+  if (clean.PATH !== undefined) env.PATH = clean.PATH;
+  logger.log('info', 'dropped the npm script environment', { vars: removed.length, pathEntries: removedPath.length });
 }

@@ -9,9 +9,14 @@ import { AGENT_KINDS, BizziError } from '@bizzi/protocol';
 import type { AgentKind } from '@bizzi/protocol';
 import { addKnowledge, defaultScopeLevel, forgetKnowledge, originFromContext, updateKnowledge } from './pipeline.ts';
 import type { WriteResult } from './pipeline.ts';
+import { registerHistoryTools, type HistorySource } from './history.ts';
+import { registerBrowseTools } from './mcp-browse.ts';
 import { loadSettings } from './policy.ts';
 import { rankMemories } from './resolver.ts';
+import { DUPLICATE_AT, findSimilar } from './similar.ts';
+import type { SimilarItem } from './similar.ts';
 import { contextHasLevel, scopeLabel } from './scope.ts';
+import { contentHash } from './store.ts';
 import type { KnowledgeStore } from './store.ts';
 import type { KnowledgeContext, KnowledgeItem, SessionScopeLevel } from './types.ts';
 import { MEMORY_KINDS, SESSION_SCOPE_LEVELS } from './types.ts';
@@ -20,7 +25,8 @@ export const MCP_SERVER_VERSION = '0.0.1';
 
 const SCOPE_GUIDE =
   'Scopes: "workspace" = only this directory on this machine; "project" = this project on every machine and ' +
-  'workspace; "machine" = this machine, every project (e.g. local paths, installed tools); "global" = you, ' +
+  'workspace; "machine" = this machine, every project: facts about this computer itself (local paths, installed ' +
+  'tools), not notes about a server you reach from it, which belong in the workspace you work on them from; "global" = you, ' +
   'everywhere (personal style and preferences); "session" = this session only (scratch notes). "tag" items apply ' +
   'on every machine with that tag; the user sets them, so you see them but cannot write at that scope.';
 
@@ -37,6 +43,16 @@ export function serverInstructions(ctx: KnowledgeContext): string {
     '- When the user tells you to always / never do something, record it with rule_add and userRequested: true. ' +
       'Only propose rules on your own initiative (userRequested: false) when clearly useful; they go to the user for review.',
     '- If something you find is wrong or outdated, fix it with knowledge_update or retire it with knowledge_forget.',
+    '- To see what applies to you: rules_in_effect lists the rules in force with their ids (to cite or fix them); ' +
+      'knowledge_list browses rules and memories by scope, kind, tags and status, including suggestions you proposed ' +
+      'that are still waiting for review; knowledge_get reads one item in full with its history.',
+    '- Before proposing something, check knowledge_list for a pending suggestion that already says it. You can amend ' +
+      '(knowledge_update) or withdraw (knowledge_forget) suggestions this session made, not other sessions\' ones.',
+    '- When a workspace or project item turns out to hold more widely, propose the move with knowledge_promote.',
+    '- For what earlier sessions in this project did (any agent, including ended sessions): history_search finds ' +
+      'where something was asked or answered, and handoff_brief summarises one session (what it was asked, files ' +
+      'changed, PRs, where it ended, open questions) so you can pick up or check its work.',
+    'Approving or rejecting suggestions is the user\'s, in their inbox; no tool does it.',
     SCOPE_GUIDE,
     `Scopes available in this session: ${available.join(', ')}. When you omit scope, the user's default applies.`,
     'Depending on the user\'s settings a write may go live immediately or wait in their inbox as a suggestion; the tool result says which.',
@@ -91,6 +107,53 @@ function describeWrite(verb: string, r: WriteResult): CallToolResult {
   });
 }
 
+function similarLine(s: SimilarItem): string {
+  const pending = s.item.status === 'suggested' ? ', pending review' : '';
+  return `- [${s.item.id}] (${scopeLabel(s.item.scope)}${pending}) ${s.item.title}`;
+}
+
+/** The tools' answer when a new item restates one that already exists: nothing is saved. */
+function similarRefusal(type: 'rule' | 'memory', similar: SimilarItem[]): CallToolResult {
+  const verb = type === 'rule' ? 'rule_add' : 'memory_add';
+  return text(
+    `Not saved: this ${type} says much the same as what already exists:\n${similar.map(similarLine).join('\n')}\n` +
+      `Change the existing ${type} with knowledge_update (merge anything new into it) instead of adding a second copy. ` +
+      `If yours is genuinely a different ${type}, call ${verb} again with distinct: true.`,
+    {
+      saved: false,
+      similar: similar.map((s) => ({ id: s.item.id, title: s.item.title, status: s.item.status, similarity: Number(s.similarity.toFixed(2)) })),
+    },
+  );
+}
+
+/** Saved, but related items exist: say so, so the agent can fold them together if they overlap. */
+function withRelated(res: CallToolResult, related: SimilarItem[]): CallToolResult {
+  if (related.length === 0 || res.isError) return res;
+  const first = res.content[0];
+  if (first?.type !== 'text') return res;
+  const note = `\nRelated existing items (if one now says the same, retire or merge it):\n${related.map(similarLine).join('\n')}`;
+  return {
+    ...res,
+    content: [{ type: 'text', text: first.text + note }, ...res.content.slice(1)],
+    ...(res.structuredContent ? { structuredContent: { ...res.structuredContent, related: related.map((s) => s.item.id) } } : {}),
+  };
+}
+
+/**
+ * Near-duplicates to refuse. When the exact same text already exists, the pipeline's own dedupe
+ * answers instead ("Already known"), so nothing is refused here.
+ */
+function similarDupes(similar: SimilarItem[], type: 'rule' | 'memory', title: string, body: string): SimilarItem[] {
+  const hash = contentHash(type, title, body);
+  if (similar.some((s) => s.item.contentHash === hash)) return [];
+  return similar.filter((s) => s.similarity >= DUPLICATE_AT);
+}
+
+const distinctSchema = z
+  .boolean()
+  .optional()
+  .describe('Save even though a similar item exists. Only after checking that the existing one says something different.');
+
 const scopeSchema = z.enum(SESSION_SCOPE_LEVELS as [SessionScopeLevel, ...SessionScopeLevel[]]);
 const agentsSchema = z.array(z.enum(AGENT_KINDS as [AgentKind, ...AgentKind[]]));
 const kindSchema = z.enum(MEMORY_KINDS as [(typeof MEMORY_KINDS)[number], ...(typeof MEMORY_KINDS)[number][]]);
@@ -98,6 +161,8 @@ const kindSchema = z.enum(MEMORY_KINDS as [(typeof MEMORY_KINDS)[number], ...(ty
 export interface KnowledgeMcpOptions {
   /** Max results for memory_search. Default 10. */
   searchLimit?: number;
+  /** Session history for history_search / handoff_brief; without it they say they are unavailable. */
+  history?: HistorySource;
 }
 
 /** Build the MCP server for one session context. Connect it to a transport yourself (see mcp-server.ts). */
@@ -171,10 +236,14 @@ export function createKnowledgeMcpServer(store: KnowledgeStore, ctx: KnowledgeCo
         scope: scopeSchema.optional().describe(scopeDesc),
         appliesTo: agentsSchema.optional().describe('Limit to certain agents. Omit for all agents (the usual case).'),
         tags: z.array(z.string()).optional(),
+        distinct: distinctSchema,
       },
     },
     async (args) => {
       try {
+        const similar = findSimilar(store, ctx, { type: 'memory', title: args.title, body: args.body });
+        const dupes = similarDupes(similar, 'memory', args.title, args.body);
+        if (dupes.length > 0 && !args.distinct) return similarRefusal('memory', dupes);
         const r = addKnowledge(
           store,
           {
@@ -188,7 +257,7 @@ export function createKnowledgeMcpServer(store: KnowledgeStore, ctx: KnowledgeCo
           },
           originFromContext(ctx, 'tool'),
         );
-        return describeWrite('Saved', r);
+        return withRelated(describeWrite('Saved', r), r.duplicate ? [] : similar.filter((s) => s.item.id !== r.item.id));
       } catch (err) {
         return errorResult(err);
       }
@@ -210,10 +279,14 @@ export function createKnowledgeMcpServer(store: KnowledgeStore, ctx: KnowledgeCo
         scope: scopeSchema.describe(scopeDesc),
         appliesTo: agentsSchema.optional().describe('e.g. ["codex"] for "Codex: run just fmt before finishing". Omit for all agents.'),
         userRequested: z.boolean().describe('True only if the user explicitly asked for this rule.'),
+        distinct: distinctSchema,
       },
     },
     async (args) => {
       try {
+        const similar = findSimilar(store, ctx, { type: 'rule', title: args.title, body: args.body });
+        const dupes = similarDupes(similar, 'rule', args.title, args.body);
+        if (dupes.length > 0 && !args.distinct) return similarRefusal('rule', dupes);
         const r = addKnowledge(
           store,
           {
@@ -225,7 +298,7 @@ export function createKnowledgeMcpServer(store: KnowledgeStore, ctx: KnowledgeCo
           },
           originFromContext(ctx, 'tool', { userRequested: args.userRequested }),
         );
-        return describeWrite('Rule recorded', r);
+        return withRelated(describeWrite('Rule recorded', r), r.duplicate ? [] : similar.filter((s) => s.item.id !== r.item.id));
       } catch (err) {
         return errorResult(err);
       }
@@ -239,7 +312,8 @@ export function createKnowledgeMcpServer(store: KnowledgeStore, ctx: KnowledgeCo
       description:
         'Correct or refine an existing rule or memory by id (ids appear in [brackets] in your instructions and in ' +
         'search results). Creates a new version that supersedes the old one, so the change is auditable and ' +
-        `reversible. Only pass the fields that change. ${scopeDesc}`,
+        'reversible. Also amends a pending suggestion this session made (not other sessions\' suggestions; ' +
+        `approval is the user's). To widen an item's scope, prefer knowledge_promote. Only pass the fields that change. ${scopeDesc}`,
       inputSchema: {
         id: z.string().min(1),
         title: z.string().min(1).max(200).optional(),
@@ -281,7 +355,8 @@ export function createKnowledgeMcpServer(store: KnowledgeStore, ctx: KnowledgeCo
       description:
         'Retire a rule or memory that is wrong or no longer true, by id. It is tombstoned (kept for audit, hidden ' +
         'from every session) or, when the user\'s policy requires review, a forget request goes to their inbox. ' +
-        'Prefer knowledge_update when the item just needs correcting.',
+        'Prefer knowledge_update when the item just needs correcting. On a pending suggestion this session made, it ' +
+        'withdraws the suggestion at once; other sessions\' suggestions are the user\'s to reject.',
       inputSchema: {
         id: z.string().min(1),
         reason: z.string().optional().describe('Why it should go (shown to the user on review).'),
@@ -312,32 +387,9 @@ export function createKnowledgeMcpServer(store: KnowledgeStore, ctx: KnowledgeCo
     },
   );
 
-  const notYet = (tool: string, what: string): CallToolResult =>
-    text(`${tool} is not available yet in this version of bizzi (${what}). Use memory_search for saved knowledge instead.`, {
-      available: false,
-    });
+  registerBrowseTools(server, store, ctx);
 
-  server.registerTool(
-    'history_search',
-    {
-      title: 'Search past sessions (not available yet)',
-      description:
-        'Search past sessions across all agents and machines in this project. Not available yet: it returns a ' +
-        '"not available" notice. Use memory_search meanwhile.',
-      inputSchema: { query: z.string().min(1) },
-    },
-    async () => notYet('history_search', 'session history search across agents and machines'),
-  );
-
-  server.registerTool(
-    'handoff_brief',
-    {
-      title: 'Brief on an earlier session (not available yet)',
-      description: 'What an earlier session was doing, for picking up its work. Not available yet: it returns a "not available" notice.',
-      inputSchema: { sessionId: z.string().min(1) },
-    },
-    async () => notYet('handoff_brief', 'session handoff briefs'),
-  );
+  registerHistoryTools(server, opts.history);
 
   return server;
 }

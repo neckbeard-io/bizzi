@@ -1,8 +1,8 @@
 // Per-agent launch recipes for terminal mode: which binary, how StartSessionOptions map to flags.
 //
 // Verification status (see README): claude flags checked against `claude --help` (2.1.311);
-// opencode flags against `opencode --help` (2.0.25); codex and agy are not installed on the dev
-// machine, so their flags are from public docs / docs/spec.md and marked unverified.
+// opencode flags against `opencode --help` (2.0.25); agy flags against `agy --help` (1.5.20); codex
+// is not installed on the dev machine, so its flags are from public docs and marked unverified.
 
 import { randomUUID } from 'node:crypto';
 import type { AgentCapabilities, AgentKind, McpServerSpec, StartSessionOptions } from '@bizzi/protocol';
@@ -50,7 +50,7 @@ function ignoredOpts(opts: StartSessionOptions, keys: (keyof StartSessionOptions
 
 function binarySpec(name: string, agentDirs: () => string[] = () => []) {
   return (lookup: { path?: string; extraDirs?: string[] }) =>
-    findBinary(name, { path: lookup.path, extraDirs: [...(lookup.extraDirs ?? commonBinDirs()), ...agentDirs()] });
+    findBinary(name, { path: lookup.path, extraDirs: [...(lookup.extraDirs ?? commonBinDirs()), ...agentDirs()], agent: true });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -178,22 +178,26 @@ export function opencodeSpec(): TerminalAgentSpec {
   };
 }
 
+/** agy's `--mode` values (the default mode has no flag). */
+const AGY_MODES = ['accept-edits', 'auto', 'plan'];
+
 export function agySpec(): TerminalAgentSpec {
   return {
     agent: 'agy',
     binaryName: 'agy',
     resolveBinary: binarySpec('agy'),
     buildLaunch(opts, native) {
-      // UNVERIFIED (agy not installed here): flags from docs/spec.md §6.7.
+      // Verified against `agy --help` 1.5.20: --conversation <id>, --model, --effort, --mode.
       const args: string[] = [];
       if (native) args.push('--conversation', native);
+      if (opts.model) args.push('--model', opts.model);
       if (opts.effort) args.push('--effort', opts.effort);
-      const ignored = ignoredOpts(opts, ['model', 'systemPromptAppend', 'mcpServers']);
-      if (opts.permissionMode === 'plan') args.push('--mode', 'plan');
-      else if (opts.permissionMode) ignored.push('permissionMode');
+      const ignored = ignoredOpts(opts, ['systemPromptAppend', 'mcpServers']);
+      if (opts.permissionMode && AGY_MODES.includes(opts.permissionMode)) args.push('--mode', opts.permissionMode);
+      else if (opts.permissionMode && opts.permissionMode !== 'default') ignored.push('permissionMode');
       return { args, nativeRef: native, ignored };
     },
-    capabilities: { resume: true },
-    notes: ['terminal mode only (no structured protocol); flags unverified (agy not installed when written)'],
+    capabilities: { resume: true, permissionModes: ['default', ...AGY_MODES] },
+    notes: ['terminal mode (TUI); flags verified against agy --help 1.5.20. Structured mode runs `agy acp` (@bizzi/adapter-acp)'],
   };
 }

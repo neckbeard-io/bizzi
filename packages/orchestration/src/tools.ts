@@ -6,7 +6,18 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import type { BizziNode } from '@bizzi/core';
 import { DEFAULT_READ_TOKENS, DEFAULT_WAIT_MS, MAX_READ_TOKENS, MAX_WAIT_MS, WAIT_UNTIL, type WaitUntil } from '@bizzi/core';
-import { AGENT_KINDS, BizziError, type AgentKind, type SessionInfo } from '@bizzi/protocol';
+import { OVERVIEW_DEFAULT_LIMIT, OVERVIEW_MAX_LIMIT, type OverviewResult } from '@bizzi/core';
+import { AGENT_KINDS, BizziError, type AgentKind, type SessionInfo, type SessionStatus } from '@bizzi/protocol';
+
+/** machines_list: how bizzi runs on each machine (MachineInfo.install). */
+const INSTALL_LABEL = { desktop: 'desktop app', host: 'host install', container: 'container' } as const;
+
+const SESSION_STATUSES: [SessionStatus, ...SessionStatus[]] = ['starting', 'running', 'waiting_input', 'waiting_approval', 'idle', 'paused', 'ended', 'failed'];
+
+/** Longest session_wait without a progress token: under the 300 s a silent MCP call may last in Claude Code. */
+export const SILENT_WAIT_MAX_MS = 240_000;
+/** Keep-alive interval for session_wait when the client sent a progress token. */
+export const PROGRESS_EVERY_MS = 30_000;
 
 export const MCP_SERVER_NAME = 'bizzi-agents';
 export const MCP_SERVER_VERSION = '0.0.1';
@@ -24,6 +35,11 @@ export const SERVER_INSTRUCTIONS = [
     'opted in (parentAnswersApprovals), session_wait also lists them with what you may do, and session_answer answers ' +
     'them: allow only what you could do yourself without asking, inside the helper\'s workspace; deny anything. The user ' +
     'can still answer first; then session_answer says it was already answered.',
+  'To see the other sessions on this machine (not only your helpers): sessions_overview lists every session with its ' +
+    'last prompt, last reply and whether it waits on the user; session_peek reads any one of them like session_read. ' +
+    'Both are read-only: you can only drive (send, answer, stop) helpers you started.',
+  "To pick up an earlier conversation, including one started outside bizzi: native_sessions_list finds the agents' own " +
+    'conversations in a workspace, and session_start `resume: <ref>` continues one, with its earlier messages shown.',
 ].join('\n');
 
 /** Short note appended to the system prompt of sessions that get these tools. */
@@ -31,7 +47,10 @@ export const TOOLS_NOTE =
   'You can start helper sessions with the bizzi-agents MCP tools (session_start, session_wait, session_read, ' +
   'session_send, session_answer, session_stop, sessions_list, machines_list): any installed agent on this machine, optionally ' +
   'in a git worktree (`worktree: "<branch>"`), or on another online machine (`machine: "<name>"`). Give helpers ' +
-  'self-contained prompts, read their structured results instead of asking for transcripts, and stop them when done.';
+  'self-contained prompts, read their structured results instead of asking for transcripts, and stop them when done. ' +
+  'sessions_overview and session_peek show every other session on this machine (read-only), e.g. to check that nothing ' +
+  'is left uncommitted or waiting on the user. native_sessions_list plus session_start `resume` pick up an earlier ' +
+  'conversation of an agent, including one started outside bizzi.';
 
 function text(t: string, structured?: Record<string, unknown>): CallToolResult {
   return { content: [{ type: 'text', text: t }], ...(structured ? { structuredContent: structured } : {}) };
@@ -62,7 +81,16 @@ const agentSchema = z.enum(AGENT_KINDS as [AgentKind, ...AgentKind[]]);
 const sessionIdSchema = z.string().min(1).describe('A helper id returned by session_start.');
 
 /** The MCP server for one calling session. Stateless: build one per HTTP request. */
-export function createAgentsMcpServer(node: BizziNode, callerId: string): McpServer {
+export interface AgentsMcpOptions {
+  /** session_wait keep-alive interval when the client sent a progress token (default PROGRESS_EVERY_MS). */
+  progressEveryMs?: number;
+  /** Longest session_wait without a progress token (default SILENT_WAIT_MAX_MS). */
+  silentWaitMaxMs?: number;
+}
+
+export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: AgentsMcpOptions = {}): McpServer {
+  const progressEveryMs = opts.progressEveryMs ?? PROGRESS_EVERY_MS;
+  const silentWaitMaxMs = opts.silentWaitMaxMs ?? SILENT_WAIT_MAX_MS;
   const orch = node.orchestration;
   const server = new McpServer(
     { name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION },
@@ -79,9 +107,11 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string): McpSer
         'everything it needs in the prompt. `worktree: "<branch>"` runs it in a git worktree of the workspace (created ' +
         'if needed) so its edits stay separate. `scope: "child"` (default) stops it when you stop; "detached" outlives ' +
         'you. Its permission mode is never looser than yours. On another machine it works on that machine\'s copy of ' +
-        'the files (commit and push anything it should see first); an offline machine fails right away.',
+        'the files (commit and push anything it should see first); an offline machine fails right away. ' +
+        '`resume: "<ref>"` continues one of the agent\'s own earlier conversations (see native_sessions_list) instead ' +
+        'of starting fresh; `prompt` is then the next message in it.',
       inputSchema: {
-        agent: agentSchema.describe('claude, codex, opencode, agy (terminal) or shell.'),
+        agent: agentSchema.describe('claude, codex, opencode, agy or shell.'),
         prompt: z.string().min(1).describe('The task, self-contained.'),
         machine: z.string().optional().describe('Machine name or id (see machines_list). Default: this machine.'),
         workspace: z
@@ -90,10 +120,14 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string): McpSer
           .describe('Workspace id or path registered on the target machine. Default: yours, or on another machine the one linked to yours (same repository).'),
         worktree: z.string().optional().describe('Branch name: run in a worktree of the workspace on this branch.'),
         model: z.string().optional(),
-        permissionMode: z.string().optional().describe('Agent permission mode; clamped to be no looser than yours.'),
+        permissionMode: z.string().optional().describe("Agent permission mode; clamped to be no looser than yours. Omit it to use yours (same agent) or the agent's default."),
         effort: z.string().optional(),
         scope: z.enum(['child', 'detached']).optional(),
         title: z.string().optional().describe('Shown in the session list. Default: the start of the prompt.'),
+        resume: z
+          .string()
+          .optional()
+          .describe("An agent-native conversation id from native_sessions_list (a Claude session id, a Codex thread id): continue it instead of starting fresh. `agent` must match."),
         budget: z
           .object({
             usd: z.number().nonnegative().optional().describe('Metered spend cap (pay-per-token logins only).'),
@@ -118,6 +152,7 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string): McpSer
           ...(args.scope ? { scope: args.scope } : {}),
           ...(args.title ? { title: args.title } : {}),
           ...(args.budget ? { budget: args.budget } : {}),
+          ...(args.resume ? { resumeRef: args.resume } : {}),
         });
         const s = r.session;
         const where = r.workspace.kind === 'worktree' ? `worktree ${r.workspace.path} (branch ${r.workspace.branch})` : r.workspace.path;
@@ -181,7 +216,8 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string): McpSer
         '(finished, or waiting on the user); "waiting" = it needs the user (approval, question, budget); "ended". ' +
         'When you may answer its approvals (parentAnswersApprovals), "done" also returns for a new one you may answer, ' +
         'and `pending` lists them for session_answer. ' +
-        `On timeout (default ${DEFAULT_WAIT_MS / 1000}s) reached is false; call again.`,
+        `On timeout (default ${DEFAULT_WAIT_MS / 1000}s) reached is false; call again. Long waits send progress ` +
+        `keep-alives, or return after ${SILENT_WAIT_MAX_MS / 1000}s when your client can't receive them.`,
       inputSchema: {
         sessionId: sessionIdSchema,
         until: z.enum(WAIT_UNTIL as [WaitUntil, ...WaitUntil[]]).optional().describe('Default "done".'),
@@ -190,8 +226,27 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string): McpSer
     },
     async (args, extra) => {
       try {
-        const ms = args.timeout !== undefined ? Math.round(args.timeout * 1000) : DEFAULT_WAIT_MS;
-        const r = await orch.wait(callerId, args.sessionId, args.until ?? 'done', ms, extra.signal);
+        let ms = args.timeout !== undefined ? Math.round(args.timeout * 1000) : DEFAULT_WAIT_MS;
+        // MCP clients abort a call that stays silent too long (Claude Code: 300 s). With a progress token we
+        // send a keep-alive every PROGRESS_EVERY_MS; without one, a long wait returns early (reached: false).
+        const token = extra._meta?.progressToken;
+        if (token === undefined) ms = Math.min(ms, silentWaitMaxMs);
+        let beats = 0;
+        const timer =
+          token === undefined
+            ? undefined
+            : setInterval(() => {
+                beats += 1;
+                extra
+                  .sendNotification({ method: 'notifications/progress', params: { progressToken: token, progress: beats, message: 'still waiting' } })
+                  .catch(() => {});
+              }, progressEveryMs);
+        let r;
+        try {
+          r = await orch.wait(callerId, args.sessionId, args.until ?? 'done', ms, extra.signal);
+        } finally {
+          if (timer) clearInterval(timer);
+        }
         const lines = [`${r.state}${r.reached ? '' : ' (not yet)'}: ${r.reason}`];
         for (const p of r.pending ?? []) {
           lines.push(`- ${p.type} ${p.id}: ${p.title} — you may ${p.parentMay.join(' or ')}${p.note ? ` (${p.note})` : ''}`);
@@ -292,7 +347,7 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string): McpSer
     'sessions_list',
     {
       title: 'List your helpers',
-      description: 'The helpers this session started, with their state.',
+      description: 'The helpers this session started, with their state. For every session on this machine use sessions_overview.',
       inputSchema: {},
     },
     async () => {
@@ -301,6 +356,38 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string): McpSer
         if (helpers.length === 0) return text('No helpers.', { helpers: [] });
         const lines = helpers.map((h) => `${String(h.sessionId)} ${String(h.agent)} ${String(h.status)}${h.title ? ` — ${String(h.title)}` : ''}`);
         return text(lines.join('\n'), { helpers });
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'native_sessions_list',
+    {
+      title: 'List resumable conversations',
+      description:
+        "The agents' own conversations (Claude Code transcripts, Codex threads) recorded in a workspace's folder on this " +
+        'machine, newest first, including ones started outside bizzi. Resume one with session_start `resume: <ref>` ' +
+        '(same agent); `sessionId` marks those bizzi already has a session for.',
+      inputSchema: {
+        workspace: z.string().optional().describe('Workspace id or path on this machine. Default: yours.'),
+        agent: agentSchema.optional().describe('Only this agent\'s conversations.'),
+        limit: z.number().int().min(1).max(200).optional().describe('Default 50.'),
+      },
+    },
+    async (args) => {
+      try {
+        const r = await orch.nativeSessions(callerId, {
+          ...(args.workspace ? { workspace: args.workspace } : {}),
+          ...(args.agent ? { agent: args.agent } : {}),
+          ...(args.limit ? { limit: args.limit } : {}),
+        });
+        if (r.sessions.length === 0) return text(`No resumable conversations in ${r.workspace.path}.`, { workspacePath: r.workspace.path, sessions: [] });
+        const lines = r.sessions.map(
+          (n) => `${n.agent} ${n.ref} · ${n.updatedAt}${n.sessionId ? ` · bizzi session ${n.sessionId}` : ''}\n  ${n.title ?? n.preview ?? ''}${n.title && n.preview ? `\n  first prompt: ${n.preview}` : ''}`,
+        );
+        return text(lines.join('\n'), { workspacePath: r.workspace.path, sessions: r.sessions });
       } catch (err) {
         return errorResult(err);
       }
@@ -320,7 +407,7 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string): McpSer
       try {
         const r = await orch.machines();
         const lines = r.machines.map((m) => {
-          const facts = [m.online ? 'online' : `offline${m.lastSeenAt ? ` since ${m.lastSeenAt}` : ''}`, m.os, m.headful ? 'GUI' : 'headless', ...m.tags.map((t) => `#${t}`)];
+          const facts = [m.online ? 'online' : `offline${m.lastSeenAt ? ` since ${m.lastSeenAt}` : ''}`, m.os, m.headful ? 'GUI' : 'no GUI', ...(m.install ? [INSTALL_LABEL[m.install]] : m.container ? ['container'] : []), ...m.tags.map((t) => `#${t}`)];
           const ws = m.workspaces.length ? `\n  workspaces: ${m.workspaces.map((w) => `${w.name} (${w.path})`).join(', ')}` : '';
           return `${m.name}${m.self ? ' (this machine)' : ''} [${m.id}]: ${facts.join(', ')}${m.description ? ` — ${m.description}` : ''}${ws}`;
         });
@@ -332,5 +419,106 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string): McpSer
     },
   );
 
+  // ---- every session on this node, read-only (not just your helpers)
+  server.registerTool(
+    'sessions_overview',
+    {
+      title: 'Overview of every session',
+      description:
+        'Every session on this machine (not just your helpers), newest first: title, agent, workspace path and ' +
+        'branch, status, parent/helper relation, its last user prompt and last reply (trimmed), whether a turn or ' +
+        'background work is still running, and `waiting` when it needs the user: pending approvals, questions or a ' +
+        'budget stop, or `asks` (a heuristic: its last reply ends by asking the user something). Read-only. Use it ' +
+        'to check what other sessions are doing or whether anything is left for the user. `machine` reads another ' +
+        "machine from the hub's index (states only, no prompts or replies). Paged with offset/limit.",
+      inputSchema: {
+        workspace: z.string().optional().describe('Workspace id or path; a repo workspace includes its worktrees.'),
+        status: z.array(z.enum(SESSION_STATUSES)).optional().describe('Default: every status except "ended".'),
+        agent: agentSchema.optional(),
+        updatedSince: z.string().optional().describe('ISO time or a duration back from now: "90m", "6h", "2d".'),
+        waitingOnly: z.boolean().optional().describe('Only sessions waiting on the user (including the heuristic).'),
+        machine: z.string().optional().describe('Machine name or id (see machines_list). Default: this machine.'),
+        offset: z.number().int().nonnegative().optional(),
+        limit: z.number().int().min(1).max(OVERVIEW_MAX_LIMIT).optional().describe(`Default ${OVERVIEW_DEFAULT_LIMIT}.`),
+      },
+    },
+    async (args) => {
+      try {
+        const r = await node.history.overview(callerId, {
+          ...(args.workspace ? { workspace: args.workspace } : {}),
+          ...(args.status ? { status: args.status } : {}),
+          ...(args.agent ? { agent: args.agent } : {}),
+          ...(args.updatedSince ? { updatedSince: args.updatedSince } : {}),
+          ...(args.waitingOnly !== undefined ? { waitingOnly: args.waitingOnly } : {}),
+          ...(args.machine ? { machine: args.machine } : {}),
+          ...(args.offset !== undefined ? { offset: args.offset } : {}),
+          ...(args.limit !== undefined ? { limit: args.limit } : {}),
+        });
+        return text(overviewText(r), { ...r });
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'session_peek',
+    {
+      title: 'Read any session',
+      description:
+        "session_read's structured summary for any session on this machine, not only your helpers: final message, " +
+        'changed files, tool counts, stop reason, what it waits on, plus its title, workspace and last prompt. ' +
+        'Read-only: you can only send to, answer for or stop your own helpers.',
+      inputSchema: {
+        sessionId: z.string().min(1).describe('Any session id on this machine (see sessions_overview).'),
+        since: z.number().int().nonnegative().optional(),
+        maxTokens: z.number().int().min(100).max(MAX_READ_TOKENS).optional(),
+        detail: z.enum(['summary', 'full', 'diff']).optional(),
+        path: z.string().optional().describe('With detail "diff": the changed file.'),
+      },
+    },
+    async (args) => {
+      try {
+        const r = await node.history.peek(args.sessionId, {
+          ...(args.since !== undefined ? { since: args.since } : {}),
+          ...(args.maxTokens !== undefined ? { maxTokens: args.maxTokens } : {}),
+          ...(args.detail ? { detail: args.detail } : {}),
+          ...(args.path ? { path: args.path } : {}),
+        });
+        return text(JSON.stringify(r, null, 1), { ...r });
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
   return server;
 }
+
+/** One block per session: the head line, then the prompt, reply and what it waits on. */
+export function overviewText(r: OverviewResult): string {
+  const lines = [`${r.machine.name}${r.machine.self ? ' (this machine)' : ''}: ${r.total} session${r.total === 1 ? '' : 's'}${r.sessions.length < r.total ? `, showing ${r.sessions.length}` : ''}`];
+  for (const s of r.sessions) {
+    const where = [s.workspace.path ?? s.workspace.id, s.workspace.branch ? `@${s.workspace.branch}` : ''].join('');
+    const rel = [s.self ? 'you' : '', s.parentId ? `helper of ${s.parentId}` : '', s.helpers?.length ? `${s.helpers.length} helper(s)` : ''].filter(Boolean).join(', ');
+    const busy = [s.turnOpen ? 'turn open' : '', s.background?.length ? `background: ${s.background.join('; ')}` : ''].filter(Boolean).join(', ');
+    lines.push('', `${s.sessionId} ${s.agent} ${s.status} ${s.updatedAt} — ${s.title ?? 'Untitled'} [${where}]${rel ? ` (${rel})` : ''}${busy ? ` {${busy}}` : ''}`);
+    if (s.lastPrompt) lines.push(`  asked: ${s.lastPrompt.text}`);
+    if (s.lastReply) lines.push(`  replied: ${s.lastReply.text}`);
+    const w = s.waiting;
+    if (w) {
+      const why = [
+        ...(w.approvals ?? []).map((a) => `approval: ${a}`),
+        ...(w.questions ?? []).map((q) => `question: ${q}`),
+        ...(w.budget ? [`budget: ${w.budget}`] : []),
+        ...(w.status ? [w.status] : []),
+        ...(w.asks ? [`asks (heuristic): ${w.asks.question}`] : []),
+      ];
+      lines.push(`  WAITING ON THE USER: ${why.join(' | ')}`);
+    }
+  }
+  if (r.nextOffset !== undefined) lines.push('', `More: offset ${r.nextOffset}.`);
+  for (const n of r.notes) lines.push(`(${n})`);
+  return lines.join('\n');
+}
+

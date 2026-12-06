@@ -269,9 +269,11 @@ export class FakeSession implements AdapterSession {
     setImmediate(() => void this.#run(turn, steps));
   }
 
-  async steer(input: InputBlock[]): Promise<void> {
+  async steer(input: InputBlock[], steerId?: string): Promise<void> {
     if (!this.currentTurnId) throw new Error('no turn in progress');
     this.steered.push(input);
+    // Receipt before steer() resolves, as a fast agent can: the core must still order it after turn.steered.
+    if (steerId && this.#adapter.options.capabilities?.steerReceipts) this.#emit({ type: 'turn.steer.delivered', data: { steerId } });
     // Acknowledge after steer() resolves, i.e. after the core's turn.steered, like a real agent would.
     setImmediate(() => {
       if (this.stopped || !this.currentTurnId) return;
@@ -319,6 +321,8 @@ export class FakeSession implements AdapterSession {
       this.#complete(turn, 'interrupted');
     }
     if (this.opts.mode === 'terminal') this.#emit({ type: 'term.exited', data: { exitCode: 0 } });
+    // Like the real adapters (Claude, Codex, PTY): stopping reports the process as ended.
+    this.#emit({ type: 'session.status', data: { status: 'ended' } });
   }
 
   #complete(turn: { id: string; done: boolean }, stopReason: StopReason, error?: string): void {
@@ -499,6 +503,12 @@ export const defaultScript: FakeScript = (input) => {
       for (let i = 0; i < n; i++) steps.push({ type: 'text', text: `step ${i + 1}/${n}`, chunks: 1 }, { type: 'sleep', ms: 50 });
       return steps;
     }
+    case '/bg':
+      // Ends the turn with a background task still running, as Claude does with run_in_background.
+      return [
+        { type: 'emit', event: { type: 'background.updated', data: { tasks: [{ id: 'bg_1', kind: 'shell', description: arg || 'Watch the checks' }] } } },
+        { type: 'text', text: "I'll carry on once it finishes." },
+      ];
     case '/fail':
       return [{ type: 'fail', error: arg || 'scripted failure' }];
     case '/crash':

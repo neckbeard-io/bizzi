@@ -60,6 +60,35 @@ test('session.markSeen is monotonic, clamped to lastSeq, persisted and emits ses
   assert.equal(node2.sessions.get(session.id).session.seenThrough, s.lastSeq);
 });
 
+test('doneSeq tracks the last finished turn, not later events, and is backfilled for older sessions', async (t) => {
+  const { node, workspace, tmp } = await setup(t);
+  const { session } = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
+  assert.equal(session.doneSeq, 0, 'no turn yet');
+  await idle(node, session.id);
+  await node.call('session.send', { sessionId: session.id, input: [{ type: 'text', text: 'hi' }] });
+  const s = await idle(node, session.id);
+  const done = node.bus.replay(sessionChannel(session.id)).filter((e) => e.type === 'turn.completed').at(-1);
+  assert.ok(done);
+  assert.equal(s.doneSeq, done.seq);
+  // Events between turns (here an agent restart marker) move lastSeq but not doneSeq.
+  node.bus.append(sessionChannel(session.id), { type: 'session.restarted', data: { toVersion: '9.9.9', ok: true } });
+  await node.close();
+
+  // A session saved before doneSeq existed gets it from its event log on load.
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(join(tmp.path, 'data', 'node.db'));
+  const row = db.prepare('SELECT info FROM sessions WHERE id = ?').get(session.id) as { info: string };
+  const info = JSON.parse(row.info) as SessionInfo;
+  delete info.doneSeq;
+  db.prepare('UPDATE sessions SET info = ? WHERE id = ?').run(JSON.stringify(info), session.id);
+  db.close();
+  const node2 = await makeNode(join(tmp.path, 'data'));
+  t.after(() => node2.close());
+  const loaded = node2.sessions.get(session.id).session;
+  assert.equal(loaded.doneSeq, done.seq);
+  assert.ok(loaded.lastSeq > done.seq);
+});
+
 test('helpers: spawnedBy/scope/depth, sessions.list filter, child cascade on stop and delete, detached survives', async (t) => {
   const { node, workspace } = await setup(t);
   const { session: parent } = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
@@ -70,7 +99,7 @@ test('helpers: spawnedBy/scope/depth, sessions.list filter, child cascade on sto
   assert.equal(child.session.spawnedBy, parent.id);
   assert.equal(child.session.scope, 'child');
   assert.equal(child.session.depth, 1);
-  assert.equal(child.session.title, 'hello child');
+  assert.equal(child.session.title, 'child', 'titled from the gist of the prompt');
   assert.equal(detached.session.scope, 'detached');
   assert.equal(child.queued, false);
 
@@ -96,12 +125,14 @@ test('helpers: spawnedBy/scope/depth, sessions.list filter, child cascade on sto
   await node.call('session.delete', { sessionId: p2.id });
   await waitFor(() => node.sessions.get(c2.session.id).session.status === 'ended', 5000, 'child of deleted parent ended');
 
-  // Parent that crashes: child stops too.
+  // Parent whose agent crashes: the parent resumes on its next message, so its child keeps going.
   const { session: p3 } = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
   await idle(node, p3.id);
-  const c3 = await orch.startHelper(p3.id, { agent: 'claude', prompt: '/slow 3000' });
+  const c3 = await orch.startHelper(p3.id, { agent: 'claude', prompt: '/slow 300' });
   await node.call('session.send', { sessionId: p3.id, input: [{ type: 'text', text: '/crash' }] });
-  await waitFor(() => node.sessions.get(c3.session.id).session.status === 'ended', 5000, 'child of crashed parent ended');
+  await waitFor(() => node.sessions.get(p3.id).session.status === 'failed', 5000, 'parent failed');
+  await idle(node, c3.session.id);
+  assert.equal(node.sessions.get(c3.session.id).session.status, 'idle');
 });
 
 test('helpers: only the parent may drive them; wait / read summary', async (t) => {
@@ -185,6 +216,10 @@ test('guardrails: depth limit, per-parent and per-machine concurrency (fail and 
   assert.equal((await node.call('orchestration.settings.get', { workspaceId: workspace.id })).settings.maxDepth, DEFAULT_ORCHESTRATION_SETTINGS.maxDepth);
   const a = await orch.startHelper(root.id, { agent: 'claude', prompt: 'a' });
   await rejects(orch.startHelper(root.id, { agent: 'claude', prompt: 'b' }), 'conflict', /1 live helper\(s\) \(max 1\)/);
+  // A refused start makes no worktree (the limit is checked first).
+  const before = node.workspaces.list().length;
+  await rejects(orch.startHelper(root.id, { agent: 'claude', prompt: 'b', worktree: 'feat/refused' }), 'conflict', /1 live helper\(s\) \(max 1\)/);
+  assert.equal(node.workspaces.list().length, before);
 
   // Queue: starts once a slot frees.
   await node.call('orchestration.settings.set', { workspaceId: workspace.id, settings: { onLimit: 'queue' } });
@@ -230,15 +265,22 @@ test('orchestration settings persist across restarts (machine + workspace overri
 
 test('permission clamping: never looser than the parent, across agents', () => {
   const claudeModes = ['default', 'acceptEdits', 'plan', 'bypassPermissions', 'dontAsk'];
-  const clamp = (parentAgent: 'claude' | 'codex' | 'opencode' | 'agy', parentMode: string | undefined, agent: 'claude' | 'codex' | 'opencode' | 'agy', requested?: string, available?: string[]) =>
+  type Kind = 'claude' | 'codex' | 'opencode' | 'agy' | 'shell';
+  const clamp = (parentAgent: Kind, parentMode: string | undefined, agent: Kind, requested?: string, available?: string[]) =>
     clampPermission({ parentAgent, parentMode, agent, requested, ...(available ? { available } : {}) });
   assert.deepEqual(clamp('claude', 'acceptEdits', 'claude', 'acceptEdits', claudeModes), { permissionMode: 'acceptEdits' });
   assert.deepEqual(clamp('claude', 'plan', 'claude', 'bypassPermissions', claudeModes), {
     permissionMode: 'plan',
     note: "permission mode bypassPermissions is looser than the parent's (plan); using plan",
   });
-  // No request: the helper agent's default, capped at the parent's level.
-  assert.deepEqual(clamp('claude', 'bypassPermissions', 'claude', undefined, claudeModes), { permissionMode: 'default' });
+  // No request, same agent: the parent's mode.
+  assert.deepEqual(clamp('claude', 'bypassPermissions', 'claude', undefined, claudeModes), { permissionMode: 'bypassPermissions' });
+  assert.deepEqual(clamp('claude', 'acceptEdits', 'claude', undefined, claudeModes), { permissionMode: 'acceptEdits' });
+  // ...unless the adapter doesn't offer it, or the parent never set one: the default, capped.
+  assert.deepEqual(clamp('claude', 'bypassPermissions', 'claude', undefined, ['default', 'acceptEdits', 'plan']), { permissionMode: 'acceptEdits' });
+  assert.deepEqual(clamp('claude', undefined, 'claude', undefined, claudeModes), { permissionMode: 'default' });
+  // No request, another agent: that agent's default, capped at the parent's level.
+  assert.deepEqual(clamp('claude', 'bypassPermissions', 'codex'), { permissionMode: 'auto' });
   assert.deepEqual(clamp('claude', 'plan', 'codex'), { permissionMode: 'read-only' });
   assert.deepEqual(clamp('claude', 'default', 'codex', 'full-access').permissionMode, 'untrusted');
   assert.deepEqual(clamp('codex', 'full-access', 'claude', 'bypassPermissions', claudeModes), { permissionMode: 'bypassPermissions' });
@@ -248,9 +290,14 @@ test('permission clamping: never looser than the parent, across agents', () => {
   assert.deepEqual(clamp('claude', 'acceptEdits', 'claude', 'someNewMode', claudeModes).permissionMode, 'acceptEdits');
   // Unknown parent mode counts as "asks".
   assert.equal(clamp('claude', 'weird', 'codex', 'full-access').permissionMode, 'untrusted');
+  // agy: its default asks; it has no read-only mode, so it is refused under a read-only parent.
+  assert.deepEqual(clamp('claude', 'default', 'agy'), { permissionMode: 'default' });
+  assert.deepEqual(clamp('claude', 'acceptEdits', 'agy', 'auto'), { permissionMode: 'auto' });
+  assert.equal(clamp('claude', 'default', 'agy', 'accept-edits').permissionMode, 'default');
+  assert.throws(() => clamp('claude', 'plan', 'agy'), /as strict as the parent/);
   // Agents without modes: run at their (asking) defaults, refused under a read-only parent.
-  assert.deepEqual(clamp('claude', 'default', 'agy'), {});
-  assert.throws(() => clamp('claude', 'plan', 'agy'), /read-only/);
+  assert.deepEqual(clamp('claude', 'default', 'shell'), {});
+  assert.throws(() => clamp('claude', 'plan', 'shell'), /read-only/);
   // Adapter restricts the choice.
   assert.equal(clamp('claude', 'bypassPermissions', 'claude', 'bypassPermissions', ['default', 'plan']).permissionMode, 'default');
 });
@@ -353,6 +400,29 @@ test('budget holds survive a restart', async (t) => {
   await rejects(node2.call('session.send', { sessionId: session.id, input: [{ type: 'text', text: 'x' }] }), 'conflict', /budget/);
 });
 
+test('prepareStart hooks get the first message: session.create promptHint', async (t) => {
+  const tmp = tempDir();
+  const fake = new FakeAdapter();
+  const seen: Array<string | undefined> = [];
+  const node = await createNode({
+    dataDir: join(tmp.path, 'data'),
+    adapters: [fake],
+    version: '0',
+    prepareStart: () => ({}),
+    extensions: [{ methods: {}, prepareStart: (_s, _w, hints) => (seen.push(hints?.prompt), {}) }],
+  });
+  t.after(async () => {
+    await node.close();
+    tmp.cleanup();
+  });
+  const { workspace } = await node.call('workspace.create', { path: join(tmp.path, 'ws'), create: true });
+  const a = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude', promptHint: '  fix the parser  ' });
+  await idle(node, a.session.id);
+  const b = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
+  await idle(node, b.session.id);
+  assert.deepEqual(seen, ['fix the parser', undefined]);
+});
+
 test('extensions contribute prepareStart hooks, merged after NodeOptions.prepareStart', async (t) => {
   const tmp = tempDir();
   const fake = new FakeAdapter();
@@ -376,4 +446,78 @@ test('extensions contribute prepareStart hooks, merged after NodeOptions.prepare
   assert.deepEqual(opts.env, { A: '1', B: '2' });
   assert.equal(opts.systemPromptAppend, 'first\n\nsecond');
   assert.deepEqual(Object.keys(opts.mcpServers ?? {}), ['one', 'two']);
+});
+
+test("bizzi's additions switched off everywhere or on this machine: no prompt text, no MCP servers, env kept", async (t) => {
+  const tmp = tempDir();
+  const fake = new FakeAdapter();
+  let machineOn = true;
+  const node = await createNode({
+    dataDir: join(tmp.path, 'data'),
+    adapters: [fake],
+    version: '0',
+    machineExtras: () => machineOn,
+    prepareStart: () => ({ env: { A: '1' }, systemPromptAppend: 'rules', mcpServers: { one: { type: 'stdio', command: 'x' } } }),
+  });
+  t.after(async () => {
+    await node.close();
+    tmp.cleanup();
+  });
+  const { workspace } = await node.call('workspace.create', { path: join(tmp.path, 'ws'), create: true });
+  const start = async () => {
+    const { session } = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
+    await idle(node, session.id);
+    return fake.starts.at(-1)!;
+  };
+  const on = await start();
+  assert.equal(on.systemPromptAppend, 'rules');
+  assert.ok(on.mcpServers?.one);
+
+  await node.call('prefs.set', { prefs: { sessionExtras: false } });
+  const everywhere = await start();
+  assert.deepEqual(everywhere.env, { A: '1' });
+  assert.equal(everywhere.systemPromptAppend, undefined);
+  assert.equal(everywhere.mcpServers, undefined);
+
+  await node.call('prefs.set', { prefs: { sessionExtras: true } });
+  machineOn = false;
+  const machine = await start();
+  assert.equal(machine.systemPromptAppend, undefined);
+  assert.equal(machine.mcpServers, undefined);
+
+  machineOn = true;
+  assert.equal((await start()).systemPromptAppend, 'rules');
+});
+
+test('session.context: what bizzi added at the last start, never sent to the agent; switched off says so', async (t) => {
+  const tmp = tempDir();
+  const fake = new FakeAdapter();
+  let machineOn = true;
+  const node = await createNode({
+    dataDir: join(tmp.path, 'data'),
+    adapters: [fake],
+    version: '0',
+    machineExtras: () => machineOn,
+    prepareStart: () => ({ systemPromptAppend: 'rules', report: [{ kind: 'prompt', label: 'Rules (1)', tokens: 2, items: [{ label: 'Use pnpm', tokens: 2, id: 'k_1' }] }] }),
+    extensions: [{ methods: {}, prepareStart: () => ({ report: [{ kind: 'mcp-tools', label: 'tools', server: 'x', tokens: 9 }] }) }],
+  });
+  t.after(async () => {
+    await node.close();
+    tmp.cleanup();
+  });
+  const { workspace } = await node.call('workspace.create', { path: join(tmp.path, 'ws'), create: true });
+  const { session } = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
+  await idle(node, session.id);
+  assert.equal((fake.starts[0] as unknown as Record<string, unknown>).report, undefined);
+  const { injection, usage } = await node.call('session.context', { sessionId: session.id });
+  assert.equal(usage, undefined, 'the fake agent has no breakdown');
+  assert.deepEqual(injection?.parts.map((p) => p.label), ['Rules (1)', 'tools']);
+  assert.equal(injection?.off, undefined);
+
+  machineOn = false;
+  const b = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
+  await idle(node, b.session.id);
+  const off = (await node.call('session.context', { sessionId: b.session.id })).injection;
+  assert.equal(off?.off, 'machine');
+  assert.deepEqual(off?.parts, []);
 });

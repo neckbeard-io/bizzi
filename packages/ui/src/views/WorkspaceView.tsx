@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { PIPELINE_STATUS_LABEL, fanoutGroupsEqual, pipelinesEqual, selectAgents, selectFanoutGroups, selectNestedSessions, selectPipelines, selectSessionPrompt, shallowEqual, treeRowsEqual } from '@bizzi/client';
+import { PIPELINE_STATUS_LABEL, fanoutGroupsEqual, pipelinesEqual, selectAgents, selectFanoutGroups, selectPipelines, selectSessionPrompt, selectWorkspaceSessionSections, sessionSectionsEqual, shallowEqual } from '@bizzi/client';
 import { defaultProfileId, preferredProfile, profilesFor, ulid } from '@bizzi/protocol';
+import type { SessionTreeRow } from '@bizzi/client';
 import type { AgentKind, AgentListing, AgentProfile, SessionInfo, SessionMode, WorkspaceInfo } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../app/context.tsx';
 import { navigate, useAction } from '../app/hooks.ts';
 import { useMachine, useMachineOnline, useShowMachine } from '../app/machine.ts';
 import { OfflineMachineBanner } from '../components/OfflineMachineBanner.tsx';
 import { contextMenuHandler, menuButtonHandler } from '../app/contextMenu.ts';
+import { reopenSessionFlow } from '../app/sessionActions.ts';
+import { requestFind } from '../app/find.ts';
 import { useNewSessionRequest } from '../app/workspaceIntents.ts';
+import { agentModes, defaultAgent, resolveMode } from '../lib/newSession.ts';
 import { Icon } from '../components/icons.tsx';
 import { ModelPicker, effortsFor, useAgentModels } from '../components/ModelPicker.tsx';
 import { MachineChip, WorkspaceTile, stripeStyle } from '../components/labels.tsx';
@@ -16,12 +20,14 @@ import { Page, PageHeader } from '../components/layout.tsx';
 import { Badge, Button, Card, Disclosure, Empty, ErrorText, Field, IconButton, Input, Select, Spinner, StatusBadge, cx } from '../components/ui.tsx';
 import { WidgetRow } from '../components/Widget.tsx';
 import { formatRelative } from '../lib/format.ts';
+import { filterSessionBlocks, matchScore, queryTokens, sessionHaystack, snippetParts, textSearchQuery } from '../lib/quickSwitch.ts';
 import { routeHref } from '../lib/router.ts';
 import { AGENT_LABEL, BILLING_HINT, BILLING_LABEL, aheadBehind } from '../lib/states.ts';
 import { FanoutDialog } from './fanout/FanoutDialog.tsx';
 import { PipelineDialog } from './pipelines/PipelineDialog.tsx';
 import { sessionMenu, workspaceMenu } from './menus.ts';
 import { PIPELINE_TONE } from './pipelines/PipelineGateCard.tsx';
+import { ResumeSessions } from './workspaces/ResumeSessions.tsx';
 import { WorkspaceIdentityDialog, WorktreeDialog, removeWorkspaceFlow } from './workspaces/WorkspaceDialogs.tsx';
 import { OrchestrationPanel } from './settings/OrchestrationPanel.tsx';
 
@@ -29,10 +35,12 @@ export function WorkspaceView(props: { workspaceId: string }): ReactNode {
   const store = useStore();
   const ws = useBizzi((s) => s.workspaces?.[props.workspaceId] ?? null);
   const wsLoaded = useBizzi((s) => s.workspaces !== null);
-  const rows = useBizzi((s) => selectNestedSessions(s, props.workspaceId), treeRowsEqual);
+  // Open sessions first; ended ones (left out of the sidebar) in their own section below.
+  const sections = useBizzi((s) => selectWorkspaceSessionSections(s, props.workspaceId), sessionSectionsEqual);
   const worktrees = useBizzi((s) => Object.values(s.workspaces ?? {}).filter((w) => w.parentWorkspaceId === props.workspaceId), shallowEqual);
   const git = useBizzi((s) => s.gitStatus[props.workspaceId] ?? null);
   const [creating, setCreating] = useNewSessionRequest(props.workspaceId);
+  const [resuming, setResuming] = useState(false);
   const [newWorktree, setNewWorktree] = useState(false);
   const [fanout, setFanout] = useState(false);
   const groups = useBizzi((s) => selectFanoutGroups(s, props.workspaceId), fanoutGroupsEqual);
@@ -96,6 +104,9 @@ export function WorkspaceView(props: { workspaceId: string }): ReactNode {
                   <span className="hidden sm:inline">New worktree</span>
                 </Button>
               ) : null}
+              <Button size="sm" variant="ghost" icon="refresh" disabled={!online} onClick={() => setResuming((r) => !r)} title="Resume a Claude Code or Codex conversation recorded in this folder, including ones started outside bizzi">
+                <span className="hidden sm:inline">Resume</span>
+              </Button>
               <Button variant="primary" size="sm" icon="plus" disabled={!online} onClick={() => setCreating((c) => !c)}>
                 New session
               </Button>
@@ -107,6 +118,7 @@ export function WorkspaceView(props: { workspaceId: string }): ReactNode {
       <OfflineMachineBanner machineId={ws.machineId} className="mb-3" />
       {editing ? <WorkspaceIdentityDialog workspace={ws} onClose={() => setEditing(false)} /> : null}
       {creating && online ? <NewSessionForm workspaceId={ws.id} onCancel={() => setCreating(false)} /> : null}
+      {resuming && online ? <ResumeSessions workspaceId={ws.id} onCancel={() => setResuming(false)} /> : null}
       <RepoLine workspace={ws} git={git} worktrees={worktrees} />
       <WidgetRow placement="workspace" machineId={ws.machineId} className="mb-3" />
       {groups.length > 0 ? (
@@ -133,17 +145,22 @@ export function WorkspaceView(props: { workspaceId: string }): ReactNode {
           ))}
         </div>
       ) : null}
-      {rows.length === 0 ? (
-        <Empty icon="chat" title="No sessions in this workspace">
-          Start one with an installed agent.
+      {sections.open.length === 0 ? (
+        <Empty icon="chat" title={sections.ended.length > 0 ? 'No open sessions in this workspace' : 'No sessions in this workspace'}>
+          Start one with an installed agent{sections.ended.length > 0 ? ', or reopen an ended one below' : ''}.
         </Empty>
       ) : (
-        <div className="grid gap-2">
-          {rows.map((r) => (
-            <SessionRow key={r.session.id} session={r.session} depth={r.depth} foreign={r.session.workspaceId !== ws.id} />
-          ))}
-        </div>
+        <SessionRows rows={sections.open} workspaceId={ws.id} />
       )}
+      {sections.ended.length > 0 ? (
+        <Disclosure
+          className="mt-6"
+          defaultOpen
+          header={<span className="text-xs font-semibold tracking-wide text-muted uppercase">Ended ({sections.ended.filter((r) => r.depth === 0).length})</span>}
+        >
+          {() => <EndedSessions rows={sections.ended} workspace={ws} />}
+        </Disclosure>
+      ) : null}
       <Disclosure className="mt-6" header={<span className="text-xs font-semibold tracking-wide text-muted uppercase">Agent-to-agent limits for this workspace</span>}>
         {() => (
           <div className="mt-2">
@@ -204,42 +221,199 @@ function RepoLine(props: { workspace: WorkspaceInfo; git: { branch?: string; ahe
   );
 }
 
-function SessionRow(props: { session: SessionInfo; depth?: number; foreign?: boolean }): ReactNode {
+function SessionRows(props: { rows: SessionTreeRow[]; workspaceId: string; ended?: boolean; hits?: ReadonlyMap<string, EndedHit> | undefined }): ReactNode {
+  return (
+    <div className="grid gap-2">
+      {props.rows.map((r) => (
+        <SessionRow
+          key={r.session.id}
+          session={r.session}
+          depth={r.depth}
+          foreign={r.session.workspaceId !== props.workspaceId}
+          reopenable={props.ended === true && r.depth === 0}
+          hit={props.hits?.get(r.session.id)}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** Where an ended session's prompts or replies matched the search: the text around it, and the words to find. */
+interface EndedHit {
+  snippet: string;
+  term: string;
+}
+
+/** Text search below this many characters would match nearly everything; names filter from the first one. */
+const MIN_TEXT_QUERY = 3;
+
+/**
+ * The workspace's ended sessions with a search box: names (title, agent, model) filter as you type; from three
+ * characters, what was said too (prompts and replies, `history.search` over this repo and its worktrees).
+ * Opening a session found by its text opens its find bar on the words that matched.
+ */
+function EndedSessions(props: { rows: SessionTreeRow[]; workspace: WorkspaceInfo }): ReactNode {
+  const { rows, workspace: ws } = props;
+  const store = useStore();
+  const online = useMachineOnline(ws.machineId);
+  const [query, setQuery] = useState('');
+  const [hits, setHits] = useState<ReadonlyMap<string, EndedHit>>(new Map());
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const q = query.trim();
+  const textQuery = q.length >= MIN_TEXT_QUERY && online;
+
+  useEffect(() => {
+    if (!textQuery) {
+      setHits(new Map());
+      setBusy(false);
+      setFailed(false);
+      return;
+    }
+    let live = true;
+    setBusy(true);
+    const t = setTimeout(() => {
+      store
+        .searchHistory({ machineId: ws.machineId, workspaceId: ws.id, query: textSearchQuery(q), limit: 50 })
+        .then(
+          (r) => {
+            if (!live) return;
+            const out = new Map<string, EndedHit>();
+            for (const h of r.hits) {
+              if (out.has(h.sessionId)) continue;
+              out.set(h.sessionId, { snippet: h.snippet, term: snippetParts(h.snippet).find((p) => p.hit)?.text ?? q });
+            }
+            setHits(out);
+            setFailed(false);
+          },
+          () => {
+            if (!live) return;
+            setHits(new Map());
+            setFailed(true);
+          },
+        )
+        .finally(() => {
+          if (live) setBusy(false);
+        });
+    }, 220);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [store, ws.machineId, ws.id, q, textQuery]);
+
+  const shown = useMemo(() => {
+    const tokens = queryTokens(q);
+    if (tokens.length === 0) return rows;
+    return filterSessionBlocks(rows, (s) => hits.has(s.id) || matchScore(s.title || 'Untitled session', sessionHaystack(s), tokens) !== null);
+  }, [rows, q, hits]);
+  const total = rows.filter((r) => r.depth === 0).length;
+  const matched = shown.filter((r) => r.depth === 0).length;
+
+  return (
+    <div className="mt-2">
+      <div className="mb-2 flex items-center gap-2">
+        <div className="relative min-w-0 flex-1">
+          <Icon name="search" size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted" />
+          <Input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && query) {
+                e.preventDefault();
+                setQuery('');
+              }
+            }}
+            placeholder="Search ended sessions by name or by what was said"
+            aria-label="Search ended sessions"
+            className="pl-8"
+          />
+        </div>
+        {busy ? <Spinner size={14} className="shrink-0 text-muted" /> : null}
+        {q ? (
+          <span className="shrink-0 text-xs text-muted tabular-nums">
+            {matched} of {total}
+          </span>
+        ) : null}
+      </div>
+      {q && (!online || failed) ? (
+        <div className="mb-2 text-xs text-muted">{!online ? 'The machine is offline, so only names are searched.' : 'Could not search what was said; only names are searched.'}</div>
+      ) : null}
+      {shown.length > 0 ? (
+        <SessionRows rows={shown} workspaceId={ws.id} ended hits={q ? hits : undefined} />
+      ) : (
+        <div className="py-4 text-center text-sm text-muted">{busy ? 'Searching…' : `No ended sessions match “${q}”.`}</div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A session card; `reopenable` (an ended top-level session) adds a button that lets it take messages again;
+ * `hit` (found by the ended-session search) shows where what was said matched.
+ */
+function SessionRow(props: { session: SessionInfo; depth?: number; foreign?: boolean; reopenable?: boolean; hit?: EndedHit | undefined }): ReactNode {
   const s = props.session;
   const store = useStore();
   const online = useMachineOnline(s.machineId);
   const prompt = useBizzi((st) => selectSessionPrompt(st, s.id));
   const where = useBizzi((st) => (props.foreign ? (st.workspaces?.[s.workspaceId]?.branch ?? st.workspaces?.[s.workspaceId]?.name ?? null) : null));
   const depth = props.depth ?? 0;
+  const title = s.title || 'Untitled session';
   return (
-    <a
-      href={routeHref({ name: 'session', sessionId: s.id, tab: 'chat' })}
-      className="block"
-      style={{ marginLeft: depth * 20 }}
-      onContextMenu={contextMenuHandler(() => sessionMenu(store, s, online), s.title || 'Untitled session')}
-    >
-      <Card className={cx('flex items-center gap-3 hover:bg-panel-2', depth > 0 ? 'p-2.5' : 'p-3')}>
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-panel-2 text-muted">
-          <Icon name={s.mode === 'terminal' ? 'terminal' : 'chat'} size={18} />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-medium">{s.title || 'Untitled session'}</div>
-          <div className="truncate text-xs text-muted">
-            {depth > 0 ? <span className="text-fg/80">helper · </span> : null}
-            {AGENT_LABEL[s.agent]}
-            {s.model ? ` · ${s.model}` : ''} · {formatRelative(s.updatedAt)}
-            {s.forkedFrom ? ' · fork' : ''}
-            {where ? ` · in ${where}` : ''}
+    <div className="relative" style={{ marginLeft: depth * 20 }}>
+      <a
+        href={routeHref({ name: 'session', sessionId: s.id, tab: 'chat' })}
+        className="block"
+        onClick={() => {
+          if (props.hit) requestFind({ sessionId: s.id, query: props.hit.term });
+        }}
+        onContextMenu={contextMenuHandler(() => sessionMenu(store, s, online), title)}
+      >
+        <Card className={cx('flex items-center gap-3 hover:bg-panel-2', depth > 0 ? 'p-2.5' : 'p-3', props.reopenable && 'pr-12')}>
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-panel-2 text-muted">
+            <Icon name={s.mode === 'terminal' ? 'terminal' : 'chat'} size={18} />
           </div>
-        </div>
-        {s.billing && s.billing !== 'plan' ? <Badge title={BILLING_HINT[s.billing]}>{BILLING_LABEL[s.billing]}</Badge> : null}
-        <StatusBadge status={s.status} prompt={prompt} />
-      </Card>
-    </a>
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-medium">{title}</div>
+            <div className="truncate text-xs text-muted">
+              {depth > 0 ? <span className="text-fg/80">helper · </span> : null}
+              {AGENT_LABEL[s.agent]}
+              {s.model ? ` · ${s.model}` : ''} · {formatRelative(s.updatedAt)}
+              {s.forkedFrom ? ' · fork' : ''}
+              {where ? ` · in ${where}` : ''}
+            </div>
+            {props.hit ? (
+              <div className="mt-0.5 truncate text-xs text-muted">
+                {snippetParts(props.hit.snippet).map((p, k) =>
+                  p.hit ? (
+                    <mark key={k} className="rounded-sm bg-warn/25 px-0.5 text-fg">
+                      {p.text}
+                    </mark>
+                  ) : (
+                    <span key={k}>{p.text}</span>
+                  ),
+                )}
+              </div>
+            ) : null}
+          </div>
+          {s.billing && s.billing !== 'plan' ? <Badge title={BILLING_HINT[s.billing]}>{BILLING_LABEL[s.billing]}</Badge> : null}
+          <StatusBadge status={s.status} prompt={prompt} />
+        </Card>
+      </a>
+      {props.reopenable ? (
+        <IconButton
+          icon="refresh"
+          label={`Reopen ${title}: it takes messages again`}
+          className="absolute top-1/2 right-2 -translate-y-1/2"
+          disabled={!online}
+          onClick={() => void reopenSessionFlow(store, s, { open: true })}
+        />
+      ) : null}
+    </div>
   );
 }
-
-const FALLBACK_MODES: SessionMode[] = ['structured'];
 
 /** What a profile sets, as the form holds it ('' = the agent's default). */
 interface ProfileFields {
@@ -272,11 +446,11 @@ function NewSessionForm(props: { workspaceId: string; onCancel: () => void }): R
   const agents = useBizzi((s) => selectAgents(s, machineId));
   const prefs = useBizzi((s) => s.prefs);
   const installed = useMemo(() => (agents ?? []).filter((a) => a.installed), [agents]);
-  const defaultAgent = installed.find((a) => a.auth === 'ok' && a.capabilities?.modes.includes('structured')) ?? installed[0];
-  const [agent, setAgent] = useState<AgentKind | ''>(defaultAgent?.agent ?? '');
-  const listing: AgentListing | undefined = installed.find((a) => a.agent === agent) ?? defaultAgent;
+  const preselected = defaultAgent(installed);
+  const [agent, setAgent] = useState<AgentKind | ''>(preselected?.agent ?? '');
+  const listing: AgentListing | undefined = installed.find((a) => a.agent === agent) ?? preselected;
   const caps = listing?.capabilities;
-  const modes = caps?.modes.length ? caps.modes : FALLBACK_MODES;
+  const modes = agentModes(listing);
 
   // Profiles (user-wide prefs). Without prefs support on the server there are none: plain fields.
   const profiles = useMemo(() => (listing ? profilesFor(prefs ?? undefined, listing.agent) : []), [prefs, listing]);
@@ -311,7 +485,7 @@ function NewSessionForm(props: { workspaceId: string; onCancel: () => void }): R
     setTouched(false);
   };
 
-  const mode: SessionMode = fields.mode && modes.includes(fields.mode) ? fields.mode : modes.includes('structured') ? 'structured' : (modes[0] ?? 'structured');
+  const mode: SessionMode = resolveMode(fields.mode, modes);
   const { models } = useAgentModels(machineId, caps && mode === 'structured' && caps.models === 'dynamic' ? listing?.agent : undefined);
   const efforts = effortsFor(models, fields.model, caps?.effort ?? undefined);
   const [title, setTitle] = useState('');

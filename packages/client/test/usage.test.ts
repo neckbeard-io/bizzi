@@ -8,8 +8,10 @@ import {
   contextView,
   emptyTimeline,
   formatResetIn,
+  meterStacks,
   reduceTimeline,
   selectAccounts,
+  selectAccountsInOrder,
   timelineItems,
   versionChip,
   widgetStale,
@@ -78,6 +80,38 @@ test('context breakdown: used categories first, bizzi overhead called out, then 
   );
 });
 
+test('meterStacks: short window over long, in report order per pool', () => {
+  const claude = account('claude', {
+    windows: [
+      { id: 'seven_day', label: '7d', usedPercent: 34, windowMins: 10080 },
+      { id: 'five_hour', label: '5h', usedPercent: 12, windowMins: 300 },
+      { id: 'seven_day_opus', label: '7d Opus', usedPercent: 90, windowMins: 10080 },
+      { id: 'overage', label: 'extra usage', usedPercent: 50 },
+    ],
+  });
+  assert.deepEqual(meterStacks(claude).map((s) => [s.group, s.rows.map((w) => w.id)]), [[undefined, ['five_hour', 'seven_day']]]);
+  const agy = account('agy', {
+    agent: 'agy',
+    windows: [
+      { id: 'gemini-weekly', label: 'Gemini · weekly', usedPercent: 17, windowMins: 10080, group: 'Gemini' },
+      { id: 'gemini-5h', label: 'Gemini · 5h', usedPercent: 70, windowMins: 300, group: 'Gemini' },
+      { id: '3p-weekly', label: 'Claude/GPT · weekly', usedPercent: 50, windowMins: 10080, group: 'Claude/GPT' },
+      { id: '3p-5h', label: 'Claude/GPT · 5h', usedPercent: 100, windowMins: 300, group: 'Claude/GPT' },
+    ],
+  });
+  assert.deepEqual(
+    meterStacks(agy).map((s) => [s.group, s.rows.map((w) => w.id)]),
+    [
+      ['Gemini', ['gemini-5h', 'gemini-weekly']],
+      ['Claude/GPT', ['3p-5h', '3p-weekly']],
+    ],
+  );
+  const one = account('codex', { windows: [{ id: 'primary', label: 'primary', usedPercent: 5, windowMins: 300 }] });
+  assert.deepEqual(meterStacks(one).map((s) => s.rows.length), [1]);
+  const untimed = account('x', { windows: [{ id: 'a', label: 'a', usedPercent: 5 }, { id: 'b', label: 'b', usedPercent: 9 }] });
+  assert.deepEqual(meterStacks(untimed)[0]!.rows.map((w) => w.id), ['b']);
+});
+
 test('accounts: most constrained first, amber from 80%, red when limited', () => {
   const claude = account('claude', { windows: [{ id: 'five_hour', label: '5-hour', usedPercent: 62, windowMins: 300 }, { id: 'seven_day', label: '7-day', usedPercent: 31 }] });
   const codex = account('codex', { agent: 'codex', windows: [{ id: 'primary', label: 'primary', usedPercent: 85, windowMins: 300 }] });
@@ -92,6 +126,11 @@ test('accounts: most constrained first, amber from 80%, red when limited', () =>
     selectAccounts(s).map((a) => a.accountId),
     ['lim', 'codex', 'claude', 'api'],
   );
+  // The bar's layout order doesn't follow usage: agent, then label.
+  const agy = account('agy', { agent: 'agy', windows: [{ id: 'g', label: 'g', usedPercent: 0, windowMins: 300 }] });
+  const ordered = (accts: AccountUsage[]): string[] => selectAccountsInOrder({ accounts: Object.fromEntries(accts.map((a, i) => [i, a])) } as unknown as BizziState).map((a) => a.accountId);
+  assert.deepEqual(ordered([agy, codex, claude]), ['claude', 'codex', 'agy']);
+  assert.deepEqual(ordered([{ ...agy, windows: [{ id: 'g', label: 'g', usedPercent: 99 }] }, claude, codex]), ['claude', 'codex', 'agy']);
   assert.equal(windowShortLabel(claude.windows?.[0] as never), '5h');
   assert.equal(windowShortLabel({ id: 'seven_day', label: '7-day', usedPercent: 1 }), '7d');
   assert.equal(formatResetIn('2026-11-10T11:20:00Z', now), '1h20');
@@ -146,4 +185,14 @@ test('timeline: context, compaction, restart divider and status source', () => {
   // A later status without a source clears it.
   t = reduceTimeline(t, evs([{ type: 'session.status', data: { status: 'running' } }], 7));
   assert.equal(t.statusSource, undefined);
+});
+
+test('timeline: context.cleared adds a divider and drops the old context reading', () => {
+  const evs: SessionEvent[] = [
+    { type: 'context.updated', data: { used: 120_000, window: 200_000 } },
+    { type: 'context.cleared', data: { previousRef: 'old' } },
+  ].map((b, i) => ({ ...b, ch: 'session:s', seq: i + 1, ts: '2026-11-10T10:00:00Z' }) as SessionEvent);
+  const t = reduceTimeline(emptyTimeline('s'), evs);
+  assert.equal(t.context, null);
+  assert.ok(t.order.some((id) => t.items[id]?.kind === 'cleared'));
 });

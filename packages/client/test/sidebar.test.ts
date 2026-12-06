@@ -2,19 +2,28 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AgentListing, SessionEvent, SessionEventBody, SessionInfo, WorkspaceInfo } from '@bizzi/protocol';
 import {
+  breakdownEqual,
   collapsedCounts,
   emptyTimeline,
   isDoneUnseen,
   machineTotalsLabel,
+  nextSessionAfterClose,
   reduceTimeline,
+  selectEndedSessions,
   selectHelperTreeModel,
   selectMachineSummary,
   selectMachineWorkspaces,
   selectNestedSessions,
+  selectSessionsByState,
   selectWaitingCount,
   selectWorkspaceBreakdown,
   selectWorkspaceRow,
+  selectWorktreeUse,
+  selectWorkspaceSessionSections,
+  sessionSectionsEqual,
+  sessionContext,
   sessionMarkState,
+  stateSectionsEqual,
   workspaceRowEqual,
 } from '../src/index.ts';
 import type { BizziState, Timeline } from '../src/index.ts';
@@ -41,6 +50,7 @@ function state(sessions: SessionInfo[], over: Partial<BizziState> = {}): BizziSt
     machineErrors: {},
     workspaces: { w1: ws('w1') },
     sessions: Object.fromEntries(sessions.map((s) => [s.id, s])),
+    loginSessions: {},
     sessionsLoaded: true,
     capabilities: {},
     timelines: {},
@@ -66,7 +76,7 @@ function tl(sessionId: string, bodies: SessionEventBody[]): Timeline {
   return reduceTimeline(emptyTimeline(sessionId), evs);
 }
 
-test('mark states: waiting > failed > working > done-unseen > idle; ended sessions have no mark', () => {
+test('mark states: waiting > failed > working > background > done-unseen > idle; ended sessions have no mark', () => {
   const s = state([
     sess('idle'),
     sess('done', { lastSeq: 9, seenThrough: 5 }),
@@ -75,6 +85,10 @@ test('mark states: waiting > failed > working > done-unseen > idle; ended sessio
     sess('wait', { status: 'waiting_approval' }),
     sess('gone', { status: 'ended' }),
     sess('legacy', { lastSeq: 9, seenThrough: undefined }),
+    // Between turns with a background command still running; also unseen output, which it outranks.
+    sess('bg', { lastSeq: 9, seenThrough: 5, background: [{ id: 't1', kind: 'shell', description: 'Wait for CI' }] }),
+    // A running turn stays "working" whatever runs in the background.
+    sess('runbg', { status: 'running', background: [{ id: 't2', kind: 'agent', description: 'Review' }] }),
   ]);
   const st = (id: string): ReturnType<typeof sessionMarkState> => sessionMarkState(s, s.sessions[id] as SessionInfo);
   assert.equal(st('idle'), 'idle');
@@ -85,13 +99,16 @@ test('mark states: waiting > failed > working > done-unseen > idle; ended sessio
   assert.equal(st('gone'), null);
   // No seenThrough from the server: never "done, not yet seen".
   assert.equal(st('legacy'), 'idle');
+  assert.equal(st('bg'), 'background');
+  assert.equal(st('runbg'), 'working');
 
   const row = selectWorkspaceRow(s, 'w1');
   assert.deepEqual(
     row.marks.map((m) => m.state),
-    ['waiting', 'failed', 'working', 'done', 'idle', 'idle'],
+    ['waiting', 'failed', 'working', 'working', 'background', 'done', 'idle', 'idle'],
   );
   assert.equal(row.counts.idle, 2);
+  assert.equal(row.counts.background, 1);
   assert.equal(row.urgent?.sessionId, 'wait');
   assert.equal(row.urgent?.state, 'waiting');
 });
@@ -112,6 +129,22 @@ test('done-unseen clears once seenThrough catches up; the timeline lastSeq count
   assert.deepEqual(row.urgent, { sessionId: 'a', agent: 'claude', state: 'done', text: 'Removed five unused selectors' });
   const s3 = state([sess('a', { lastSeq: 3, seenThrough: 4 })], { timelines: { a: t } });
   assert.equal(selectWorkspaceRow(s3, 'w1').urgent, null);
+});
+
+test('done-unseen counts finished turns only: events after a seen turn (an agent restart) do not', () => {
+  // Seen through 5, then a restart added events 6..9 with no new turn.
+  const s1 = state([sess('a', { lastSeq: 9, seenThrough: 5, doneSeq: 4 }), sess('fresh', { lastSeq: 7, seenThrough: 3, doneSeq: 0 })]);
+  assert.equal(isDoneUnseen(s1, s1.sessions.a as SessionInfo), false);
+  assert.equal(isDoneUnseen(s1, s1.sessions.fresh as SessionInfo), false, 'never prompted: never done');
+  const s2 = state([sess('a', { lastSeq: 9, seenThrough: 5, doneSeq: 8 })]);
+  assert.equal(isDoneUnseen(s2, s2.sessions.a as SessionInfo), true);
+  // The open session's channel saw a turn finish before the list caught up.
+  const t = tl('a', [
+    { type: 'turn.started', data: { turnId: 't1', input: [] } },
+    { type: 'turn.completed', data: { turnId: 't1', stopReason: 'end_turn' } },
+  ]);
+  const s3 = state([sess('a', { lastSeq: 1, seenThrough: 1, doneSeq: 0 })], { timelines: { a: t } });
+  assert.equal(isDoneUnseen(s3, s3.sessions.a as SessionInfo), true);
 });
 
 test('row 2 shows the waiting reason from the pending approval (shell command in backticks)', () => {
@@ -226,4 +259,202 @@ test('phone: more than three marks collapse to counts; row equality ignores unre
   const again = selectWorkspaceRow({ ...s, version: 2, sessions: { ...s.sessions } }, 'w1');
   assert.notEqual(again, row);
   assert.ok(workspaceRowEqual(row, again));
+});
+
+test('session context: the open timeline wins, else the session list; unknown without either', () => {
+  const s = state(
+    [
+      sess('listed', { context: { used: 50_000, window: 200_000, usable: 100_000 } }),
+      sess('open', { context: { used: 10_000, window: 200_000 } }),
+      sess('none'),
+      sess('gone', { status: 'ended', context: { used: 1, window: 2 } }),
+    ],
+    { timelines: { open: tl('open', [{ type: 'context.updated', data: { used: 100_000, window: 200_000 } }]) } },
+  );
+  assert.equal(sessionContext(s, s.sessions['listed']!), 0.5);
+  assert.equal(sessionContext(s, s.sessions['open']!), 0.5);
+  assert.equal(sessionContext(s, s.sessions['none']!), undefined);
+  const lines = selectWorkspaceBreakdown(s, 'w1');
+  assert.deepEqual(
+    lines.map((l) => [l.sessionId, l.context, l.mode]).sort(),
+    [
+      ['listed', 0.5, 'structured'],
+      ['none', undefined, 'structured'],
+      ['open', 0.5, 'structured'],
+    ],
+  );
+  assert.ok(breakdownEqual(lines, selectWorkspaceBreakdown(s, 'w1')));
+  const moved = state([...Object.values(s.sessions).filter((x) => x.id !== 'listed'), sess('listed', { context: { used: 60_000, window: 200_000, usable: 100_000 } })], { timelines: s.timelines });
+  assert.equal(breakdownEqual(lines, selectWorkspaceBreakdown(moved, 'w1')), false);
+});
+
+test('ended sessions: their own group, newest first, without nested helpers', () => {
+  const st = state([
+    sess('live', { updatedAt: T(9) }),
+    sess('old', { status: 'ended', updatedAt: T(1) }),
+    sess('new', { status: 'ended', updatedAt: T(5) }),
+    sess('helper', { status: 'ended', spawnedBy: 'new', updatedAt: T(6) }),
+    sess('elsewhere', { status: 'ended', workspaceId: 'w2' }),
+  ]);
+  assert.deepEqual(selectEndedSessions(st, 'w1').map((x) => x.id), ['new', 'old']);
+  // The live list leaves them out.
+  assert.deepEqual(selectWorkspaceBreakdown(st, 'w1').map((l) => l.sessionId), ['live']);
+  // The workspace page splits its trees: ended ones (with their helpers) go to their own section.
+  const sections = selectWorkspaceSessionSections(st, 'w1');
+  const ids = (rows: typeof sections.open) => rows.map((r) => `${r.session.id}@${r.depth}`);
+  assert.deepEqual(ids(sections.open), ['live@0']);
+  assert.deepEqual(ids(sections.ended), ['new@0', 'helper@1', 'old@0']);
+  assert.equal(sessionSectionsEqual(sections, selectWorkspaceSessionSections(st, 'w1')), true);
+});
+
+test('after closing a session: the next live one in its workspace, else the one before, else none', () => {
+  const st = state([
+    sess('a', { updatedAt: T(9) }),
+    sess('b', { updatedAt: T(8) }),
+    sess('b-helper', { spawnedBy: 'b', updatedAt: T(8), createdAt: T(1) }),
+    sess('c', { updatedAt: T(7) }),
+    sess('gone', { status: 'ended', updatedAt: T(6) }),
+    sess('other', { workspaceId: 'w2', updatedAt: T(10) }),
+  ]);
+  assert.equal(nextSessionAfterClose(st, 'a'), 'b');
+  assert.equal(nextSessionAfterClose(st, 'b'), 'c', 'its helper ends with it');
+  assert.equal(nextSessionAfterClose(st, 'c'), 'b', 'other sessions\' helpers are skipped');
+  assert.equal(nextSessionAfterClose(st, 'b-helper'), 'c', 'closing a helper');
+  assert.equal(nextSessionAfterClose(st, 'gone'), 'a', 'already ended: the first live one');
+  assert.equal(nextSessionAfterClose(st, 'other'), null, 'nothing else in its workspace');
+  assert.equal(nextSessionAfterClose(st, 'nope'), null);
+});
+
+test('helpers nest under the session that started them, wherever they run; worktrees keep only their own sessions', () => {
+  const st = state(
+    [
+      sess('lead', { updatedAt: T(1) }),
+      sess('other', { updatedAt: T(9) }),
+      sess('h1', { spawnedBy: 'lead', workspaceId: 'wt1', createdAt: T(2), updatedAt: T(8) }),
+      sess('h1a', { spawnedBy: 'h1', workspaceId: 'wt1', createdAt: T(3) }),
+      sess('h2', { spawnedBy: 'lead', createdAt: T(4) }),
+      sess('h3', { spawnedBy: 'lead', workspaceId: 'wt2', status: 'ended', createdAt: T(5) }),
+      sess('mine', { workspaceId: 'wt3' }),
+      // A detached helper whose parent ended: a top-level row of its own workspace.
+      sess('gone', { status: 'ended', workspaceId: 'w1', updatedAt: T(0) }),
+      sess('orphan', { spawnedBy: 'gone', workspaceId: 'wt2', scope: 'detached' }),
+    ],
+    {
+      workspaces: {
+        w1: ws('w1'),
+        wt1: ws('wt1', { kind: 'worktree', parentWorkspaceId: 'w1', branch: 'feat/keep-awake' }),
+        wt2: ws('wt2', { kind: 'worktree', parentWorkspaceId: 'w1', branch: 'fix/old' }),
+        wt3: ws('wt3', { kind: 'worktree', parentWorkspaceId: 'w1', branch: 'feat/mine' }),
+        wt4: ws('wt4', { kind: 'worktree', parentWorkspaceId: 'w1', branch: 'leftover' }),
+      },
+    },
+  );
+  const lines = selectWorkspaceBreakdown(st, 'w1');
+  assert.deepEqual(
+    lines.map((l) => [l.sessionId, l.depth, l.parentId ?? null, l.helpers ?? 0, l.endedHelpers ?? 0, l.elsewhere?.label ?? null]),
+    [
+      ['other', 0, null, 0, 0, null],
+      ['lead', 0, null, 3, 1, null],
+      ['h1', 1, 'lead', 1, 0, 'feat/keep-awake'],
+      ['h1a', 2, 'h1', 0, 0, null],
+      ['h2', 1, 'lead', 0, 0, null],
+    ],
+  );
+  // The worktrees only list sessions started there without a live parent.
+  assert.deepEqual(selectWorkspaceBreakdown(st, 'wt1'), []);
+  assert.deepEqual(selectWorkspaceBreakdown(st, 'wt2').map((l) => l.sessionId), ['orphan']);
+  assert.deepEqual(selectWorkspaceBreakdown(st, 'wt3').map((l) => l.sessionId), ['mine']);
+  assert.deepEqual(['wt1', 'wt2', 'wt3', 'wt4'].map((id) => selectWorktreeUse(st, id)), ['helpers', 'sessions', 'sessions', 'empty']);
+  // The folded workspace's mark for the lead counts its helpers in worktrees; the worktree has no marks for them.
+  const lead = selectWorkspaceRow(st, 'w1').marks.find((m) => m.sessionId === 'lead');
+  assert.equal(lead?.helpers, 3);
+  assert.equal(selectWorkspaceRow(st, 'wt1').marks.length, 0);
+  // Closing a helper in a worktree moves on within its parent's tree.
+  assert.equal(nextSessionAfterClose(st, 'h1'), 'h2');
+});
+
+test('helpers on another machine are not nested under their parent', () => {
+  const st = state([sess('lead'), sess('remote', { spawnedBy: 'lead', machineId: 'm2', workspaceId: 'w9' })]);
+  assert.deepEqual(selectWorkspaceBreakdown(st, 'w1').map((l) => l.sessionId), ['lead']);
+  assert.deepEqual(selectWorkspaceBreakdown(st, 'w9').map((l) => l.sessionId), ['remote']);
+});
+
+test('by state: sessions of every workspace and machine in urgency sections, empty sections left out', () => {
+  const s = state(
+    [
+      sess('idle-old', { updatedAt: T(1) }),
+      sess('idle-new', { workspaceId: 'w2', updatedAt: T(5) }),
+      sess('wait-new', { status: 'waiting_input', updatedAt: T(9) }),
+      sess('wait-old', { status: 'waiting_approval', machineId: 'm2', workspaceId: 'w3', updatedAt: T(2) }),
+      sess('bg', { background: [{ id: 'b1', kind: 'shell', description: 'Wait for CI' }], updatedAt: T(8) }),
+      sess('run', { status: 'running', updatedAt: T(3) }),
+      sess('done', { lastSeq: 9, seenThrough: 5 }),
+      sess('gone', { status: 'ended' }),
+    ],
+    { workspaces: { w1: ws('w1'), w2: ws('w2'), w3: ws('w3', { machineId: 'm2' }) } },
+  );
+  const sections = selectSessionsByState(s);
+  assert.deepEqual(
+    sections.map((x) => [x.key, x.label, x.lines.map((l) => l.line.sessionId)]),
+    [
+      // Longest waiting first; everything else most recent first, working before background.
+      ['waiting', 'Needs you', ['wait-old', 'wait-new']],
+      ['working', 'Working', ['run', 'bg']],
+      ['done', 'Done', ['done']],
+      ['idle', 'Idle', ['idle-new', 'idle-old']],
+    ],
+  );
+  const waitOld = sections[0]!.lines[0]!;
+  assert.equal(waitOld.machineId, 'm2');
+  assert.equal(waitOld.workspaceId, 'w3');
+  assert.equal(sections[1]!.lines[1]!.line.reason, 'Wait for CI');
+});
+
+test('by state: helpers sit under their own state, naming their parent; the parent counts them', () => {
+  const s = state(
+    [
+      sess('parent', { title: 'Plan the release', updatedAt: T(1) }),
+      sess('h1', { spawnedBy: 'parent', status: 'waiting_approval', workspaceId: 'wt', createdAt: T(1) }),
+      sess('h2', { spawnedBy: 'parent', status: 'failed', createdAt: T(2) }),
+    ],
+    { workspaces: { w1: ws('w1'), wt: ws('wt', { kind: 'worktree', parentWorkspaceId: 'w1', branch: 'feat/x' }) } },
+  );
+  const sections = selectSessionsByState(s);
+  assert.deepEqual(
+    sections.map((x) => [x.key, x.lines.map((l) => l.line.sessionId)]),
+    [
+      ['waiting', ['h1']],
+      ['failed', ['h2']],
+      ['idle', ['parent']],
+    ],
+  );
+  const h1 = sections[0]!.lines[0]!;
+  assert.equal(h1.parentTitle, 'Plan the release');
+  assert.equal(h1.line.parentId, 'parent');
+  assert.equal(h1.workspaceId, 'wt');
+  assert.deepEqual(h1.line.elsewhere, { workspaceId: 'wt', label: 'feat/x' });
+  assert.equal(sections[2]!.lines[0]!.line.helpers, 2);
+  assert.equal(sections[2]!.lines[0]!.parentTitle, undefined);
+});
+
+test('by state: equality tracks what the view shows', () => {
+  const a = state([sess('x', { status: 'running' }), sess('y')]);
+  assert.ok(stateSectionsEqual(selectSessionsByState(a), selectSessionsByState({ ...a, sessions: { ...a.sessions } })));
+  const b = { ...a, sessions: { ...a.sessions, y: sess('y', { status: 'waiting_input' }) } };
+  assert.equal(stateSectionsEqual(selectSessionsByState(a), selectSessionsByState(b)), false);
+  const c = { ...a, sessions: { ...a.sessions, y: sess('y', { title: 'Renamed' }) } };
+  assert.equal(stateSectionsEqual(selectSessionsByState(a), selectSessionsByState(c)), false);
+  assert.deepEqual(selectSessionsByState(state([])), []);
+});
+
+test('a session whose last reply asks the user waits on them, seen or not, with the question as its reason', () => {
+  const s = state([
+    sess('a', { asks: 'Which ones do you want me to take on?', doneSeq: 5 }),
+    sess('b', { asks: 'stale', status: 'running' }),
+  ]);
+  assert.equal(sessionMarkState(s, s.sessions.a!), 'waiting');
+  assert.equal(sessionMarkState(s, s.sessions.b!), 'working');
+  assert.equal(selectWaitingCount(s), 1);
+  const row = selectWorkspaceRow(s, 'w1');
+  assert.deepEqual(row.urgent && { state: row.urgent.state, text: row.urgent.text }, { state: 'waiting', text: 'Which ones do you want me to take on?' });
 });

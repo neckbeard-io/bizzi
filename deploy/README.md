@@ -77,10 +77,18 @@ hub revokes the node's previous key automatically. To revoke a device, use *Devi
 
 ## More machines
 
-- **Agent-only Linux machine:** use the same compose file without the `hub` service. Set
+Machines come in three kinds ([topology.md](../docs/topology.md) §0): **desktop** (the bizzi app),
+**host** (a headless install on the machine as your user) and **container** (the node image, sandboxed).
+This file covers the last two.
+
+- **Agent-only Linux machine (container):** use the same compose file without the `hub` service. Set
   `BIZZI_HUB_URL=wss://bizzi.example.com/ws/node` and `BIZZI_PAIR_CODE=<node code>` in `.env`, then
   `docker compose up -d node`.
-- **A Mac or any non-container install:** `bizzi pair https://bizzi.example.com <node code>` once,
+- **Host install, not in a container** (Linux): for machines whose agents should work on
+  the machine (its compose stacks, logs, crashes, other services) rather than in a sandbox. See
+  [Host install](#host-install-no-container) below.
+- **A Mac:** install the desktop app; it is a machine on its own and can join the hub. For a Mac
+  without the app (or any other non-container install): `bizzi pair https://bizzi.example.com <node code>` once,
   then `bizzi serve` (it connects with the saved credential), or `bizzi serve --connect <url>`.
 - **Container workspaces** ([topology.md](../docs/topology.md) §7): set `BIZZI_DOCKER_HOST=tcp://dind:2376`
   in `.env`, then `docker compose --profile containers up -d`. The `dind` sidecar is the node's own
@@ -117,13 +125,48 @@ hub revokes the node's previous key automatically. To revoke a device, use *Devi
   server, plus `BIZZI_NTFY_TOKEN`). The hub notifies about approval requests, agent questions, and
   turns that ran longer than 20 s. Bursts are debounced per session, and tapping a notification opens
   `BIZZI_PUBLIC_URL/#/s/<session>`.
-- **Web Push (on by default):** browsers turn it on per device under Settings → Devices →
+- **Web Push (on by default):** browsers turn it on per device under Settings → Devices & machines →
   Notifications. The hub keeps its VAPID key in `/data/vapid.json`; set `BIZZI_VAPID_SUBJECT`
   (`mailto:you@example.com`) for Safari, or `BIZZI_WEBPUSH=0` to turn it off.
 - No published ports. It sits on the `proxy` network (for the reverse proxy) and on `internal` (for the
   node). For a quick try without a proxy, uncomment `ports: ["7777:7777"]` and use
   `http://<host>:7777`.
 - Healthcheck: `curl http://127.0.0.1:7777/healthz`.
+- **What the hub enforces itself** (the proxy is defense in depth): `/ws` accepts only device
+  credentials, and a machine's credential works only on `/ws/node`. Failed pairing and sign-in
+  attempts are limited per client address (10 per 10 minutes) and hub-wide (200), and the hub-wide
+  limit never blocks a paired device. Each failure is logged at `warn` as `auth failed` with the client
+  address. A WebSocket that hasn't signed in may send 64 KB, and each address may hold 16 of them open
+  (256 in all). The web UI is served with a strict Content-Security-Policy. The client address comes
+  from the last `X-Forwarded-For` entry when the peer is on a private network, so the proxy must
+  append to that header (nginx: `$proxy_add_x_forwarded_for`) and the hub should share a network only
+  with the proxy and its node.
+
+## Host install (no container)
+
+The node container keeps agents away from the host: they see only `/workspaces`, their own home, and no
+Docker socket. Sometimes that's the opposite of what you want, e.g. "why did sonarr crash", "add a
+service to docker-compose.yaml", "free up disk space". A host install runs agents directly on the machine as
+your user, with your files, your tools and logins (`~/.local/bin/claude` and friends), and your Docker:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/neckbeard-io/bizzi/main/scripts/install.sh \
+  | bash -s -- --node --hub https://bizzi.example.com --code <node code> [--name compy] [--dev]
+```
+
+- Unpacks the core and its Node 26 runtime from the release AppImage into `~/.local/share/bizzi-node`
+  (no FUSE, no system Node needed), adds `~/.local/bin/bizzi-node` (`serve`, `pair`, `status`), pairs,
+  and starts the systemd user service `bizzi-node.service` with lingering on, so it runs while you're
+  logged out. Data lives in `~/.bizzi`.
+- The service gets the `PATH` you installed from (plus `~/.local/bin`), so agents find the same tools you do.
+- Update: re-run the same command (without `--hub`/`--code`); the node drains running turns, then
+  restarts on the new version. The previous version stays next to it for a rollback. Remove:
+  `--node --uninstall`.
+- Logs: `journalctl --user -u bizzi-node -f`.
+- **There is no sandbox.** Agents can do anything your user can, and with the `docker` group that is
+  root-equivalent. Keep approvals on for sessions there, and pick which machine a session runs on on
+  purpose. A machine can run both: a host install for admin work and the node container for untrusted
+  work, under different names.
 
 ## The node container
 
@@ -149,8 +192,9 @@ docker build -f deploy/Dockerfile.hub  -t bizzi/hub:latest  .          # uses bi
 
 `npm ci --omit=dev --workspace @bizzi/cli` installs only the CLI's production dependency tree (which
 includes `@bizzi/hub`), and native addons compile in the image against Node 26. The node image is about
-1.2 GB, almost all of it the base toolset (build-essential, python3, Xvfb). If the UI build stage fails,
-the hub image is still built and serves the API only.
+1.2 GB, almost all of it the base toolset (build-essential, python3, Xvfb). If the UI build stage fails in a
+local build, the hub image is still built and serves the API only; release builds
+(`BIZZI_REQUIRE_UI=1`) fail instead.
 
 ## Reverse proxy
 

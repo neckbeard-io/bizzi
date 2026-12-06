@@ -47,12 +47,30 @@
       }
     },
     "machine.set": {
-      "description": "Set a machine's user-owned fields (knowledge.md §9.1–9.2, spec §11.1): `tags` replaces the list, `description` replaces the text (`''` clears it), `color` sets the identity color (`''` clears it). Emits `machine.updated`.",
+      "description": "Set a machine's user-owned fields (knowledge.md §9.1–9.2, spec §11.1): `tags` replaces the list, `description` replaces the text (`''` clears it), `color` sets the identity color (`''` clears it), `keepAwake` changes the given keep-awake fields (spec §8.1). Emits `machine.updated`.",
       "params": {
         "$ref": "#/$defs/params:machine.set"
       },
       "result": {
         "$ref": "#/$defs/result:machine.set"
+      }
+    },
+    "machine.permissions": {
+      "description": "The macOS privacy permissions agents on this machine have, and which are missing (spec §8.2).",
+      "params": {
+        "$ref": "#/$defs/params:machine.permissions"
+      },
+      "result": {
+        "$ref": "#/$defs/result:machine.permissions"
+      }
+    },
+    "machine.permission.request": {
+      "description": "Get a permission: `ask` shows the macOS prompt where there is one (and waits for the answer, up to a few minutes) and opens System Settings where there isn't; `settings` opens its System Settings pane on the machine's screen (and shows the app in Finder to drag in, where the pane needs that).",
+      "params": {
+        "$ref": "#/$defs/params:machine.permission.request"
+      },
+      "result": {
+        "$ref": "#/$defs/result:machine.permission.request"
       }
     },
     "agents.list": {
@@ -116,6 +134,15 @@
         "$ref": "#/$defs/result:worktree.remove"
       }
     },
+    "sessions.native": {
+      "description": "The agent's own conversations in the workspace's directory that `session.create` can resume (`resumeRef`), newest first, including ones started outside bizzi. `agent`: only that agent's.",
+      "params": {
+        "$ref": "#/$defs/params:sessions.native"
+      },
+      "result": {
+        "$ref": "#/$defs/result:sessions.native"
+      }
+    },
     "sessions.list": {
       "description": "`spawnedBy`: only that parent's helpers.",
       "params": {
@@ -131,6 +158,15 @@
       },
       "result": {
         "$ref": "#/$defs/result:session.get"
+      }
+    },
+    "session.context": {
+      "description": "What fills the session's context right now: `usage` asks the running agent for its breakdown with details (Claude; absent when the agent isn't running or can't say), and `injection` is what bizzi added when the agent last started (absent before it started since the node did).",
+      "params": {
+        "$ref": "#/$defs/params:session.context"
+      },
+      "result": {
+        "$ref": "#/$defs/result:session.context"
       }
     },
     "session.create": {
@@ -157,6 +193,24 @@
       },
       "result": {
         "$ref": "#/$defs/result:session.delete"
+      }
+    },
+    "history.search": {
+      "description": "Full-text search over past sessions on this node: the user's prompts and the agents' top-level replies (bizzi-memory `history_search`). Words are ANDed; \"quoted phrases\", `word*` prefixes and `OR` work. `workspaceId` includes a repo's worktrees; `projectId` every workspace of the project. Best match first. `limit` default 10, max 50.",
+      "params": {
+        "$ref": "#/$defs/params:history.search"
+      },
+      "result": {
+        "$ref": "#/$defs/result:history.search"
+      }
+    },
+    "history.brief": {
+      "description": "A compact brief of one session for picking up its work (bizzi-memory `handoff_brief`).",
+      "params": {
+        "$ref": "#/$defs/params:history.brief"
+      },
+      "result": {
+        "$ref": "#/$defs/result:history.brief"
       }
     },
     "session.send": {
@@ -192,6 +246,15 @@
         "$ref": "#/$defs/result:session.markSeen"
       }
     },
+    "session.dismissAsks": {
+      "description": "Clear `SessionInfo.asks`: the user has dealt with the question the last reply ended on. A no-op without one.",
+      "params": {
+        "$ref": "#/$defs/params:session.dismissAsks"
+      },
+      "result": {
+        "$ref": "#/$defs/result:session.dismissAsks"
+      }
+    },
     "session.restart": {
       "description": "Restart the agent process on the installed version at the next safe point and resume (updates.md §5).",
       "params": {
@@ -207,6 +270,24 @@
       },
       "result": {
         "$ref": "#/$defs/result:session.stop"
+      }
+    },
+    "session.reopen": {
+      "description": "Reopen an ended session: it is `idle` again, keeps its history, and the next message starts the agent, resuming the conversation when the agent can. Helpers stopped with it stay ended. A no-op on a session that isn't ended.",
+      "params": {
+        "$ref": "#/$defs/params:session.reopen"
+      },
+      "result": {
+        "$ref": "#/$defs/result:session.reopen"
+      }
+    },
+    "session.clear": {
+      "description": "Start a fresh conversation in the same session (`/clear`): the agent process is stopped and the next one starts without resuming, so the agent forgets everything so far. The timeline, budget and settings stay. Emits `context.cleared`. `conflict` while a turn runs; `unsupported` for terminal sessions (type the agent's own command there).",
+      "params": {
+        "$ref": "#/$defs/params:session.clear"
+      },
+      "result": {
+        "$ref": "#/$defs/result:session.clear"
       }
     },
     "session.set": {
@@ -766,6 +847,24 @@
         "$ref": "#/$defs/result:workspace.set"
       }
     },
+    "hub.status": {
+      "description": "The hub this machine is paired with (null: none) and whether it is connected.",
+      "params": {
+        "$ref": "#/$defs/params:hub.status"
+      },
+      "result": {
+        "$ref": "#/$defs/result:hub.status"
+      }
+    },
+    "hub.join": {
+      "description": "Pair this machine with a hub using a one-time machine code, save the credential and connect. Already paired with that hub: answers its link. Paired with another hub: `conflict`.",
+      "params": {
+        "$ref": "#/$defs/params:hub.join"
+      },
+      "result": {
+        "$ref": "#/$defs/result:hub.join"
+      }
+    },
     "pairing.create": {
       "description": "Create a one-time pairing code for a new device or node.",
       "params": {
@@ -883,19 +982,25 @@
         }
       },
       "turn.started": {
-        "description": "Emitted by the core when a turn starts; echoes the user input.",
+        "description": "Emitted by the core when a turn starts; echoes the user input. `auto`: bizzi sent this input itself (continuing a turn cut off by a restart), not the user; it doesn't title the session and isn't the user's request. `agent`: the agent started this turn on its own, with no input from bizzi (Claude picking work back up when a background task finishes). Emitted by the adapter; `input` is empty.",
         "data": {
           "$ref": "#/$defs/session:turn.started"
         }
       },
       "turn.steered": {
-        "description": "Emitted by the core when input is steered into the in-flight turn.",
+        "description": "Emitted by the core when input is steered into the in-flight turn. `steerId` pairs it with the `turn.steer.delivered` that follows on agents with capability `steerReceipts`.",
         "data": {
           "$ref": "#/$defs/session:turn.steered"
         }
       },
+      "turn.steer.delivered": {
+        "description": "Emitted by the adapter when steered input reaches the agent's model (capability `steerReceipts`). The core holds it back until the matching `turn.steered` is in the stream, so it always follows it. A steer that never gets one before its turn ends was not read.",
+        "data": {
+          "$ref": "#/$defs/session:turn.steer.delivered"
+        }
+      },
       "turn.completed": {
-        "description": "Emitted by the adapter when the turn finishes, with the same turnId.",
+        "description": "Emitted by the adapter when the turn finishes, with the same turnId. `asks` is set by the core, never by adapters: the question the turn's final reply ends on (a heuristic), so the session waits on the user.",
         "data": {
           "$ref": "#/$defs/session:turn.completed"
         }
@@ -983,6 +1088,24 @@
       "context.compacted": {
         "data": {
           "$ref": "#/$defs/session:context.compacted"
+        }
+      },
+      "background.updated": {
+        "description": "The full set of background work the agent is running now (REPLACE semantics; `[]` when none is left). Only real activity: watchers and other ambient tasks are left out. Agents without the notion never emit it.",
+        "data": {
+          "$ref": "#/$defs/session:background.updated"
+        }
+      },
+      "context.cleared": {
+        "description": "`session.clear` started a fresh conversation; `previousRef` is the agent session it left.",
+        "data": {
+          "$ref": "#/$defs/session:context.cleared"
+        }
+      },
+      "history.imported": {
+        "description": "The conversation's history from before bizzi resumed it (`session.create` with `resumeRef`), read from the agent's own records. Display only: it doesn't affect status, turns or usage. `omitted`: how many earlier entries were left out to keep it small.",
+        "data": {
+          "$ref": "#/$defs/session:history.imported"
         }
       },
       "account.usage": {
@@ -1240,6 +1363,10 @@
         "steer": {
           "type": "boolean"
         },
+        "steerReceipts": {
+          "description": "The adapter emits `turn.steer.delivered` when steered input reaches the model.",
+          "type": "boolean"
+        },
         "interrupt": {
           "type": "boolean"
         },
@@ -1353,6 +1480,10 @@
         },
         "context": {
           "description": "The adapter emits `context.updated` (usage.md §1).",
+          "type": "boolean"
+        },
+        "backgroundTasks": {
+          "description": "The adapter emits `background.updated` (background work between turns).",
           "type": "boolean"
         },
         "accountUsage": {
@@ -1662,6 +1793,34 @@
         }
       ]
     },
+    "BackgroundTask": {
+      "description": "What `SessionInfo.context` keeps of a `ContextUsage` (no breakdown). */ /** One piece of background work an agent is running (`background.updated`).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "What runs: a shell command, a subagent, a workflow, or something else the agent names.",
+          "type": "string",
+          "enum": [
+            "shell",
+            "agent",
+            "workflow",
+            "other"
+          ]
+        },
+        "description": {
+          "description": "The agent's one-line description (\"Wait for PR checks to finish\").",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "description"
+      ]
+    },
     "BillingClass": {
       "description": "spec §12.3: metered = pay per token · plan = subscription windows · budgetless = inference you own.",
       "type": "string",
@@ -1913,6 +2072,13 @@
             "buffer",
             "deferred"
           ]
+        },
+        "details": {
+          "description": "What the row is made of (files, MCP servers, tools, prompt sections), largest first; only from `session.context`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContextDetail"
+          }
         }
       },
       "required": [
@@ -1920,6 +2086,26 @@
         "label",
         "tokens",
         "kind"
+      ]
+    },
+    "ContextDetail": {
+      "description": "One entry of a context row: a memory file, an MCP server's tools, a skill, a prompt section.",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "number"
+        },
+        "note": {
+          "description": "E.g. \"12 tools\", \"deferred: loaded when used\", the file's kind.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "tokens"
       ]
     },
     "ContextUsage": {
@@ -2809,6 +2995,10 @@
         },
         "title": {
           "type": "string"
+        },
+        "resumeRef": {
+          "description": "Resume this agent-native session (`NativeSession.ref`) instead of starting fresh.",
+          "type": "string"
         }
       },
       "required": [
@@ -2884,6 +3074,163 @@
         "waiting",
         "done",
         "ended"
+      ]
+    },
+    "HistoryHit": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "agent": {
+          "$ref": "#/$defs/AgentKind"
+        },
+        "workspaceId": {
+          "type": "string"
+        },
+        "role": {
+          "description": "`user`: a prompt · `assistant`: a top-level reply.",
+          "type": "string",
+          "enum": [
+            "user",
+            "assistant"
+          ]
+        },
+        "seq": {
+          "description": "The event's seq on the session channel.",
+          "type": "number"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "snippet": {
+          "description": "Text around the match, matches in [ ].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "agent",
+        "workspaceId",
+        "role",
+        "seq",
+        "ts",
+        "snippet"
+      ]
+    },
+    "HistorySearchResult": {
+      "type": "object",
+      "properties": {
+        "hits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HistoryHit"
+          }
+        },
+        "nextOffset": {
+          "description": "Pass as `offset` for more.",
+          "type": "number"
+        },
+        "fullText": {
+          "description": "false: this SQLite has no FTS5, so terms matched as substrings, newest first.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "hits",
+        "fullText"
+      ]
+    },
+    "ImportedHistoryItem": {
+      "description": "One entry of a conversation's history from before bizzi resumed it (`history.imported`).",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "user",
+            "assistant",
+            "tool"
+          ]
+        },
+        "text": {
+          "description": "user/assistant: the message text (may be cut short). tool: a one-line summary, e.g. the command.",
+          "type": "string"
+        },
+        "at": {
+          "description": "ISO time, when the agent recorded one.",
+          "type": "string"
+        },
+        "name": {
+          "description": "tool only: the native tool name and its kind.",
+          "type": "string"
+        },
+        "toolKind": {
+          "$ref": "#/$defs/ToolKind"
+        }
+      },
+      "required": [
+        "kind",
+        "text"
+      ]
+    },
+    "InjectionPart": {
+      "description": "One thing bizzi added when the session's agent last started (`session.context`). Tokens are estimates (about 4 characters each), from the text and tool definitions bizzi sent.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "'prompt': text appended to the system prompt; 'mcp-instructions' / 'mcp-tools': an MCP server bizzi added.",
+          "type": "string",
+          "enum": [
+            "prompt",
+            "mcp-instructions",
+            "mcp-tools"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "number"
+        },
+        "server": {
+          "description": "The MCP server, for the mcp-* kinds.",
+          "type": "string"
+        },
+        "items": {
+          "description": "Its entries (each rule, memory or tool), in the order sent; `id` for knowledge items.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "tokens": {
+                "type": "number"
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "label",
+              "tokens"
+            ]
+          }
+        },
+        "note": {
+          "description": "E.g. \"3 more memories didn't fit\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "label",
+        "tokens"
       ]
     },
     "InputBlock": {
@@ -3000,6 +3347,80 @@
       "required": [
         "id",
         "title"
+      ]
+    },
+    "KeepAwakeMode": {
+      "description": "What keeps the machine awake: `off`; `turns`: a session is running a turn or a terminal session is busy; `turns_and_background`: also while a session has background work the agent is watching (`background.updated`).",
+      "type": "string",
+      "enum": [
+        "off",
+        "turns",
+        "turns_and_background"
+      ]
+    },
+    "KeepAwakeSettings": {
+      "description": "Per-machine keep-awake setting, stored on the node and set with `machine.set`.",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/KeepAwakeMode"
+        },
+        "onBattery": {
+          "description": "Also hold the machine awake on battery; false = only while on a power adapter.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "mode",
+        "onBattery"
+      ]
+    },
+    "KeepAwakeState": {
+      "description": "The node's keep-awake setting and hold (`MachineInfo.keepAwake`). Only idle system sleep is held, never the display.",
+      "type": "object",
+      "properties": {
+        "supported": {
+          "description": "This OS has a backend. False: the setting is stored but does nothing here (shown as unavailable).",
+          "type": "boolean"
+        },
+        "settings": {
+          "$ref": "#/$defs/KeepAwakeSettings"
+        },
+        "active": {
+          "description": "The machine is being held awake now.",
+          "type": "boolean"
+        },
+        "since": {
+          "description": "When the current hold started.",
+          "type": "string"
+        },
+        "turns": {
+          "description": "Sessions running a turn (or busy terminals) that count under the setting.",
+          "type": "number"
+        },
+        "background": {
+          "description": "Sessions with background work that count under the setting (mode `turns_and_background`).",
+          "type": "number"
+        },
+        "lingerUntil": {
+          "description": "Nothing counts any more, but the hold lingers until then (a follow-up may be on its way).",
+          "type": "string"
+        },
+        "power": {
+          "description": "Last power source seen; absent when it isn't checked (unsupported OS, or nothing to hold).",
+          "$ref": "#/$defs/PowerSource"
+        },
+        "pausedOnBattery": {
+          "description": "There is work to hold for, but the machine is on battery and `onBattery` is off.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "supported",
+        "settings",
+        "active",
+        "turns",
+        "background"
       ]
     },
     "KnowledgeInboxCard": {
@@ -3384,6 +3805,10 @@
     "KnowledgeSettings": {
       "type": "object",
       "properties": {
+        "enabled": {
+          "description": "This machine's switch for what bizzi adds to sessions. Off: sessions here get no rules, memory digest, machine card or bizzi-memory / bizzi-agents tools, and native memory isn't harvested. Absent (older nodes) means on. `UserPrefs.sessionExtras` is the same switch for every machine.",
+          "type": "boolean"
+        },
         "preset": {
           "$ref": "#/$defs/KnowledgePreset"
         },
@@ -3450,6 +3875,14 @@
           "description": "A display/GUI session is available to agents (macOS Aqua session, or a virtual X display).",
           "type": "boolean"
         },
+        "container": {
+          "description": "The node runs inside a container (Docker, Podman). Agents are detected, installed and signed in inside it, in the container's own home, never the host's. Absent from nodes that predate it.",
+          "type": "boolean"
+        },
+        "install": {
+          "description": "How bizzi runs here (desktop app, host install, container). Absent from nodes that predate it.",
+          "$ref": "#/$defs/MachineInstall"
+        },
         "alwaysOn": {
           "type": "boolean"
         },
@@ -3499,6 +3932,10 @@
             "model",
             "maxOptions"
           ]
+        },
+        "keepAwake": {
+          "description": "Keeping this machine from idle-sleeping while agents work (spec §8.1): the node's setting and what it is holding now. Absent from nodes that predate it.",
+          "$ref": "#/$defs/KeepAwakeState"
         }
       },
       "required": [
@@ -3513,6 +3950,110 @@
         "online",
         "roles",
         "bizziVersion"
+      ]
+    },
+    "MachineInstall": {
+      "description": "How bizzi runs on a machine (topology.md §0): `desktop`, the bizzi app (agents run as you, with a window); `host`, a headless install on the machine as your user (`install.sh --node`, `bizzi serve`); `container`, the node image, sandboxed from the host.",
+      "type": "string",
+      "enum": [
+        "desktop",
+        "host",
+        "container"
+      ]
+    },
+    "MachinePermission": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/MachinePermissionId"
+        },
+        "status": {
+          "$ref": "#/$defs/MachinePermissionStatus"
+        },
+        "canPrompt": {
+          "description": "Asking shows the macOS prompt now; otherwise the switch is only in System Settings.",
+          "type": "boolean"
+        },
+        "via": {
+          "description": "Granted through another permission (Full Disk Access covers the folders).",
+          "$ref": "#/$defs/MachinePermissionId"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "canPrompt"
+      ]
+    },
+    "MachinePermissionId": {
+      "description": "macOS privacy permissions (TCC) an agent run by this node commonly needs (spec §8.2). macOS grants them to the app that started the node (`MachinePermissions.grantee`), so one grant covers every agent.",
+      "type": "string",
+      "enum": [
+        "accessibility",
+        "screen_recording",
+        "full_disk_access",
+        "app_management",
+        "automation_system_events",
+        "automation_finder",
+        "folder_desktop",
+        "folder_documents",
+        "folder_downloads",
+        "local_network"
+      ]
+    },
+    "MachinePermissionStatus": {
+      "description": "`missing`: not granted (never asked, or turned down). `unknown`: macOS gives no way to check it.",
+      "type": "string",
+      "enum": [
+        "granted",
+        "missing",
+        "unknown"
+      ]
+    },
+    "MachinePermissions": {
+      "type": "object",
+      "properties": {
+        "supported": {
+          "description": "False off macOS, or on a node that can't check (then `reason`).",
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "grantee": {
+          "description": "What macOS grants these to: the app (or binary) that started the node.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "bundleId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "path"
+          ]
+        },
+        "gui": {
+          "description": "A logged-in GUI session exists, so prompts and System Settings can appear on the machine's screen.",
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MachinePermission"
+          }
+        }
+      },
+      "required": [
+        "supported",
+        "gui",
+        "items"
       ]
     },
     "MachineRole": {
@@ -3531,6 +4072,48 @@
         }
       }
     },
+    "McpServerState": {
+      "description": "One MCP server a session's agent has loaded (`session.info.mcpServers`), as the agent reports it. Display only: bizzi doesn't configure these yet (spec §6.8). Servers come from the agent's own config plus the ones bizzi injects (`bizzi: true`).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "description": "`pending`: still starting. `needs-auth`: the server wants a login (OAuth) before it can connect. `disabled`: configured but switched off.",
+          "type": "string",
+          "enum": [
+            "connected",
+            "pending",
+            "failed",
+            "needs-auth",
+            "disabled"
+          ]
+        },
+        "source": {
+          "description": "Where the agent got it from, in its own words (`user`, `project`, `local`, `plugin`, `claudeai`, …).",
+          "type": "string"
+        },
+        "bizzi": {
+          "description": "bizzi injected it into this session (bizzi-memory, bizzi-agents).",
+          "const": true
+        },
+        "tools": {
+          "description": "Tools it offers, when connected and the agent lists them.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "status"
+      ]
+    },
     "MethodName": {
       "type": "string",
       "enum": [
@@ -3539,6 +4122,8 @@
         "unsubscribe",
         "machines.list",
         "machine.set",
+        "machine.permissions",
+        "machine.permission.request",
         "agents.list",
         "agents.models",
         "workspaces.list",
@@ -3546,17 +4131,24 @@
         "workspace.remove",
         "worktree.create",
         "worktree.remove",
+        "sessions.native",
         "sessions.list",
         "session.get",
+        "session.context",
         "session.create",
         "session.fork",
         "session.delete",
+        "history.search",
+        "history.brief",
         "session.send",
         "session.steer",
         "session.interrupt",
         "session.markSeen",
+        "session.dismissAsks",
         "session.restart",
         "session.stop",
+        "session.reopen",
+        "session.clear",
         "session.set",
         "approval.respond",
         "question.respond",
@@ -3622,6 +4214,8 @@
         "fork.prepare",
         "fork.receive",
         "workspace.set",
+        "hub.status",
+        "hub.join",
         "pairing.create",
         "devices.list",
         "device.revoke",
@@ -3667,6 +4261,43 @@
         "id"
       ]
     },
+    "NativeSession": {
+      "description": "A conversation the agent keeps on its own (a Claude Code transcript, a Codex thread) in a workspace's directory, which `session.create` can resume with `resumeRef` (`sessions.native`).",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentKind"
+        },
+        "ref": {
+          "description": "The agent's own id: pass it as `session.create` `resumeRef`.",
+          "type": "string"
+        },
+        "title": {
+          "description": "The agent's title or summary for it, when it has one.",
+          "type": "string"
+        },
+        "preview": {
+          "description": "The first thing the user asked, trimmed.",
+          "type": "string"
+        },
+        "startedAt": {
+          "description": "ISO times.",
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "The bizzi session that already resumes it, if any.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "ref",
+        "updatedAt"
+      ]
+    },
     "NodeCaller": {
       "description": "Who sent a node-to-node request; stamped by the hub, never trusted from the sender.",
       "type": "object",
@@ -3701,6 +4332,38 @@
         "protocol",
         "token",
         "machine"
+      ]
+    },
+    "NodeHubLink": {
+      "description": "This machine's link to a hub (`hub.status`, `hub.join`): which hub, its id there, and the link's state now.",
+      "type": "object",
+      "properties": {
+        "hubUrl": {
+          "description": "The hub's base URL, e.g. `https://bizzi.example.com`.",
+          "type": "string"
+        },
+        "deviceId": {
+          "description": "This machine's id on the hub (its paired machine entry).",
+          "type": "string"
+        },
+        "state": {
+          "description": "`off`: paired, but not linked (e.g. the credential belongs to another machine; see `error`).",
+          "type": "string",
+          "enum": [
+            "connecting",
+            "connected",
+            "disconnected",
+            "off"
+          ]
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hubUrl",
+        "deviceId",
+        "state"
       ]
     },
     "NodeLinkControlMsg": {
@@ -4078,6 +4741,14 @@
         "status"
       ]
     },
+    "PowerSource": {
+      "type": "string",
+      "enum": [
+        "ac",
+        "battery",
+        "unknown"
+      ]
+    },
     "PushActionRequest": {
       "type": "object",
       "properties": {
@@ -4274,6 +4945,44 @@
               "type": "string"
             },
             "method": {
+              "const": "machine.permissions"
+            },
+            "params": {
+              "$ref": "#/$defs/params:machine.permissions"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "machine.permission.request"
+            },
+            "params": {
+              "$ref": "#/$defs/params:machine.permission.request"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
               "const": "agents.list"
             },
             "params": {
@@ -4407,6 +5116,25 @@
               "type": "string"
             },
             "method": {
+              "const": "sessions.native"
+            },
+            "params": {
+              "$ref": "#/$defs/params:sessions.native"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
               "const": "sessions.list"
             },
             "params": {
@@ -4430,6 +5158,25 @@
             },
             "params": {
               "$ref": "#/$defs/params:session.get"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "session.context"
+            },
+            "params": {
+              "$ref": "#/$defs/params:session.context"
             }
           }
         },
@@ -4487,6 +5234,44 @@
             },
             "params": {
               "$ref": "#/$defs/params:session.delete"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "history.search"
+            },
+            "params": {
+              "$ref": "#/$defs/params:history.search"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "history.brief"
+            },
+            "params": {
+              "$ref": "#/$defs/params:history.brief"
             }
           }
         },
@@ -4578,6 +5363,25 @@
               "type": "string"
             },
             "method": {
+              "const": "session.dismissAsks"
+            },
+            "params": {
+              "$ref": "#/$defs/params:session.dismissAsks"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
               "const": "session.restart"
             },
             "params": {
@@ -4601,6 +5405,44 @@
             },
             "params": {
               "$ref": "#/$defs/params:session.stop"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "session.reopen"
+            },
+            "params": {
+              "$ref": "#/$defs/params:session.reopen"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "session.clear"
+            },
+            "params": {
+              "$ref": "#/$defs/params:session.clear"
             }
           }
         },
@@ -5851,6 +6693,44 @@
               "type": "string"
             },
             "method": {
+              "const": "hub.status"
+            },
+            "params": {
+              "$ref": "#/$defs/params:hub.status"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "hub.join"
+            },
+            "params": {
+              "$ref": "#/$defs/params:hub.join"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
               "const": "pairing.create"
             },
             "params": {
@@ -6458,6 +7338,201 @@
         }
       ]
     },
+    "SessionBrief": {
+      "description": "What a session was asked, what it did, where it ended and what is still open; no transcript.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "agent": {
+          "$ref": "#/$defs/AgentKind"
+        },
+        "status": {
+          "$ref": "#/$defs/SessionStatus"
+        },
+        "workspace": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "parentId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "asked": {
+          "type": "object",
+          "properties": {
+            "first": {
+              "type": "string"
+            },
+            "later": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "prompts": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "later",
+            "prompts"
+          ]
+        },
+        "did": {
+          "type": "object",
+          "properties": {
+            "turns": {
+              "type": "number"
+            },
+            "tools": {
+              "type": "object",
+              "properties": {
+                "total": {
+                  "type": "number"
+                },
+                "byKind": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "number"
+                  }
+                },
+                "failed": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "total",
+                "byKind",
+                "failed"
+              ]
+            },
+            "changedFiles": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "change": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "change"
+                ]
+              }
+            },
+            "prs": {
+              "description": "Pull requests mentioned in replies, prompts and tool output (URLs, or \"#n\" when that's all there is).",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "turns",
+            "tools",
+            "changedFiles",
+            "prs"
+          ]
+        },
+        "ended": {
+          "type": "object",
+          "properties": {
+            "state": {
+              "$ref": "#/$defs/SessionStatus"
+            },
+            "stopReason": {
+              "type": "string"
+            },
+            "error": {
+              "type": "string"
+            },
+            "lastReply": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        "open": {
+          "type": "object",
+          "properties": {
+            "approvals": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "questions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "budget": {
+              "type": "string"
+            },
+            "asks": {
+              "description": "Heuristic: the last reply asks the user this.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "approvals",
+            "questions"
+          ]
+        },
+        "text": {
+          "description": "The same as markdown, ready to hand to another session.",
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sessionId",
+        "agent",
+        "status",
+        "workspace",
+        "createdAt",
+        "updatedAt",
+        "asked",
+        "did",
+        "ended",
+        "open",
+        "text",
+        "truncated"
+      ]
+    },
     "SessionBudget": {
       "description": "Only `metered` spend counts toward `usd`; budgetless providers count tokens only (usage.md §2).",
       "type": "object",
@@ -6472,6 +7547,27 @@
           "type": "number"
         }
       }
+    },
+    "SessionContext": {
+      "type": "object",
+      "properties": {
+        "used": {
+          "type": "number"
+        },
+        "window": {
+          "type": "number"
+        },
+        "usable": {
+          "type": "number"
+        },
+        "compactAt": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "used",
+        "window"
+      ]
     },
     "SessionEvent": {
       "allOf": [
@@ -6542,6 +7638,21 @@
             },
             "data": {
               "$ref": "#/$defs/session:turn.steered"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "data"
+          ],
+          "properties": {
+            "type": {
+              "const": "turn.steer.delivered"
+            },
+            "data": {
+              "$ref": "#/$defs/session:turn.steer.delivered"
             }
           }
         },
@@ -6808,6 +7919,51 @@
           ],
           "properties": {
             "type": {
+              "const": "background.updated"
+            },
+            "data": {
+              "$ref": "#/$defs/session:background.updated"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "data"
+          ],
+          "properties": {
+            "type": {
+              "const": "context.cleared"
+            },
+            "data": {
+              "$ref": "#/$defs/session:context.cleared"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "data"
+          ],
+          "properties": {
+            "type": {
+              "const": "history.imported"
+            },
+            "data": {
+              "$ref": "#/$defs/session:history.imported"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "data"
+          ],
+          "properties": {
+            "type": {
               "const": "account.usage"
             },
             "data": {
@@ -6974,6 +8130,7 @@
         "session.info",
         "turn.started",
         "turn.steered",
+        "turn.steer.delivered",
         "turn.completed",
         "message.delta",
         "message.completed",
@@ -6991,6 +8148,9 @@
         "usage.updated",
         "context.updated",
         "context.compacted",
+        "background.updated",
+        "context.cleared",
+        "history.imported",
         "account.usage",
         "session.restarting",
         "session.restarted",
@@ -7084,9 +8244,32 @@
           "description": "Fan-out group (spec §12): sessions you started together on the same task share this id.",
           "type": "string"
         },
+        "purpose": {
+          "description": "Set for sessions bizzi runs for its own flows (`agent.login`): lists leave them out; their own page shows them.",
+          "$ref": "#/$defs/SessionPurpose"
+        },
         "seenThrough": {
-          "description": "Highest seq viewed on any device (spec §4); \"done, not yet seen\" = idle with lastSeq > seenThrough.",
+          "description": "Highest seq viewed on any device (spec §4); \"done, not yet seen\" = idle with doneSeq > seenThrough.",
           "type": "number"
+        },
+        "doneSeq": {
+          "description": "Seq of the session's latest `turn.completed` (0 before its first turn ends). \"Done, not yet seen\" compares this, not `lastSeq`, so events between turns (agent restarts, status and context reports) don't count as new output. Absent from older servers; clients then fall back to `lastSeq`.",
+          "type": "number"
+        },
+        "asks": {
+          "description": "The question the session's last turn ended on: its final reply asks the user something in plain text (a heuristic, not a pending `question.asked`). Lists show the session as waiting on the user until the next turn starts or someone dismisses it (`session.dismissAsks`). Viewing the session doesn't clear it.",
+          "type": "string"
+        },
+        "context": {
+          "description": "Latest context-window occupancy the agent reported (`context.updated`), without the breakdown, so lists (the sidebar tree) can show it for sessions nobody has open. Absent until the agent reports one.",
+          "$ref": "#/$defs/SessionContext"
+        },
+        "background": {
+          "description": "Work the agent left running in the background between turns (`background.updated`): shell commands, subagents, workflows. Absent when there is none. Cleared whenever the agent process goes away, since the tasks die with it. Lists show such a session as still active (spec §11.1 \"background\").",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BackgroundTask"
+          }
         },
         "parentAnswersApprovals": {
           "description": "Helpers only: started while `parentAnswersApprovals` was on, so its parent may answer some of its approvals.",
@@ -7114,12 +8297,44 @@
         "lastSeq"
       ]
     },
+    "SessionInjection": {
+      "description": "What bizzi added to a session the last time its agent started or resumed.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "When the agent started with it.",
+          "type": "string"
+        },
+        "off": {
+          "description": "bizzi added nothing because its additions were switched off on every machine or on this one.",
+          "type": "string",
+          "enum": [
+            "everywhere",
+            "machine"
+          ]
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InjectionPart"
+          }
+        }
+      },
+      "required": [
+        "at",
+        "parts"
+      ]
+    },
     "SessionMode": {
       "type": "string",
       "enum": [
         "structured",
         "terminal"
       ]
+    },
+    "SessionPurpose": {
+      "description": "What a session is for when it isn't a conversation you started: 'login' = an `agent.login` flow.",
+      "const": "login"
     },
     "SessionStatus": {
       "type": "string",
@@ -7267,6 +8482,10 @@
         },
         "windowMins": {
           "type": "number"
+        },
+        "group": {
+          "description": "Windows that limit the same pool of models share a group (agy: \"Gemini models\", \"Claude and GPT models\", each with its own 5h and weekly window). Absent: the login has one pool.",
+          "type": "string"
         }
       },
       "required": [
@@ -7286,6 +8505,14 @@
         "density": {
           "$ref": "#/$defs/DensityPref"
         },
+        "uiFont": {
+          "description": "Interface font: a family name, or `system` for the platform font. Unset or '': `system`. Used when the device has it (JetBrains Mono ships with the UI), else the platform font.",
+          "type": "string"
+        },
+        "codeFont": {
+          "description": "Code font (code blocks, diffs, terminals): a family name, or `system`. Unset or '': JetBrains Mono.",
+          "type": "string"
+        },
         "agentProfiles": {
           "description": "Saved session-start profiles (`AgentProfile`). Each agent has a built-in Default profile (`defaultProfileId(agent)`), stored here only once edited; the others are user-created.",
           "type": "array",
@@ -7299,6 +8526,10 @@
           "additionalProperties": {
             "type": "string"
           }
+        },
+        "sessionExtras": {
+          "description": "What bizzi adds to agent sessions on every machine: rules, the memory digest, the machine card and the bizzi-memory / bizzi-agents tools. `false` turns all of it off everywhere (the hub sends it to each machine, which keeps the last value it got); unset means on. Each machine also has its own switch (`KnowledgeSettings.enabled`); a session gets bizzi's additions only when both are on.",
+          "type": "boolean"
         }
       }
     },
@@ -7622,6 +8853,10 @@
         "icon": {
           "description": "User-chosen icon in place of the name's first letter: one or two characters or an emoji (`isLabelIcon`).",
           "type": "string"
+        },
+        "hidden": {
+          "description": "Registered by bizzi for its own use (the home directory `agent.login` runs in), not added by the user. Lists leave it out; adding the same path with `workspace.create` makes it a regular workspace.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -8613,6 +9848,75 @@
         }
       ]
     },
+    "params:history.brief": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ]
+    },
+    "params:history.search": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/MachineTarget"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string"
+            },
+            "workspaceId": {
+              "type": "string"
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string",
+              "enum": [
+                "user",
+                "assistant"
+              ]
+            },
+            "limit": {
+              "type": "number"
+            },
+            "offset": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "query"
+          ]
+        }
+      ]
+    },
+    "params:hub.join": {
+      "type": "object",
+      "properties": {
+        "hubUrl": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hubUrl",
+        "code"
+      ]
+    },
+    "params:hub.status": {
+      "$ref": "#/$defs/Empty"
+    },
     "params:knowledge.accept": {
       "allOf": [
         {
@@ -8844,6 +10148,10 @@
             "settings": {
               "type": "object",
               "properties": {
+                "enabled": {
+                  "description": "This machine's switch for what bizzi adds to sessions. Off: sessions here get no rules, memory digest, machine card or bizzi-memory / bizzi-agents tools, and native memory isn't harvested. Absent (older nodes) means on. `UserPrefs.sessionExtras` is the same switch for every machine.",
+                  "type": "boolean"
+                },
                 "preset": {
                   "$ref": "#/$defs/KnowledgePreset"
                 },
@@ -8941,6 +10249,34 @@
         }
       ]
     },
+    "params:machine.permission.request": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/MachineTarget"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/MachinePermissionId"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "ask",
+                "settings"
+              ]
+            }
+          },
+          "required": [
+            "id"
+          ]
+        }
+      ]
+    },
+    "params:machine.permissions": {
+      "$ref": "#/$defs/MachineTarget"
+    },
     "params:machine.set": {
       "allOf": [
         {
@@ -8967,6 +10303,18 @@
                   "const": ""
                 }
               ]
+            },
+            "keepAwake": {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "$ref": "#/$defs/KeepAwakeMode"
+                },
+                "onBattery": {
+                  "description": "Also hold the machine awake on battery; false = only while on a power adapter.",
+                  "type": "boolean"
+                }
+              }
             }
           }
         }
@@ -9189,6 +10537,14 @@
             "density": {
               "$ref": "#/$defs/DensityPref"
             },
+            "uiFont": {
+              "description": "Interface font: a family name, or `system` for the platform font. Unset or '': `system`. Used when the device has it (JetBrains Mono ships with the UI), else the platform font.",
+              "type": "string"
+            },
+            "codeFont": {
+              "description": "Code font (code blocks, diffs, terminals): a family name, or `system`. Unset or '': JetBrains Mono.",
+              "type": "string"
+            },
             "agentProfiles": {
               "description": "Saved session-start profiles (`AgentProfile`). Each agent has a built-in Default profile (`defaultProfileId(agent)`), stored here only once edited; the others are user-created.",
               "type": "array",
@@ -9202,6 +10558,10 @@
               "additionalProperties": {
                 "type": "string"
               }
+            },
+            "sessionExtras": {
+              "description": "What bizzi adds to agent sessions on every machine: rules, the memory digest, the machine card and the bizzi-memory / bizzi-agents tools. `false` turns all of it off everywhere (the hub sends it to each machine, which keeps the last value it got); unset means on. Each machine also has its own switch (`KnowledgeSettings.enabled`); a session gets bizzi's additions only when both are on.",
+              "type": "boolean"
             }
           }
         }
@@ -9340,6 +10700,28 @@
         "text"
       ]
     },
+    "params:session.clear": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ]
+    },
+    "params:session.context": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ]
+    },
     "params:session.create": {
       "type": "object",
       "properties": {
@@ -9388,6 +10770,14 @@
         "group": {
           "description": "Fan-out group id (spec §12), stored on the session; at most 128 characters.",
           "type": "string"
+        },
+        "purpose": {
+          "description": "Stored on the session (`SessionInfo.purpose`).",
+          "$ref": "#/$defs/SessionPurpose"
+        },
+        "promptHint": {
+          "description": "The first message the caller sends right after creating the session. `session.create` doesn't send it; bizzi uses it to pick what it injects when the agent starts (the memory digest).",
+          "type": "string"
         }
       },
       "required": [
@@ -9396,6 +10786,17 @@
       ]
     },
     "params:session.delete": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ]
+    },
+    "params:session.dismissAsks": {
       "type": "object",
       "properties": {
         "sessionId": {
@@ -9491,6 +10892,17 @@
       "required": [
         "sessionId",
         "seq"
+      ]
+    },
+    "params:session.reopen": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
       ]
     },
     "params:session.restart": {
@@ -9593,6 +11005,23 @@
             }
           }
         }
+      ]
+    },
+    "params:sessions.native": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        },
+        "agent": {
+          "$ref": "#/$defs/AgentKind"
+        },
+        "limit": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "workspaceId"
       ]
     },
     "params:subscribe": {
@@ -9720,6 +11149,7 @@
       "$ref": "#/$defs/MachineTarget"
     },
     "params:workspace.create": {
+      "description": "`hidden`: register it for bizzi's own use (`WorkspaceInfo.hidden`); a known path keeps its state.",
       "allOf": [
         {
           "$ref": "#/$defs/MachineTarget"
@@ -9734,6 +11164,9 @@
               "type": "string"
             },
             "create": {
+              "type": "boolean"
+            },
+            "hidden": {
               "type": "boolean"
             }
           },
@@ -10226,6 +11659,49 @@
     "result:helper.wait": {
       "$ref": "#/$defs/HelperWaitResult"
     },
+    "result:history.brief": {
+      "type": "object",
+      "properties": {
+        "brief": {
+          "$ref": "#/$defs/SessionBrief"
+        }
+      },
+      "required": [
+        "brief"
+      ]
+    },
+    "result:history.search": {
+      "$ref": "#/$defs/HistorySearchResult"
+    },
+    "result:hub.join": {
+      "type": "object",
+      "properties": {
+        "link": {
+          "$ref": "#/$defs/NodeHubLink"
+        }
+      },
+      "required": [
+        "link"
+      ]
+    },
+    "result:hub.status": {
+      "type": "object",
+      "properties": {
+        "link": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeHubLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "link"
+      ]
+    },
     "result:knowledge.accept": {
       "$ref": "#/$defs/Empty"
     },
@@ -10371,6 +11847,28 @@
       },
       "required": [
         "item"
+      ]
+    },
+    "result:machine.permission.request": {
+      "type": "object",
+      "properties": {
+        "permissions": {
+          "$ref": "#/$defs/MachinePermissions"
+        }
+      },
+      "required": [
+        "permissions"
+      ]
+    },
+    "result:machine.permissions": {
+      "type": "object",
+      "properties": {
+        "permissions": {
+          "$ref": "#/$defs/MachinePermissions"
+        }
+      },
+      "required": [
+        "permissions"
       ]
     },
     "result:machine.set": {
@@ -10659,6 +12157,20 @@
         "suggestion"
       ]
     },
+    "result:session.clear": {
+      "$ref": "#/$defs/Empty"
+    },
+    "result:session.context": {
+      "type": "object",
+      "properties": {
+        "usage": {
+          "$ref": "#/$defs/ContextUsage"
+        },
+        "injection": {
+          "$ref": "#/$defs/SessionInjection"
+        }
+      }
+    },
     "result:session.create": {
       "type": "object",
       "properties": {
@@ -10671,6 +12183,9 @@
       ]
     },
     "result:session.delete": {
+      "$ref": "#/$defs/Empty"
+    },
+    "result:session.dismissAsks": {
       "$ref": "#/$defs/Empty"
     },
     "result:session.fork": {
@@ -10732,6 +12247,17 @@
         "seenThrough"
       ]
     },
+    "result:session.reopen": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionInfo"
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
     "result:session.restart": {
       "$ref": "#/$defs/Empty"
     },
@@ -10770,6 +12296,20 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/SessionInfo"
+          }
+        }
+      },
+      "required": [
+        "sessions"
+      ]
+    },
+    "result:sessions.native": {
+      "type": "object",
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NativeSession"
           }
         }
       },
@@ -10976,6 +12516,28 @@
         "decision"
       ]
     },
+    "session:background.updated": {
+      "type": "object",
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BackgroundTask"
+          }
+        }
+      },
+      "required": [
+        "tasks"
+      ]
+    },
+    "session:context.cleared": {
+      "type": "object",
+      "properties": {
+        "previousRef": {
+          "type": "string"
+        }
+      }
+    },
     "session:context.compacted": {
       "type": "object",
       "properties": {
@@ -11028,6 +12590,31 @@
       "required": [
         "path",
         "change"
+      ]
+    },
+    "session:history.imported": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentKind"
+        },
+        "ref": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImportedHistoryItem"
+          }
+        },
+        "omitted": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "agent",
+        "ref",
+        "items"
       ]
     },
     "session:login.completed": {
@@ -11261,6 +12848,13 @@
               "name"
             ]
           }
+        },
+        "mcpServers": {
+          "description": "The MCP servers the agent has loaded, with their state (REPLACE semantics: the full list each time). Agents that can't report them never send it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/McpServerState"
+          }
         }
       }
     },
@@ -11485,6 +13079,9 @@
         },
         "error": {
           "type": "string"
+        },
+        "asks": {
+          "type": "string"
         }
       },
       "required": [
@@ -11503,11 +13100,28 @@
           "items": {
             "$ref": "#/$defs/InputBlock"
           }
+        },
+        "auto": {
+          "const": true
+        },
+        "agent": {
+          "const": true
         }
       },
       "required": [
         "turnId",
         "input"
+      ]
+    },
+    "session:turn.steer.delivered": {
+      "type": "object",
+      "properties": {
+        "steerId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "steerId"
       ]
     },
     "session:turn.steered": {
@@ -11521,6 +13135,9 @@
           "items": {
             "$ref": "#/$defs/InputBlock"
           }
+        },
+        "steerId": {
+          "type": "string"
         }
       },
       "required": [

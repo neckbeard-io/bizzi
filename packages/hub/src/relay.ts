@@ -8,6 +8,7 @@ import {
   BizziError,
   GLOBAL_CHANNEL,
   NODE_HUB_METHODS,
+  NODE_LOCAL_METHODS,
   NODE_RELAYED_METHODS,
   NO_CAPABILITIES,
   PROTOCOL_VERSION,
@@ -62,8 +63,11 @@ export interface WebPushHandler {
 // ---- node → hub requests (spec §5.4, §12.4)
 const NODE_HUB = new Set<string>(NODE_HUB_METHODS);
 const NODE_RELAYED = new Set<string>(NODE_RELAYED_METHODS);
+const NODE_LOCAL = new Set<string>(NODE_LOCAL_METHODS);
 /** Hub-side forwarding timeouts for node-to-node work that can take a while. */
 const RELAY_TIMEOUT_MS: Record<string, number> = { 'helper.start': 120_000, 'fork.prepare': 60_000, 'fork.receive': 300_000 };
+/** Device requests that wait on a person at the machine: a macOS prompt is answered there (spec §8.2). */
+const DEVICE_RELAY_TIMEOUT_MS: Record<string, number> = { 'machine.permission.request': 200_000 };
 /** helper.wait: the wait itself plus this margin. */
 const WAIT_MARGIN_MS = 20_000;
 
@@ -323,7 +327,24 @@ export class Relay {
       for (const s of sessions) if (s.machineId === link.machineId) this.store.putSession(s);
     });
     for (const s of sessions) if (s.machineId === link.machineId) link.watch(sessionChannel(s.id));
-    if (this.#links.get(link.machineId) === link) this.knowledge.attach(link);
+    if (this.#links.get(link.machineId) === link) {
+      this.knowledge.attach(link);
+      this.#pushSessionExtras(link);
+    }
+  }
+
+  /**
+   * The everywhere switch for bizzi's additions to agent sessions (`UserPrefs.sessionExtras`) lives
+   * with the hub's prefs; each node gets it on link and on every change and keeps it, so it holds while
+   * the hub is away. A node without the pref drops the unknown key.
+   */
+  #pushSessionExtras(only?: LinkHandle): void {
+    const sessionExtras = this.store.prefs.get().sessionExtras !== false;
+    for (const link of only ? [only] : this.#links.values()) {
+      link.request('prefs.set', { prefs: { sessionExtras } }).catch((err: unknown) => {
+        this.logger.log('warn', 'could not send the session extras switch to a machine', { machineId: link.machineId, err });
+      });
+    }
   }
 
   // --- devices ----------------------------------------------------------------------------------
@@ -361,6 +382,7 @@ export class Relay {
       throw new BizziError('unauthorized', `${method} is only available to paired devices`);
     }
     if (NODE_RELAYED.has(method)) throw new BizziError('unauthorized', `${method} is node-to-node; it only comes from a linked node`);
+    if (NODE_LOCAL.has(method)) throw new BizziError('unauthorized', `${method} only works on the machine itself, not through the hub`);
     switch (method) {
       case 'hello':
         return this.helloResult();
@@ -449,8 +471,10 @@ export class Relay {
       case 'prefs.get':
         return { prefs: this.store.prefs.get() };
       case 'prefs.set': {
+        const before = this.store.prefs.get().sessionExtras !== false;
         const prefs = this.store.prefs.set(p);
         this.bus.appendGlobal({ type: 'prefs.updated', data: { prefs } });
+        if ((prefs.sessionExtras !== false) !== before) this.#pushSessionExtras();
         return { prefs };
       }
       // ---- Web Push (tech-choices.md D9): hub-local, never relayed.
@@ -479,7 +503,8 @@ export class Relay {
     if (!link) throw new BizziError('machine_offline', `machine ${machineId} is offline`, { machineId, lastSeenAt: this.store.getMachine(machineId)?.lastSeenAt });
     // A fork to another machine runs fork.prepare and fork.receive through here before it answers.
     if (method === 'session.forkTo') return link.request(method, p, { timeoutMs: RELAY_TIMEOUT_MS['fork.receive']! + 60_000 });
-    return link.request(method, p);
+    const timeoutMs = DEVICE_RELAY_TIMEOUT_MS[method];
+    return link.request(method, p, timeoutMs ? { timeoutMs } : {});
   }
 
   /**

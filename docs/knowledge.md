@@ -9,7 +9,7 @@ Goal: a rule or memory saved once reaches every agent (Claude, Codex, OpenCode, 
 | Project instructions | `CLAUDE.md`; reads `AGENTS.md` when no `CLAUDE.md` exists (≥ 2.1.277, configurable) | `AGENTS.md` (+ nested, `AGENTS.override.md`) | `AGENTS.md` (falls back to `CLAUDE.md`) | `AGENTS.md` + `GEMINI.md`, `.agents/rules/` |
 | User instructions | `~/.claude/CLAUDE.md` | `~/.codex/AGENTS.md` | `~/.config/opencode/AGENTS.md` | `~/.gemini/GEMINI.md` |
 | Skills (`SKILL.md`) | `.claude/skills/`, `~/.claude/skills/` | `.agents/skills/`, `~/.agents/skills/` | `.opencode/skills/`, `.claude/skills/`, `.agents/skills/` | `.agents/skills/`, `~/.gemini/antigravity-cli/skills/` |
-| MCP servers | `.mcp.json`, `~/.claude.json`, SDK `mcpServers` | `config.toml` `[mcp_servers.*]` | `opencode.json` | `agy mcp add`, settings |
+| MCP servers | `.mcp.json`, `~/.claude.json`, SDK `mcpServers` | `config.toml` `[mcp_servers.*]` | `opencode.json` | `agy mcp add`, settings, ACP `mcpServers` |
 | Learned memory | auto-memory `~/.claude/projects/<repo>/memory/` (per repo, machine-local) | `~/.codex/memories/` (opt-in, machine-local) | none native | unclear |
 
 Instructions have converged on `AGENTS.md`, and skills mostly on `.agents/skills/`. **Memory and scoped rules haven't converged at all**, and nothing native shares them across agents or machines. That's bizzi's job.
@@ -96,7 +96,7 @@ Presets for quick switching: **trusting** (everything live, prune later), **bala
 
 ### 3.2 Review UX
 
-Batched inbox cards, one per finished session ("3 suggested memories, 1 rule"); accept / edit scope / reject, in bulk; no push notifications for knowledge. "Live + inbox notice" items show up in the same card with an undo.
+Batched inbox cards, one per finished session ("3 suggested memories, 1 rule"); accept / edit scope / reject, in bulk; no push notifications for knowledge. "Live + inbox notice" items are listed apart, under "Recent knowledge changes": they are already in effect, so they get Dismiss (keep) and Undo instead of Accept / Reject, and they don't count toward the Knowledge badge. An edit's notice stands for the versions it replaced: only the newest version is listed, Undo steps back one version, and Dismiss clears the whole chain.
 
 ### 3.3 Default scope for agent writes (a user setting)
 
@@ -104,12 +104,21 @@ Batched inbox cards, one per finished session ("3 suggested memories, 1 rule"); 
 - When the agent omits it: the user setting decides, default **project**.
 - Optional: a cheap model reclassifies (e.g. absolute paths → machine/workspace; personal style → global) and flags its change in the inbox card.
 
+### 3.3a On/off (user settings: every machine, and per machine)
+
+Two switches turn off everything bizzi adds to agent sessions: the rules, the memory digest, the machine card, and the bizzi-memory and bizzi-agents MCP servers (with their notes). A session gets these only when both switches are on.
+
+- **Every machine:** `UserPrefs.sessionExtras` (default on). It lives with the user's prefs, on the hub when there is one. The hub sends it to each node when the node links and whenever it changes (`prefs.set`, only this key), and the node keeps the last value it got, so the switch holds while the hub is away and reaches machines added later. A node without a hub uses its own prefs.
+- **This machine:** `KnowledgeSettings.enabled` (default on). Off also stops Claude harvest on that machine; switching back on runs the start-up harvest to catch up.
+
+The node core applies both in one place (`composePrepareStart`, which merges the start hooks): while either is off, a session keeps what its agent needs to run (env, a container launcher) and gets no prompt text and no bizzi MCP servers. The store, the Knowledge page and the methods keep working. It applies when an agent starts or resumes, since that's when injection happens.
+
 ### 3.4 Native memory (a user setting, per agent)
 
 Native stores are per agent and per machine, so sharing between Claude and Codex in the same workspace requires bizzi to sit in the middle:
 
 - **Mirror (default):** native memory stays on; the harvester imports what each agent saves natively (one-way, deduped by content hash + provenance) and pushes it through the policy engine. The other agents receive it via injection/MCP.
-  - Claude auto-memory is per repo per machine → imported at **project** scope by default (machine/workspace if it references local paths).
+  - Claude auto-memory is per repo per machine → imported at **project** scope by default, or **workspace** scope if it references local paths. Never wider than the repo it came from (earlier versions widened memories mentioning paths outside the repo to machine scope, so one repo's notes reached every project on the machine; harvest moves those back). Sharing across projects is an explicit promotion.
   - Codex memories are user-wide → imported as **suggested** at global scope, or at project scope when they clearly reference the project.
 - **bizzi-only:** sessions bizzi launches get native memory disabled where possible; the bizzi store is the single source.
 - **Ignore:** native memory on, not imported.
@@ -122,11 +131,13 @@ bizzi never writes into native memory directories (that would loop).
 
 The adapter injects at launch; nothing is written to the repo:
 
-| | Claude (SDK) | Codex (app-server) | OpenCode (serve) | agy (PTY) |
+| | Claude (SDK) | Codex (app-server) | OpenCode (serve) | agy (ACP) |
 |---|---|---|---|---|
-| rules + memory digest | `systemPrompt.append` | per-session instructions config override | `instructions` → generated file | `.agents/rules/bizzi.md` (excluded file) |
-| bizzi-memory MCP | `mcpServers` | `-c mcp_servers.bizzi…` | config | `agy mcp add` (session-scoped if supported) |
+| rules + memory digest | `systemPrompt.append` | per-session instructions config override | `instructions` → generated file | `_meta.antigravity.systemPrompt.append` on `session/new` / `session/resume` |
+| bizzi-memory MCP | `mcpServers` | `-c mcp_servers.bizzi…` | config | ACP `mcpServers` (stdio; bizzi-agents over HTTP) |
 | skills (`.agents/skills`) | symlink into `.claude/skills/` (excluded) | native | native | native |
+
+agy in terminal mode (its TUI) gets neither: its launch flags take no instructions or MCP servers. Use a structured agy session when it should see bizzi's rules and tools.
 
 ### 4.2 Ambient mode (opt-in): agent sessions bizzi didn't start
 
@@ -136,7 +147,7 @@ Your plain `claude` in a terminal, the Codex IDE extension, the Antigravity GUI,
 - **Reads:**
   - bizzi registers its MCP server once in each agent's **user-level** config (`~/.claude.json`, `~/.codex/config.toml`, `opencode.json`, agy settings) as a managed entry. The server resolves scope from the process cwd / MCP roots on each call.
   - Rules are projected into files those agents read: global rules into managed blocks in user-level instruction files; project/workspace rules into local-only files.
-- **Writes:** MCP calls and native-memory harvest go through the same policy engine. (Transcripts of ambient sessions aren't in bizzi's event log; importing them is a later feature.)
+- **Writes:** MCP calls and native-memory harvest go through the same policy engine. (Transcripts of ambient sessions aren't in bizzi's event log until one is resumed in bizzi, which imports its history: spec §4 "Resuming the agent's own conversations".)
 
 **File projection rules (both modes):**
 
@@ -159,11 +170,26 @@ Runs on every node (stdio for local agents), backed by the local replica, so it 
 | `memory_search(query, scope?)` | ranked search (FTS5; embeddings later) across visible scopes |
 | `memory_add(title, body, kind, scope?, appliesTo?)` | save a memory, then the policy engine decides |
 | `rule_add(title, body, scope, appliesTo?, userRequested)` | propose a rule |
-| `knowledge_update(id, …)` / `knowledge_forget(id)` | edit or retire an item (creates `supersedes` / tombstone) |
-| `history_search(query)` | past sessions across all agents and machines in this project |
-| `handoff_brief(sessionId)` | what an earlier session was doing |
+| `knowledge_update(id, …)` / `knowledge_forget(id)` | edit or retire an item (creates `supersedes` / tombstone); on a pending suggestion the same session made, amend or withdraw it without review |
+| `knowledge_list(type?, scope?, kind?, tags?, status?, mine?, offset?, limit?)` | browse visible rules and memories, newest first, trimmed bodies, paged; includes suggestions this session or its agent proposed |
+| `rules_in_effect()` | the rules applying to this session, from the same resolver as injection, general → specific, with ids |
+| `knowledge_get(id)` | one item in full, with its version history (`supersedes` both ways) |
+| `knowledge_promote(id, scope, userRequested?, dryRun?)` | move an item to a wider scope (e.g. workspace → project) as a new version, through the acceptance policy |
+| `history_search(query, scope?, role?, sessionId?, offset?, limit?)` | full-text search over this project's past sessions on this machine (prompts and replies, any agent), best match first, with session id, title, seq, time and a snippet |
+| `handoff_brief(sessionId)` | a compact brief of any session in this project: what it was asked, what it did (files changed, PRs mentioned), where it ended, what is still open |
 
 The server's instructions tell agents when to save, and which scope means what.
+
+**Session history** (built 2026-11-27). `history_search` and `handoff_brief` read session history, which lives in core's event store (`node.db`), not in the knowledge replica.
+- **Index.** `history` holds one row per user prompt (`turn.started` / `turn.steered`, except turns bizzi sent itself: `auto`, `agent`, or text starting with `[bizzi]`) and per top-level assistant reply (`message.completed`, not subagent text), capped at 20 000 characters. Images aren't indexed; file inputs are indexed as `[file path]`. `history_fts` is an external-content FTS5 table over it (`porter unicode61 remove_diacritics 2`), kept in step by triggers. `Store.insertEvent` adds rows as events are appended, and deleting a session drops them with its events. Node 26's `node:sqlite` has FTS5; without it the same rows are matched as substrings, newest first, and results say `fullText: false`.
+- **Backfill.** When the store opens and meta `history.indexed` isn't the current version, one scan of `events` filtered to those three types fills `history` in a transaction. On a 24.6 MB `node.db` (21 000 events) that indexed 631 rows in about 20 ms, grew the file by about 0.5 MB, and a search took about 1 ms. Bumping the version rebuilds the index.
+- **Queries.** Words are ANDed. `"quoted phrases"`, `word*` prefixes and `OR` work, and every term is quoted before it reaches `MATCH`, so user text can't be a syntax error. Ranking is bm25, newest first on ties, and snippets mark matches with `[ ]`.
+- **Seam.** Node methods `history.search` (`query`, `workspaceId` with its worktrees, `projectId`, `sessionId`, `role`, `limit`, `offset`) and `history.brief` (`sessionId`) serve clients. The bizzi-memory server is a stdio process with no node connection, so it uses a loopback route on the bizzi-agents listener instead: `POST /history { method: 'search' | 'brief', params }`. The route takes its own per-session bearer token, separate from the MCP one, minted at each agent start and revoked when the session ends or is removed. bizzi hands the URL and token to the server in `BIZZI_HISTORY_URL` / `BIZZI_HISTORY_TOKEN` (the spec's `env`, never argv). Without them, as with an older bizzi or `--no-agents-mcp`, both tools say they're unavailable.
+- **Scope.** The node scopes each call from the caller's session (`History.searchFor` / `briefFor`). The default `project` scope covers the caller's repo workspace (the one a worktree was made from) with every worktree, plus every workspace on this node with the same `projectId`. `workspace` covers only the caller's own workspace and, for a repo, its worktrees. `handoff_brief` refuses sessions outside the project with `not_found`.
+- **Brief.** `handoff_brief` reuses `session_read`'s summariser (`Orchestrator.summarize`: turns, tools, changed files, stop reason) and adds the first prompt and the last five later ones, PRs mentioned (GitHub pull URLs, or `#n` from "PR #n" / `gh pr … n` when no URL covers it, from prompts, replies, tool titles and output), the branch, the last reply, and what's open: pending approvals and questions, a budget stop, or the heuristic for a last reply that asks the user something. It comes as structured data plus markdown text, without a transcript.
+- **Left.** Other machines: history is per node, and nothing is searched through the hub yet. No embeddings; tool output isn't indexed.
+
+What a session can reach: reads never leave the scopes the session sees (the same scope test as resolution). Besides live items, a session sees the pending suggestions it made and those made by other sessions of the same agent kind, so it can tell a proposal is already waiting (or duplicates a live rule) before making it again. It can amend or withdraw only its own; another session's suggestion is refused with a `conflict` that says so, and other agents' suggestions are not visible. `knowledge_get` also reads earlier versions in visible scopes, so an agent can follow an id from its prompt to the current version. `knowledge_promote` writes a new version at the wider scope that supersedes the old one once live; when the policy wants review it waits in the inbox and the old item stays live. An identical item already at the target is reported instead of duplicated. Decision: there are no accept, reject or approve tools. Approving suggestions is the user's, in the inbox.
 
 ## 6. Other shared layers
 
@@ -197,7 +223,7 @@ Scope for now: **Claude first, OpenCode second** (to discuss), Codex and agy off
 **Built (2026-11-25):**
 
 - **Harvest triggers.** The knowledge extension (`@bizzi/services`) harvests Claude auto-memory for every workspace of the node on start (catching up on what changed while it was down), when a workspace is added (`workspace.created`), when a Claude session ends (as before), and on a watch of each workspace's memory directory (`MemoryDirWatcher` in `@bizzi/knowledge`). A memory directory usually doesn't exist until Claude's first memory there, so a missing one is watched through its deepest existing ancestor, never above `~/.claude`; when it appears it is watched itself and harvested. A slow re-check (60 s) covers directories that appeared without an event. Options: `watch`, `watchDebounceMs` (1 s), `watchRearmMs`.
-- **Memories, live, no inbox.** Harvest already wrote memories only (never rules) through the `agentMemory` policy row, so under balanced they're live at project scope (workspace or machine scope when they mention local paths) and make no inbox cards. Tested.
+- **Memories, live, no inbox.** Harvest already wrote memories only (never rules) through the `agentMemory` policy row, so under balanced they're live at project scope (workspace scope when they mention local paths) and make no inbox cards. Tested.
 - **No double delivery.** `buildKnowledgeDigest` drops memories that `isNativeToSession`: harvested from Claude, on the session's machine, from the session's workspace, when the session is Claude. Decision: matching on the workspace, not just the machine as written above, because Claude only loads the memory directory of its own working directory; a memory harvested from another clone of the same project on the same machine is new to it and stays in the digest. Other agents, and Claude on other machines, get every memory. `memory_search` still returns them (on demand, not injected). `includeNative: true` turns the filter off.
 - **Add to AGENTS.md.** `knowledge.promote.preview { workspaceId, ids, heading? }` returns the unified diff, the file path, a `baseHash` and skipped items; `knowledge.promote { …, baseHash? }` appends, tags the items `promoted` (a plain tag change, so provenance stays and it replicates) and returns the path. Both run on the workspace's machine (the hub routes by `workspaceId`). The UI has an "AGENTS.md…" button on the Knowledge page: pick a workspace and memories (active, reaching that workspace, not yet promoted; most specific scope first), set the heading, preview the diff, write. Decisions:
   - Append only: the user's text is never rewritten. Bullets go under `## <heading>`; when the file already ends with that section (an earlier promotion), they join it instead of repeating the heading. A heading elsewhere in the file isn't reused, to keep the change a single trailing hunk.
@@ -235,6 +261,15 @@ Example: the laptop has production access (kube contexts, VPN, prod credentials)
 Every session gets a short generated block about where it runs, built from facts the node already has: machine name, OS, GUI or headless, always-on, tags, and the user's one-paragraph machine description (a free-text field on the machine page, at most 2000 characters). This answers "where am I?" without the user writing a rule, and keeps it current when facts change.
 
 Built: `renderMachineCard` in `@bizzi/knowledge` puts it first in the launch-mode digest (`## This machine`, before the rules). It says "always on" only when the node reports it. The node never detects whether a machine sleeps (`alwaysOn` is false unless set), so the card doesn't claim that it does.
+
+### 9.2a Workspace directory (later)
+
+The machine card says where a session runs, but not where the user's other work is. An agent asked about a sibling project ("check how the api repo calls the model server") has to look for it, often with `find ~` or `grep -r ~`. That's slow, and on a Mac it walks into Desktop, Documents, Downloads, Music and the Photos library, so macOS shows a privacy prompt for each, repeated for every search. bizzi already knows the answer: the sidebar lists each machine's workspaces with their paths.
+
+- **What:** a generated list in the machine card, one line per workspace on this machine: name, path, and `git` or `dir`. For example: `api: ~/repo/api (git)`. Optionally, the other machines' workspaces from the hub's index as `machine: name → path`, so "acme runs on the mac mini" doesn't need a search either.
+- **Cheap by design:** names and paths only, about 10 tokens a line, so 15 workspaces cost about 150 tokens. Cap it (say 40 lines, most recently used first, then "and N more"). The rest come from a tool call.
+- **Doesn't leak knowledge:** it lists where projects are and nothing from inside them. Rules, memories and history stay scoped as in §2.1, and a session in one workspace still can't read another workspace's memories. A workspace can be left out of the list (a per-workspace setting), and the list follows the on/off switch (§3.3a).
+- **Doesn't forbid searching:** agents can still search the home folder when that's what the user wants. The list only means they rarely need to.
 
 ### 9.3 Capabilities: what a machine is for
 
@@ -275,7 +310,7 @@ Every node has its own knowledge store; the hub replicates it, so a global rule 
 1. Claude via the SDK: `systemPrompt.append` + injected MCP + skills symlink; what auto-memory files look like for the harvester.
 2. Codex: per-session instruction + MCP injection without touching `~/.codex` (`-c` overrides vs a `CODEX_HOME` overlay).
 3. Ambient MCP: does each agent spawn user-level MCP servers with the project cwd, or send MCP roots, so scope resolution works?
-4. agy: `.agents/rules/*.md` pickup; per-project MCP.
+4. agy: answered for structured sessions (2026-11-30): instructions through `_meta.antigravity.systemPrompt.append` and MCP through ACP `mcpServers`, both checked live (`smoke:live agy`). Open for terminal mode: `.agents/rules/*.md` pickup or `--settings`.
 5. Adoption: how often each agent calls `memory_search` / `memory_add` unprompted, and which tool-description wording works best.
 6. Claude Agent SDK: with `settingSources: ['user', 'project', 'local']`, does a session load the project `AGENTS.md` fallback (no `CLAUDE.md`) and nested `sub/AGENTS.md` on read? Codeword test, `BIZZI_LIVE=1`. **To verify:** the test is written (`live: AGENTS.md fallback without CLAUDE.md, root and nested` in `packages/adapter-claude/test/live.test.ts`, 2026-11-25) but not run yet. It logs `agents.md spike: {root, nested, …}`; record the answer and the Claude Code version here.
 7. OpenCode: does it expand `@path` imports in `~/.claude/CLAUDE.md` (e.g. `@RTK.md`) when it uses that file as its global fallback?

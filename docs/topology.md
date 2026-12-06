@@ -2,6 +2,26 @@
 
 Replaces the earlier continuity draft. Sessions no longer move between machines; continuity comes from *where you choose to start work*.
 
+## 0. Names
+
+Use these words in the UI, docs and messages. "node" is the internal name of the agent-running role (code, protocol, CLI `bizzi serve`); don't show it to users.
+
+| Word | Means |
+|---|---|
+| **machine** | a computer that runs agents. It shows in the sidebar, has workspaces and sessions, and on a hub it is paired with a machine (node) code. |
+| **device** | something that only controls machines: a phone, a browser, or a desktop app's window. Paired with a device code. Settings → Devices & machines lists both. |
+| **hub** | the one always-reachable install that relays devices to machines. |
+
+Every machine is one of three kinds (`MachineInfo.install`), shown as a badge on its card and page:
+
+| Kind | What it is | How you get one |
+|---|---|---|
+| **desktop** | the bizzi app. Agents run as you on this computer, which also has a window. It always works on its own; joining a hub adds it to the hub and never takes its local work away. | install the app ([releasing.md](releasing.md)) |
+| **host** | a headless install on the machine itself, as your user: your files, tools, logins and Docker, no sandbox. | Linux: `install.sh --node` (systemd user service). A Mac without the app: `bizzi serve` under launchd (not packaged yet). |
+| **container** | the node image in Docker, sandboxed from the host (its own home, tools and logins). | docker compose ([deploy/README.md](../deploy/README.md)) |
+
+Avoid: "headless" for a kind (it means *no display*: the machine's **GUI / no GUI** fact, `MachineInfo.headful`); "server" for the core you're connected to; "node" in user-facing text. The **container** kind is not the same as **container workspaces** (§7), which run one workspace in its own container on any machine. The Linux host install's command and service are still called `bizzi-node` (renaming them means reinstalling).
+
 ## 1. Mental model
 
 Same shape as Claude Code Remote Control:
@@ -14,15 +34,16 @@ Differences: the relay is **your hub**, it fronts **all your machines**, and the
 
 ## 2. One install, roles by configuration
 
-| Install | Roles | Typical machine |
-|---|---|---|
-| Desktop app | client + node (+ hub, optional) | your laptop |
-| `bizzi serve` as a launchd LaunchAgent in the GUI session | node, GUI-capable | a remote Mac used for GUI work (visual inspection, simulators, headed browsers) |
-| `bizzi serve` as a launchd agent, no GUI session | node | a headless Mac |
-| docker compose: `node` service | node (GUI-capable via a virtual display) | a Linux server, a GPU box |
-| docker compose: `hub` + `node` services | hub + node | the always-on Linux server behind your reverse proxy |
-| docker compose: `hub` only | hub | a small VPS, if the hub should live apart from any agent machine |
-| Phone app / browser | client only | phone, tablet, any browser |
+| Install | Roles | Kind (§0) | Typical machine |
+|---|---|---|---|
+| Desktop app | client + node (+ hub, optional) | desktop | your laptop |
+| `bizzi serve` as a launchd LaunchAgent in the GUI session | node, GUI-capable | host | a remote Mac used for GUI work (visual inspection, simulators, headed browsers) |
+| `bizzi serve` as a launchd agent, no GUI session | node | host | a headless Mac |
+| docker compose: `node` service | node (GUI-capable via a virtual display) | container | a Linux server, a GPU box: isolated work |
+| `install.sh --node` (systemd user service) | node, on the host as your user | host | a Linux server whose agents manage the machine itself (compose, logs, crashes) |
+| docker compose: `hub` + `node` services | hub + node | container | the always-on Linux server behind your reverse proxy |
+| docker compose: `hub` only | hub | (not a machine) | a small VPS, if the hub should live apart from any agent machine |
+| Phone app / browser | client only | (a device) | phone, tablet, any browser |
 
 A remote machine never needs the desktop app. If you do open the desktop app on a machine that already runs `bizzi serve`, the app attaches to the running node as a client instead of starting a second one.
 
@@ -38,7 +59,9 @@ Exactly one install in your fleet has the hub role. Everything else pairs with i
 | `bizzi hub serve` | hub role: HTTP pairing/auth API, `/ws` for clients, `/ws/node` for nodes, the built UI at `/`; prints the setup code on first start |
 | `bizzi hub code [--kind node\|device]` | mint a pairing code directly on the hub host (headless/docker setups) |
 
-First run: start the hub → pair your first device (browser/phone/desktop) with the setup code → from that device create a node pairing code → start each node with `--connect` and `BIZZI_PAIR_CODE`. `npm run smoke:hub` exercises this whole path. Push notifications: set `BIZZI_NTFY_URL` on the hub (ntfy topic), and/or turn on Web Push per browser under Settings → Devices ([tech-choices.md](tech-choices.md) D9).
+**A desktop app joins a hub in one step:** on its connect screen choose **Hub** and pair the window with a device code (Settings → Devices & machines → Pair new machine → Desktop app, or the setup code). The window then mints a machine code over the hub and hands it to its own core with `hub.join`, so the computer shows in the sidebar next to the other machines. A window already paired with a hub offers **Add this computer** in the sidebar instead. `hub.status` / `hub.join` only answer the machine's local connections: the hub never relays them and the node refuses them over its hub link. The window switches between **All machines** (the hub) and **This computer** (its own core, no hub needed) from the sidebar footer, and offers **Open this computer** while the hub can't be reached.
+
+First run: start the hub → pair your first device (browser/phone/desktop) with the setup code → from that device create a node pairing code → start each node with `--connect` and `BIZZI_PAIR_CODE`. `npm run smoke:hub` exercises this whole path. Push notifications: set `BIZZI_NTFY_URL` on the hub (ntfy topic), and/or turn on Web Push per browser under Settings → Devices & machines ([tech-choices.md](tech-choices.md) D9).
 
 ### 2.1 GUI-capable vs headless machines
 
@@ -106,7 +129,7 @@ Design points:
 - **Networking:** the node publishes no ports and only dials the hub. On the hub machine it uses the internal network; on other machines it uses the public URL through the proxy.
 - **Git credentials:** no host ssh-agent inside the container. Use `gh auth login` (via the login PTY), a deploy key or token stored in `node-home`, or mount a specific key read-only.
 - **Upgrades:** `docker compose pull && docker compose up -d` recreates only changed services. A node restart **drains first**: it stops accepting new turns and waits up to `stop_grace_period` for running turns. Then structured sessions reattach via native resume. PTY sessions don't survive a container restart, but their scrollback does.
-- **Bare-metal install** (`bizzi serve` + systemd) stays possible but unsupported, for hosts where Docker isn't an option.
+- **Host install** (`install.sh --node`: the core from the release AppImage + a systemd user service; [deploy/README.md](../deploy/README.md#host-install-no-container)): for when the container is the wrong boundary, i.e. the agent's job *is* the host (compose stacks, logs, crash investigation). Agents run as your user with your tools, logins and Docker; there is no sandbox. A machine can run both under different names. The node reports `MachineInfo.install` (`host` or `container`), so the UI and agents can tell which is which.
 - **Container workspaces** (§7) come as a compose profile: a `dind` (Docker-in-Docker) sidecar gives the node its own Docker daemon, so it never needs the host's Docker socket, which would be root-equivalent on the host.
 
 ```yaml
@@ -148,7 +171,7 @@ A session belongs to the node that started it, for its whole life.
 | Node loses the hub (network drop) | the session keeps running; events queue in the outbox and upload on reconnect. Remote clients see "machine offline, last seen 14:02" |
 | Laptop sleeps | agent processes freeze; the session shows "paused, laptop asleep". On wake they continue. If the agent's model stream broke during sleep, the adapter reports it and offers **retry turn** (most agents retry themselves) |
 | Node restarts / upgrades | structured sessions reattach via native resume (Claude `--resume`, Codex `thread/resume`, OpenCode session id). PTY sessions survive a desktop/launchd node restart under their detached supervisor, but not a Linux container restart (the node drains running turns first, §2.2) |
-| Machine dies | its sessions end; their timelines remain readable from the hub replica |
+| Machine dies | its sessions wait: their timelines stay readable from the hub replica, and they resume when the machine is back (spec §4.1) |
 
 Because a session never changes hands, each event log has exactly one writer: no leases, epochs or fencing.
 
@@ -245,7 +268,7 @@ Machine: server-a
 - **Workspace:** `container.create { path, name?, create?, image?, network?, mounts?, passEnv?, user?, lifecycle?, idleMinutes? }` registers a workspace of kind `container` around a directory on the machine, with its recipe in `WorkspaceInfo.container`. The directory is bind-mounted **at the same absolute path**, so the agent's cwd and every path it prints match the machine's, git status and the file views keep working on the host side, and no path mapping exists anywhere. For a git worktree whose main repository lies outside the directory, the repository's git dir is mounted too (same path). Nothing runs at creation. `container.status` reports Docker's state, live sessions and when the idle timer fires; `container.stop` stops it now (refuses while sessions are live unless `force`, which stops them first). `workspace.remove` removes the container as well; the directory stays, as for every workspace kind.
 - **Image:** an explicit `image` > the repo's `devcontainer.json` (`.devcontainer/devcontainer.json`, then `.devcontainer.json`) > `bizzi/workspace:latest` (`packages/containers/image`: Debian + Node 26 + git/ripgrep/build tools + Claude Code + Codex, `HOME` usable by any uid). A missing image is pulled; bizzi's own is built from its directory, a devcontainer `build` from the repo's Dockerfile (tag `bizzi-dc-<hash of path>`, removed with the workspace). From `devcontainer.json` bizzi takes `image`/`build` (dockerfile, context, args), `containerEnv` + `remoteEnv`, `remoteUser`/`containerUser`, and `onCreateCommand`/`updateContentCommand`/`postCreateCommand` (string or argv forms, run once after creation; a failure removes the container so the next session starts over). Everything else is listed in the `notes` of the result: features, compose files, run args, port forwarding, `${localEnv:…}` variables, the object form of commands. `BIZZI_CONTAINER_IMAGE` replaces the default image.
 - **Lifecycle:** the first session start (`prepareStart`) creates and starts the container (`docker create --init`, labels `bizzi.workspace`/`bizzi.machine`, a keepalive shell as entrypoint), later ones start it if stopped. `persistent` (default) is stopped, `ephemeral` removed, once the workspace has had **no live session** (not ended or failed) for `idleMinutes` (default 30); the timer checks every minute and restarts from zero for every container after a node restart. Containers outlive a node restart; structured sessions come back through native resume as on the host.
-- **Agents:** `StartSessionOptions.launcher` (a `ProcessLauncher`, internal adapter contract) wraps the agent process: `docker exec --interactive [--tty] --workdir <path> --env NAME… bizzi-ws-<id> <agent> <args>`. Claude goes through the SDK's `spawnClaudeCodeProcess` (the `claude` in the image), Codex is `codex app-server` over exec stdio, terminal sessions (agy, shells, any TUI) run under `--tty` (shell: bash if the image has it, else sh). OpenCode in structured mode refuses (one `opencode serve` per node over HTTP; use it as a terminal session). The agent runs as the node's uid:gid by default (devcontainer: its `remoteUser`), so files stay the user's on the host.
+- **Agents:** `StartSessionOptions.launcher` (a `ProcessLauncher`, internal adapter contract) wraps the agent process: `docker exec --interactive [--tty] --workdir <path> --env NAME… bizzi-ws-<id> <agent> <args>`. Claude goes through the SDK's `spawnClaudeCodeProcess` (the `claude` in the image), Codex is `codex app-server` over exec stdio, structured agy is `agy acp` over exec stdio (the agy installed in the image), terminal sessions (agy, shells, any TUI) run under `--tty` (shell: bash if the image has it, else sh). OpenCode in structured mode refuses (one `opencode serve` per node over HTTP; use it as a terminal session). The agent runs as the node's uid:gid by default (devcontainer: its `remoteUser`), so files stay the user's on the host.
 - **Environment and credentials:** only what the adapter added or changed relative to the node's own environment crosses into the container (bizzi's injections, the agent's secrets from the secrets store, SDK markers), plus `passEnv` names the node has (default `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CODEX_API_KEY`). Host-only variables (`PATH`, `HOME`, `DOCKER_*`, `SSH_AUTH_SOCK`, …) never do. Values travel in the docker CLI's environment (`--env NAME` without a value), never in argv or the container's config. A login file can be mounted read-only instead (`mounts`, a path as the daemon sees it).
 - **Daemon, never the host socket by default:** `BIZZI_DOCKER_HOST` (+ `BIZZI_DOCKER_TLS_VERIFY`, `BIZZI_DOCKER_CERT_PATH`, used for the node's docker CLI only), else `DOCKER_HOST`, else nothing: the methods answer `unsupported`. `BIZZI_CONTAINERS=1` opts into the CLI's default context (Docker Desktop, OrbStack, colima on a desktop), `BIZZI_CONTAINERS=0` turns the feature off. Compose (§2.2): `docker compose --profile containers up -d` with `BIZZI_DOCKER_HOST=tcp://dind:2376`; the node image carries the docker CLI + buildx, mounts `dind-certs` read-only, and dind mounts the workspaces directory at the same `/workspaces` path.
 - **Network:** `bridge` (default), `none` (no network at all, for untrusted runs), or a named Docker network. MCP servers bizzi injects that the container can't reach (stdio commands on the node, loopback HTTP such as `bizzi-agents` and `bizzi-memory`) are left out of container sessions; the rules + memory digest still arrives through the system prompt.

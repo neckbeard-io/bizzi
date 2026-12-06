@@ -91,9 +91,21 @@ export function windowTone(w: UsageWindow): MeterTone {
   return w.usedPercent >= 100 ? 'err' : w.usedPercent >= 80 ? 'warn' : 'neutral';
 }
 
-/** Every login, most constrained first (ties: by label). */
+/** Every login, most constrained first (ties: by label). For picking one login, not for laying them out. */
 export function selectAccounts(s: BizziState): AccountUsage[] {
   return Object.values(s.accounts).sort((a, b) => accountConstraint(b) - accountConstraint(a) || a.label.localeCompare(b.label));
+}
+
+const AGENT_ORDER: Record<string, number> = { claude: 0, codex: 1, opencode: 2, agy: 3, api: 4, shell: 5 };
+
+/**
+ * Every login in a fixed order (agent, then label), so meters laid out side by side never swap places
+ * as usage moves.
+ */
+export function selectAccountsInOrder(s: BizziState): AccountUsage[] {
+  return Object.values(s.accounts).sort(
+    (a, b) => (AGENT_ORDER[a.agent] ?? 99) - (AGENT_ORDER[b.agent] ?? 99) || a.label.localeCompare(b.label) || a.accountId.localeCompare(b.accountId),
+  );
 }
 
 /** The window that constrains a login most, for the compact meter. */
@@ -103,11 +115,56 @@ export function primaryWindow(a: AccountUsage): UsageWindow | null {
   return best;
 }
 
+const KNOWN_MINS: Record<string, number> = { five_hour: 300, seven_day: 10080, seven_day_opus: 10080, seven_day_sonnet: 10080 };
+
+/** A window's length in minutes, from `windowMins` or a known id; undefined when unknown. */
+export function windowMinutes(w: UsageWindow): number | undefined {
+  return w.windowMins ?? KNOWN_MINS[w.id];
+}
+
+/** One pool's rows in the compact meter: shortest window on top, longest below. */
+export interface MeterStack {
+  /** The pool's name when a login has more than one (agy: Gemini, Claude/GPT). */
+  group?: string;
+  rows: UsageWindow[];
+}
+
+/**
+ * The compact meter's stacks, one per pool in report order (so they never swap places as usage
+ * moves): the shortest and the longest window of known length, e.g. 5h over 7d. Same-length
+ * windows (7d vs 7d Opus) keep the first reported. Without any known length: the fullest window.
+ */
+export function meterStacks(a: AccountUsage): MeterStack[] {
+  const pools = new Map<string, UsageWindow[]>();
+  for (const w of a.windows ?? []) {
+    const key = w.group ?? '';
+    pools.set(key, [...(pools.get(key) ?? []), w]);
+  }
+  const named = pools.size > 1;
+  const out: MeterStack[] = [];
+  for (const [key, list] of pools) {
+    const timed = list.filter((w) => windowMinutes(w) !== undefined);
+    let rows: UsageWindow[];
+    if (timed.length === 0) {
+      rows = [list.reduce((best, w) => (w.usedPercent > best.usedPercent ? w : best))];
+    } else {
+      const byLength = [...timed].sort((x, y) => windowMinutes(x)! - windowMinutes(y)!);
+      const first = byLength[0]!;
+      const longest = windowMinutes(byLength[byLength.length - 1]!)!;
+      const last = byLength.find((w) => windowMinutes(w) === longest)!;
+      rows = last === first ? [first] : [first, last];
+    }
+    out.push(named && key ? { group: key, rows } : { rows });
+  }
+  return out;
+}
+
 /** Short label for a usage window id: five_hour → 5h, seven_day → 7d; others keep their label. */
 export function windowShortLabel(w: UsageWindow): string {
-  if (w.windowMins) {
-    if (w.windowMins % 1440 === 0) return `${w.windowMins / 1440}d`;
-    if (w.windowMins % 60 === 0) return `${w.windowMins / 60}h`;
+  const mins = windowMinutes(w);
+  if (mins) {
+    if (mins % 1440 === 0) return `${mins / 1440}d`;
+    if (mins % 60 === 0) return `${mins / 60}h`;
   }
   const known: Record<string, string> = { five_hour: '5h', seven_day: '7d', seven_day_opus: '7d opus', seven_day_sonnet: '7d sonnet' };
   return known[w.id] ?? w.label;

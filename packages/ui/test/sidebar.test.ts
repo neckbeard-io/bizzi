@@ -4,6 +4,7 @@ import { BizziClient } from '@bizzi/client';
 import type { ChannelEvent } from '@bizzi/protocol';
 import { isEmptyPrefs, mergePrefs, prefsDiff, reconcilePrefs } from '../src/lib/prefs.ts';
 import { desktopRedirect, parseHash, routeHref } from '../src/lib/router.ts';
+import { IDLE_FOLD_AT, readGroupBy, readSectionFolds, sectionFolded } from '../src/lib/sidebarTree.ts';
 import {
   AUTO_MAX,
   AUTO_MIN,
@@ -20,7 +21,7 @@ import {
 } from '../src/lib/sidebarWidth.ts';
 import { MockCore, createMockSocketFactory } from '../src/mock/mockServer.ts';
 
-test('auto width fits content into [220, 360] and keeps 640px for the main pane', () => {
+test('auto width fits content into [220, 400] and keeps 640px for the main pane', () => {
   assert.equal(autoWidth(150, 1600), AUTO_MIN, 'a short tree still gets the auto minimum');
   assert.equal(autoWidth(287.2, 1600), 288, 'rounded up to whole pixels');
   assert.equal(autoWidth(900, 1600), AUTO_MAX, 'a long branch name does not take over');
@@ -125,4 +126,37 @@ test('mock prefs.*: merged, validated, prefs.updated on the global channel', asy
   while (!events.some((e) => e.type === 'prefs.updated' && e.data.prefs.density === 'compact') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
   const last = events.filter((e) => e.type === 'prefs.updated').at(-1);
   assert.deepEqual(last?.type === 'prefs.updated' ? last.data.prefs : null, { themeId: 'nord', density: 'compact' });
+});
+
+test('session tree layout: helpers fold under their parent, the open one unfolds it, open nests end with "n ended"', async () => {
+  const { layoutSessionTree, MAX_NEST_INDENT } = await import('../src/lib/sidebarTree.ts');
+  const line = (sessionId: string, depth: number, extra: Record<string, unknown> = {}) =>
+    ({ sessionId, depth, agent: 'claude', mode: 'structured', title: sessionId, state: 'idle', updatedAt: '' , ...extra }) as Parameters<typeof layoutSessionTree>[0][number];
+  const lines = [
+    line('lead', 0, { helpers: 3, endedHelpers: 2 }),
+    line('h1', 1, { parentId: 'lead', helpers: 1 }),
+    line('h1a', 2, { parentId: 'h1', helpers: 1 }),
+    line('h1a1', 3, { parentId: 'h1a', helpers: 1 }),
+    line('h1a1x', 4, { parentId: 'h1a1' }),
+    line('other', 0),
+  ];
+  const shape = (items: ReturnType<typeof layoutSessionTree>) => items.map((i) => (i.kind === 'session' ? `${i.line.sessionId}@${i.indent}${i.expandable ? (i.folded ? '+' : '-') : ''}` : `ended:${i.parentId}:${i.n}@${i.indent}`));
+  assert.equal(MAX_NEST_INDENT, 3);
+  assert.deepEqual(shape(layoutSessionTree(lines, {}, null)), ['lead@0-', 'h1@1-', 'h1a@2-', 'h1a1@3-', 'h1a1x@3', 'ended:lead:2@1', 'other@0']);
+  assert.deepEqual(shape(layoutSessionTree(lines, { lead: true }, null)), ['lead@0+', 'other@0'], 'folded: no helpers and no ended line');
+  assert.deepEqual(shape(layoutSessionTree(lines, { lead: true, h1: true }, 'h1a')), ['lead@0-', 'h1@1-', 'h1a@2-', 'h1a1@3-', 'h1a1x@3', 'ended:lead:2@1', 'other@0'], 'the open session unfolds its parents');
+  assert.deepEqual(shape(layoutSessionTree(lines, { h1a: true }, null)), ['lead@0-', 'h1@1-', 'h1a@2+', 'ended:lead:2@1', 'other@0']);
+});
+
+test('by state: the grouping pref reads back safely; a long Idle starts folded, your choice wins, the open session unfolds', () => {
+  assert.equal(readGroupBy('state'), 'state');
+  for (const raw of ['workspace', null, 42, 'nope']) assert.equal(readGroupBy(raw), 'workspace');
+  assert.deepEqual(readSectionFolds({ idle: false, waiting: true, junk: 1 }), { idle: false, waiting: true });
+  assert.deepEqual(readSectionFolds('x'), {});
+  assert.equal(sectionFolded('idle', IDLE_FOLD_AT, {}, false), false);
+  assert.equal(sectionFolded('idle', IDLE_FOLD_AT + 1, {}, false), true);
+  assert.equal(sectionFolded('working', 40, {}, false), false);
+  assert.equal(sectionFolded('idle', 40, { idle: false }, false), false, 'opened by hand');
+  assert.equal(sectionFolded('waiting', 1, { waiting: true }, false), true, 'folded by hand');
+  assert.equal(sectionFolded('waiting', 1, { waiting: true }, true), false, 'holds the open session');
 });

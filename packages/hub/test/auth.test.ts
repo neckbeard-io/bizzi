@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, statSync } from 'node:fs';
 import { test } from 'node:test';
 import { GLOBAL_CHANNEL, PROTOCOL_VERSION, type DeviceInfo, type PairResponse } from '@bizzi/protocol';
-import { generateKeyPair, loadCredential, pairWithHub, requestToken, saveCredential, signChallenge } from '../src/index.ts';
+import { Auth, generateKeyPair, HubStore, loadCredential, pairWithHub, RateLimitedError, requestToken, saveCredential, signChallenge } from '../src/index.ts';
 import { hubHttpBase, hubNodeUrl } from '../src/credentials.ts';
 import { makeHub, pairDevice, postJson, setupCode, sleep, tempDir, TestClient, tokenFor, waitFor } from './helpers.ts';
 
@@ -74,6 +74,25 @@ test('setup code pairs the owner once, then pairing.create codes pair more devic
   assert.ok(devices.every((d) => !('publicKey' in d)));
   await client.call('subscribe', { ch: GLOBAL_CHANNEL });
   await waitFor(() => client.on(GLOBAL_CHANNEL).filter((e) => e.type === 'device.updated').length === 2, 2000, 'device.updated x2');
+});
+
+test('a node paired before any device still leaves a setup code for the owner', async (t) => {
+  const dir = tempDir();
+  t.after(dir.cleanup);
+  let hub = await makeHub(dir.path);
+  // A node code minted on the hub host (`bizzi hub code --kind node`) before anyone paired.
+  const store = new HubStore(dir.path);
+  const { code: nodeCode } = new Auth(store).createPairingCode('node');
+  store.close();
+  await pairWithHub({ hubUrl: hub.url, code: nodeCode, kind: 'node', name: 'server', machineId: 'm_SERVER' });
+  await hub.close();
+
+  // After a restart the hub still offers a setup code, and it still pairs the owner.
+  hub = await makeHub(dir.path);
+  t.after(() => hub.close());
+  const owner = await pairWithHub({ hubUrl: hub.url, code: setupCode(hub), kind: 'device', name: 'phone' });
+  assert.equal(owner.response.owner, true);
+  assert.equal(existsSync(hub.setupCodeFile), false);
 });
 
 test('pairing codes expire', async (t) => {
@@ -154,6 +173,34 @@ test('failed attempts are rate limited', async (t) => {
   assert.ok(Number(limited.headers.get('retry-after')) > 0);
 });
 
+test('failures spread over many addresses never lock out paired devices', async (t) => {
+  const dir = tempDir();
+  t.after(dir.cleanup);
+  let now = 1_000_000;
+  const store = new HubStore(dir.path);
+  t.after(() => store.close());
+  const auth = new Auth(store, { maxFailures: 2, maxGlobalFailures: 6, now: () => now });
+  const kp = generateKeyPair();
+  const device = auth.pair({ code: auth.issueSetupCode(), kind: 'device', name: 'owner', publicKey: kp.publicKey }, 'lan').device;
+
+  // An attacker uses up the global budget from several addresses with made-up devices.
+  for (let ip = 0; ip < 3; ip++) {
+    for (let i = 0; i < 2; i++) assert.throws(() => auth.challenge({ deviceId: 'd_NOPE' }, `203.0.113.${ip}`), /unknown or revoked/);
+  }
+  assert.throws(() => auth.challenge({ deviceId: 'd_NOPE' }, '203.0.113.9'), RateLimitedError, 'global cap reached for unknown devices');
+  assert.throws(() => auth.pair({ code: 'AAAA-AAAA', kind: 'device', name: 'x', publicKey: kp.publicKey }, '203.0.113.10'), /invalid or expired/);
+
+  // The paired device still gets a token from its own address.
+  const { nonce } = auth.challenge({ deviceId: device.id }, 'lan');
+  const tok = auth.token({ deviceId: device.id, nonce, signature: signChallenge(kp.privateKey, device.id, nonce) }, 'lan');
+  assert.match(tok.token, /^bzt_/);
+  // The per-address limit still applies to it.
+  assert.throws(() => auth.challenge({ deviceId: device.id }, '203.0.113.0'), RateLimitedError);
+  now += 11 * 60_000;
+  // Once the window passes, the limits reset.
+  assert.throws(() => auth.challenge({ deviceId: 'd_NOPE2' }, '203.0.113.0'), (err) => !(err instanceof RateLimitedError));
+});
+
 test('tokens expire', async (t) => {
   const dir = tempDir();
   t.after(dir.cleanup);
@@ -203,13 +250,15 @@ test('revoking a device closes its sockets and blocks new tokens; only devices m
   const missing = await a.request('device.revoke', { deviceId: 'd_NOPE' });
   assert.equal(missing.error?.code, 'not_found');
 
-  // A node-kind credential may connect to /ws but not manage devices.
+  // A machine's credential can't open the client endpoint: whoever holds it (any agent running on that
+  // machine) would otherwise drive every other machine through the hub.
   const { code: nodeCode } = await a.call<{ code: string }>('pairing.create', { kind: 'node' });
   const node = await pairWithHub({ hubUrl: hub.url, code: nodeCode, kind: 'node', name: 'n', machineId: 'm_TESTMACHINE' });
-  const n = await TestClient.connect(hub.clientUrl, await tokenFor(hub, node.credential));
-  t.after(() => n.close());
-  const denied = await n.request('pairing.create', { kind: 'device' });
-  assert.equal(denied.error?.code, 'unauthorized');
+  const n = new TestClient(hub.clientUrl);
+  const refused = await n.request('hello', { protocol: PROTOCOL_VERSION, client: { name: 'x', version: '0' }, token: await tokenFor(hub, node.credential) });
+  assert.equal(refused.error?.code, 'unauthorized');
+  assert.match(refused.error?.message ?? '', /machine/);
+  assert.equal((await n.closed).code, 4401);
 });
 
 test('credential file helpers', (t) => {

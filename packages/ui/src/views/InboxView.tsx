@@ -21,7 +21,7 @@ import { useMachineOnline } from '../app/machine.ts';
 import { MachineChip, WorkspaceTile } from '../components/labels.tsx';
 import { Icon } from '../components/icons.tsx';
 import { Page, PageHeader, SectionTitle } from '../components/layout.tsx';
-import { Button, Card, Empty, ErrorText, StatusBadge } from '../components/ui.tsx';
+import { Badge, Button, Card, Empty, ErrorText, StatusBadge } from '../components/ui.tsx';
 import { formatRelative } from '../lib/format.ts';
 import { routeHref } from '../lib/router.ts';
 import { AGENT_LABEL } from '../lib/states.ts';
@@ -169,7 +169,7 @@ function WaitingRow(props: { session: SessionInfo }): ReactNode {
           <span className="truncate">· {AGENT_LABEL[s.agent]}: {reason}</span>
         </span>
       </span>
-      <StatusBadge status={s.status} prompt={prompt} />
+      {s.status === 'idle' && s.asks ? <Badge tone="warn">asks you</Badge> : <StatusBadge status={s.status} prompt={prompt} />}
     </Card>
   );
 }

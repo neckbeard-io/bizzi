@@ -1,7 +1,7 @@
 // Context occupancy and per-login usage (docs/usage.md §1, §3) from Claude Agent SDK data.
 
 import { createHash } from 'node:crypto';
-import type { AccountUsage, BillingClass, ContextCategory, ContextUsage, UsageWindow } from '@bizzi/protocol';
+import type { AccountUsage, BillingClass, ContextCategory, ContextDetail, ContextUsage, UsageWindow } from '@bizzi/protocol';
 import type {
   AccountInfo,
   SDKControlGetContextUsageResponse,
@@ -41,17 +41,72 @@ function slug(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'other';
 }
 
+type SdkContext = SDKControlGetContextUsageResponse;
+
+function sorted(d: ContextDetail[]): ContextDetail[] | undefined {
+  const out = d.filter((x) => x.tokens > 0).sort((a, b) => b.tokens - a.tokens);
+  return out.length ? out : undefined;
+}
+
+function plural(n: number, one: string): string {
+  return `${n} ${one}${n === 1 ? '' : 's'}`;
+}
+
+/** MCP tool definitions by server, loaded or deferred; `mine` picks bizzi's servers or everyone else's. */
+function toolsByServer(r: SdkContext, deferred: boolean, mine: (server: string) => boolean): ContextDetail[] {
+  const by = new Map<string, { tokens: number; count: number }>();
+  for (const t of r.mcpTools ?? []) {
+    if ((t.isLoaded === false) !== deferred || !mine(t.serverName)) continue;
+    const e = by.get(t.serverName) ?? { tokens: 0, count: 0 };
+    e.tokens += t.tokens;
+    e.count++;
+    by.set(t.serverName, e);
+  }
+  return [...by].map(([label, e]) => ({ label, tokens: e.tokens, note: plural(e.count, 'tool') }));
+}
+
+/** What one of the CLI's rows is made of, from the extra fields of a `getContextUsage()` reply. */
+function rowDetails(id: string, r: SdkContext, theirs: (server: string) => boolean): ContextDetail[] | undefined {
+  switch (id) {
+    case 'memory_files':
+      return sorted((r.memoryFiles ?? []).map((f) => ({ label: f.path, tokens: f.tokens, note: f.type })));
+    case 'mcp_tools':
+      return sorted(toolsByServer(r, false, theirs));
+    case 'mcp_tools_deferred':
+      return sorted(toolsByServer(r, true, theirs).map((d) => ({ ...d, note: `${d.note}, loaded when used` })));
+    case 'mcp_instructions':
+      return sorted((r.mcpInstructions ?? []).filter((i) => theirs(i.serverName)).map((i) => ({ label: i.serverName, tokens: i.tokens })));
+    case 'system_tools':
+      return sorted((r.systemTools ?? []).map((t) => ({ label: t.name, tokens: t.tokens })));
+    case 'system_tools_deferred':
+      return sorted((r.deferredBuiltinTools ?? []).filter((t) => !t.isLoaded).map((t) => ({ label: t.name, tokens: t.tokens, note: 'loaded when used' })));
+    case 'system_prompt':
+      return sorted((r.systemPromptSections ?? []).map((s) => ({ label: s.name, tokens: s.tokens })));
+    case 'skills':
+      return sorted((r.skills?.skillFrontmatter ?? []).map((s) => ({ label: s.name, tokens: s.tokens, note: s.pluginName ?? s.source })));
+    case 'custom_agents':
+      return sorted((r.agents ?? []).map((a) => ({ label: a.agentType, tokens: a.tokens, note: a.source })));
+    default:
+      return undefined;
+  }
+}
+
 /**
  * `getContextUsage()` → `context.updated`. `used` is the CLI's own `totalTokens`. bizzi's share is
  * carved out of the rows it belongs to (system prompt, MCP tools, MCP instructions) so the stacked
  * breakdown still adds up: MCP figures are the CLI's own per-server counts, the system-prompt
  * append is approximated as bytes / 4.
  */
-export function contextFromSdk(r: SDKControlGetContextUsageResponse, inj: BizziInjection = {}): ContextUsage | undefined {
+export function contextFromSdk(
+  r: SDKControlGetContextUsageResponse,
+  inj: BizziInjection = {},
+  opts: { details?: boolean } = {},
+): ContextUsage | undefined {
   const window = r.rawMaxTokens || r.maxTokens;
   if (!window || typeof r.totalTokens !== 'number') return undefined;
   const ours = new Set((inj.mcpServers ?? []).map(normServer));
   const rawOurs = new Set(inj.mcpServers ?? []);
+  const theirs = (server: string): boolean => !rawOurs.has(server) && !ours.has(normServer(server));
   let mcpTools = 0;
   let mcpToolsDeferred = 0;
   for (const t of r.mcpTools ?? []) {
@@ -84,7 +139,10 @@ export function contextFromSdk(r: SDKControlGetContextUsageResponse, inj: BizziI
       buffer += tokens;
       if (id === 'autocompact_buffer') autocompact = true;
     }
-    if (tokens > 0 || kind === 'free') categories.push({ id, label: c.name, tokens, kind });
+    if (tokens > 0 || kind === 'free') {
+      const details = opts.details ? rowDetails(id, r, theirs) : undefined;
+      categories.push({ id, label: c.name, tokens, kind, ...(details ? { details } : {}) });
+    }
   }
   if (!r.categories?.length) {
     prompt = 0;
@@ -93,8 +151,21 @@ export function contextFromSdk(r: SDKControlGetContextUsageResponse, inj: BizziI
     mcpToolsDeferred = 0;
   }
   const bizzi = prompt + mcpTools + mcpInstr;
-  if (bizzi > 0) categories.push({ id: 'bizzi', label: 'bizzi overhead', tokens: bizzi, kind: 'used' });
-  if (mcpToolsDeferred > 0) categories.push({ id: 'bizzi_deferred', label: 'bizzi overhead (deferred)', tokens: mcpToolsDeferred, kind: 'deferred' });
+  const mine = (server: string): boolean => !theirs(server);
+  if (bizzi > 0) {
+    const details = opts.details
+      ? sorted([
+          { label: 'Added to the system prompt', tokens: prompt, note: 'estimated' },
+          ...(r.mcpInstructions ?? []).filter((i) => mine(i.serverName)).map((i) => ({ label: i.serverName, tokens: i.tokens, note: 'server instructions' })),
+          ...toolsByServer(r, false, mine),
+        ])
+      : undefined;
+    categories.push({ id: 'bizzi', label: 'bizzi overhead', tokens: bizzi, kind: 'used', ...(details ? { details } : {}) });
+  }
+  if (mcpToolsDeferred > 0) {
+    const details = opts.details ? sorted(toolsByServer(r, true, mine).map((d) => ({ ...d, note: `${d.note}, loaded when used` }))) : undefined;
+    categories.push({ id: 'bizzi_deferred', label: 'bizzi overhead (deferred)', tokens: mcpToolsDeferred, kind: 'deferred', ...(details ? { details } : {}) });
+  }
 
   const out: ContextUsage = { used: r.totalTokens, window };
   if (buffer > 0 && buffer < window) {

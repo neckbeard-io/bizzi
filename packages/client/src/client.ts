@@ -100,6 +100,8 @@ interface ChannelState {
   pending: Map<number, ChannelEvent>;
   wanted: boolean;
   gapTimer: ReturnType<typeof setTimeout> | null;
+  /** The server's last seq when the channel was last (re)subscribed: events at or below it are replayed history. */
+  replayEnd: number;
 }
 
 const OPEN = 1;
@@ -145,6 +147,8 @@ export class BizziClient {
   /** One forced token refresh per connect cycle before `unauthorized` becomes fatal. */
   private authRetried = false;
   private userClosed = false;
+  /** `close()` was called (not a fatal error): `retarget` leaves it closed. */
+  private closed = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private nextId = 0;
   private readonly requests = new Map<string, PendingRequest>();
@@ -195,6 +199,7 @@ export class BizziClient {
    */
   connect(url: string, auth?: string | TokenProvider): Promise<HelloResult> {
     this.close();
+    this.closed = false;
     this.userClosed = false;
     this.url = url;
     this.auth = auth;
@@ -207,8 +212,39 @@ export class BizziClient {
     return p;
   }
 
+  /**
+   * The same server now listens elsewhere (the desktop's core restarted on a new port and token): move
+   * there now. Unlike `connect`, nothing is torn down: subscriptions and their cursors, queued requests
+   * and `connect` waiters carry over, and the connection goes through `reconnecting` like any other
+   * reconnect, so whatever the consumer shows stays on screen. No-op before `connect` or after `close`.
+   */
+  retarget(url: string, auth?: string | TokenProvider): void {
+    if (this.closed || this.url === null) return;
+    if (url === this.url && auth === this.auth) return;
+    this.url = url;
+    this.auth = auth;
+    this.token = typeof auth === 'string' ? auth : undefined;
+    this.forceRefresh = false;
+    this.authRetried = false;
+    // A fatal error (say, the old server refused us while shutting down) no longer applies here.
+    this.userClosed = false;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.dropSocket();
+    // Requests already sent to the old server get no answer from the new one.
+    this.failRequests(new BizziError('machine_offline', 'server moved'), false);
+    for (const st of this.channels.values()) {
+      if (st.gapTimer) clearTimeout(st.gapTimer);
+      st.gapTimer = null;
+    }
+    this.logger.log('info', 'server moved; reconnecting there', { url: urlHost(url) });
+    this.setConn({ state: 'reconnecting', url, attempt: 0, nextRetryAt: null });
+    this.openSocket();
+  }
+
   /** Close for good (no reconnect). Pending requests are rejected. Channel cursors are kept. */
   close(): void {
+    this.closed = true;
     this.userClosed = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
@@ -346,6 +382,14 @@ export class BizziClient {
     return this.channels.get(ch)?.lastSeq ?? 0;
   }
 
+  /**
+   * The server's last seq for `ch` when it was last (re)subscribed. Events at or below it were
+   * replayed to catch up (they happened before this subscription); later ones are live.
+   */
+  replayEnd(ch: string): number {
+    return this.channels.get(ch)?.replayEnd ?? 0;
+  }
+
   isSubscribed(ch: string): boolean {
     return this.channels.get(ch)?.wanted ?? false;
   }
@@ -353,7 +397,7 @@ export class BizziClient {
   private channel(ch: string): ChannelState {
     let st = this.channels.get(ch);
     if (!st) {
-      st = { lastSeq: 0, pending: new Map(), wanted: false, gapTimer: null };
+      st = { lastSeq: 0, pending: new Map(), wanted: false, gapTimer: null, replayEnd: 0 };
       this.channels.set(ch, st);
     }
     return st;
@@ -363,13 +407,15 @@ export class BizziClient {
     const st = this.channel(ch);
     const since = st.lastSeq;
     const res = (await this.enqueue('subscribe', { ch, since }, this.opts.requestTimeoutMs, true)) as MethodResult<'subscribe'>;
+    st.replayEnd = res.lastSeq;
     if (res.lastSeq < since && st.lastSeq >= since) {
       // The server's log is behind our cursor: it was reset or we talk to a different server.
       this.logger.log('warn', 'channel reset by server', { ch, since, serverLastSeq: res.lastSeq });
       st.lastSeq = 0;
       st.pending.clear();
       for (const l of this.resetListeners) this.safe(() => l(ch));
-      await this.enqueue('subscribe', { ch, since: 0 }, this.opts.requestTimeoutMs, true);
+      const again = (await this.enqueue('subscribe', { ch, since: 0 }, this.opts.requestTimeoutMs, true)) as MethodResult<'subscribe'>;
+      st.replayEnd = again.lastSeq;
     }
   }
 
@@ -609,8 +655,18 @@ export class BizziClient {
   }
 
   private setConn(patch: Partial<ConnectionInfo>): void {
+    const before = this.conn;
     this.conn = { ...this.conn, ...patch };
     const c = this.conn;
+    if (c.state !== before.state || c.url !== before.url) {
+      this.logger.log(c.state === 'closed' && c.lastError ? 'warn' : 'info', 'connection', {
+        state: c.state,
+        from: before.state,
+        url: c.url ? urlHost(c.url) : null,
+        ...(c.attempt ? { attempt: c.attempt } : {}),
+        ...(c.lastError && c.state !== 'open' ? { error: c.lastError.code } : {}),
+      });
+    }
     for (const l of this.connListeners) this.safe(() => l(c));
   }
 
@@ -620,5 +676,15 @@ export class BizziClient {
     } catch (e) {
       this.logger.log('error', 'listener threw', { error: e instanceof Error ? (e.stack ?? e.message) : String(e) });
     }
+  }
+}
+
+/** scheme://host:port of a server URL for logs (never a path or query that could carry a credential). */
+function urlHost(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.protocol}//${u.host}`;
+  } catch {
+    return '?';
   }
 }

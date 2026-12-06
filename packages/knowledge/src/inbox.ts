@@ -1,5 +1,6 @@
 // Review inbox (§3.2): suggested items and "live + notice" items, batched one card per session.
-// Accept (optionally re-scoped) / reject; for notice items, reject means undo.
+// Accept (optionally re-scoped) / reject; for notice items, accept means dismiss and reject means undo.
+// A notice for a version that a later edit replaced is folded into the newest version's notice.
 
 import { BizziError } from '@bizzi/protocol';
 import type { AgentKind } from '@bizzi/protocol';
@@ -33,7 +34,8 @@ export function isForgetRequest(item: KnowledgeItem): boolean {
 
 export function listInbox(store: KnowledgeStore, filter: InboxFilter = {}): InboxGroup[] {
   const pending = store.list({ status: 'suggested' });
-  const notices = store.list({ noticePending: true });
+  // A replaced version is not shown on its own: the edit that replaced it carries the notice.
+  const notices = store.list({ noticePending: true }).filter((i) => i.status !== 'superseded');
   const groups = new Map<string, InboxGroup>();
   const keep = (i: KnowledgeItem) =>
     (filter.sessionId === undefined || i.source.sessionId === filter.sessionId) &&
@@ -81,19 +83,74 @@ export interface AcceptOptions {
   scope?: ScopeLevel | KnowledgeScope;
 }
 
+/** The live versions that replaced `id` since (following edits of edits), oldest first. */
+export function currentVersions(store: KnowledgeStore, id: string): KnowledgeItem[] {
+  const out: KnowledgeItem[] = [];
+  const seen = new Set<string>([id]);
+  const queue = [id];
+  while (queue.length > 0) {
+    for (const next of store.supersededBy(queue.shift()!)) {
+      if (seen.has(next.id) || next.tags.includes(FORGET_TAG)) continue;
+      seen.add(next.id);
+      if (next.status === 'active') out.push(next);
+      else if (next.status === 'superseded') queue.push(next.id);
+    }
+  }
+  return out;
+}
+
+/**
+ * A suggested edit (or forget request) whose target another edit has replaced since it was made.
+ * Accepting it would leave both versions live, so it is refused, naming the current version.
+ */
+function assertNotOutdated(store: KnowledgeStore, item: KnowledgeItem): void {
+  for (const target of item.supersedes ?? []) {
+    const prev = store.get(target);
+    if (!prev || prev.status !== 'superseded') continue;
+    const now = currentVersions(store, target).filter((v) => v.id !== item.id);
+    if (now.length === 0) continue;
+    const ids = now.map((v) => `[${v.id}]`).join(', ');
+    throw new BizziError(
+      'conflict',
+      `this ${item.tags.includes(FORGET_TAG) ? 'forget request' : 'edit'} is outdated: ${ids} replaced [${target}] after it was suggested. ` +
+        'Reject it, then make the change on the current version.',
+      { outdated: true, current: now.map((v) => v.id) },
+    );
+  }
+}
+
 /** Accept a suggestion (it goes live) or acknowledge a notice. */
 export function acceptItem(store: KnowledgeStore, id: string, opts: AcceptOptions = {}): KnowledgeItem {
   return store.transaction(() => {
     const item = store.require(id);
     const scope = opts.scope !== undefined ? rescope(item, opts.scope) : undefined;
     if (item.status === 'suggested') {
+      assertNotOutdated(store, item);
       const live = store.patch(id, { status: 'active', noticePending: false, ...(scope ? { scope } : {}) });
       applyActivation(store, live);
       return store.require(id);
     }
-    if (item.noticePending) return store.patch(id, { noticePending: false, ...(scope ? { scope } : {}) });
+    if (item.noticePending) {
+      clearReplacedNotices(store, item);
+      return store.patch(id, { noticePending: false, ...(scope ? { scope } : {}) });
+    }
     throw new BizziError('conflict', `knowledge item ${id} is not in the inbox (status ${item.status})`);
   });
+}
+
+/** Dismissing an edit's notice also dismisses the notices of the versions it replaced. */
+function clearReplacedNotices(store: KnowledgeStore, item: KnowledgeItem): void {
+  const seen = new Set<string>([item.id]);
+  const queue = [...(item.supersedes ?? [])];
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const prev = store.get(id);
+    if (!prev || prev.status !== 'superseded') continue;
+    if (prev.noticePending) store.patch(id, { noticePending: false });
+    queue.push(...(prev.supersedes ?? []));
+  }
 }
 
 /** Reject a suggestion, or undo a "live + notice" change. */

@@ -1,6 +1,8 @@
 import { BizziError, GLOBAL_CHANNEL, parseChannel, sessionChannel } from '@bizzi/protocol';
 import type {
   AccountUsage,
+  MachinePermissionId,
+  MachinePermissions,
   AgentCapabilities,
   AgentKind,
   AgentListing,
@@ -20,6 +22,7 @@ import type {
   KnowledgePromotePreview,
   KnowledgeScope,
   KnowledgeSettings,
+  KeepAwakeSettings,
   LabelColor,
   Logger,
   MachineInfo,
@@ -27,6 +30,7 @@ import type {
   MachineTarget,
   MethodParams,
   ModelOption,
+  NativeSession,
   MethodResult,
   OrchestrationSettings,
   PipelineInfo,
@@ -93,6 +97,8 @@ export interface BizziState {
   /** null until loaded. */
   workspaces: Readonly<Record<string, WorkspaceInfo>> | null;
   sessions: Readonly<Record<string, SessionInfo>>;
+  /** `agent.login` sessions, kept apart from `sessions` so no list shows them (LoginView reads them here). */
+  loginSessions: Readonly<Record<string, SessionInfo>>;
   sessionsLoaded: boolean;
   /** Per session, from `session.get`. */
   capabilities: Readonly<Record<string, AgentCapabilities>>;
@@ -209,6 +215,25 @@ export function shallowEqual<T>(a: T, b: T): boolean {
 
 const ATTENTION = new Set(['waiting_approval', 'waiting_input']);
 const EMPTY_AGENTS: readonly AgentListing[] = [];
+/**
+ * Global events that carry a full snapshot of something `loadAll` lists anyway. Replayed copies are
+ * history and skipped. Removals of unique ids (sessions, workspaces, pipelines) still apply: they
+ * are never wrong and clear cached rows early. `widget.removed` is skipped because a widget key can
+ * come back.
+ */
+const REPLAY_SUPERSEDED: ReadonlySet<GlobalEvent['type']> = new Set<GlobalEvent['type']>([
+  'machine.updated',
+  'workspace.created',
+  'workspace.updated',
+  'session.created',
+  'session.updated',
+  'device.updated',
+  'prefs.updated',
+  'widget.updated',
+  'widget.removed',
+  'pipeline.updated',
+  'knowledge.changed',
+]);
 
 function toErrorObject(e: unknown): ErrorObject {
   if (e instanceof BizziError) return e.toObject();
@@ -257,6 +282,8 @@ export class BizziStore {
   private seenUnsupported = false;
   private readonly gitInflight = new Set<string>();
   private readonly agentsReload = new Set<string>();
+  /** Jobs known only from replayed history so far (none of their events arrived live). */
+  private readonly replayedJobs = new Set<string>();
 
   /** Number of notifications sent (handy for perf tests). */
   notifications = 0;
@@ -282,6 +309,7 @@ export class BizziStore {
       machineErrors: {},
       workspaces: null,
       sessions: {},
+      loginSessions: {},
       sessionsLoaded: false,
       capabilities: {},
       timelines: {},
@@ -393,14 +421,29 @@ export class BizziStore {
   }
 
   private upsertSession(s: SessionInfo): void {
+    if (s.purpose === 'login') {
+      this.patch({ loginSessions: { ...this.state.loginSessions, [s.id]: s } });
+      return;
+    }
     this.patch({ sessions: { ...this.state.sessions, [s.id]: keepSeen(this.state.sessions[s.id], s) } });
     this.maybeWatch(s);
   }
 
+  /** Add or replace a workspace; hidden ones (bizzi's own, `WorkspaceInfo.hidden`) stay out of the list. */
+  private putWorkspace(w: WorkspaceInfo): void {
+    const cur = this.state.workspaces;
+    if (w.hidden) {
+      if (cur && w.id in cur) this.patch({ workspaces: withoutKey(cur, w.id) });
+      return;
+    }
+    this.patch({ workspaces: { ...cur, [w.id]: w } });
+  }
+
   private maybeWatch(s: SessionInfo): void {
     // Waiting sessions (inbox details) and finished-but-unseen ones (the sidebar shows their final message).
-    const unseen = s.status === 'idle' && s.seenThrough !== undefined && s.lastSeq > s.seenThrough;
-    if (this.watchAttention && (ATTENTION.has(s.status) || unseen) && !this.opened.has(s.id)) {
+    const unseen = s.status === 'idle' && s.seenThrough !== undefined && (s.doneSeq ?? s.lastSeq) > s.seenThrough;
+    const asks = s.status === 'idle' && s.asks !== undefined;
+    if (this.watchAttention && (ATTENTION.has(s.status) || unseen || asks) && !this.opened.has(s.id)) {
       this.openSession(s.id).catch((e) => this.logger.log('warn', 'watch session failed', { sessionId: s.id, error: String(e) }));
     }
   }
@@ -430,6 +473,12 @@ export class BizziStore {
     this.preferredMachineId ??= snap.selectedMachineId ?? null;
     const s = this.state;
     this.cached = { machines: s.machines, agents: s.agents, workspaces: s.workspaces, sessions: s.sessions, selected: s.selectedMachineId };
+    const sessions = Object.values(s.sessions);
+    this.logger.log('info', 'showing cached state until the server answers', {
+      machines: Object.keys(machines).length,
+      sessions: sessions.length,
+      open: sessions.filter((x) => x.status !== 'ended').length,
+    });
   }
 
   private scheduleCache(): void {
@@ -595,6 +644,11 @@ export class BizziStore {
   }
 
   private applyGlobal(ev: GlobalEvent): void {
+    const replayed = ev.seq <= this.client.replayEnd(GLOBAL_CHANNEL);
+    // A fresh client replays the whole global log from seq 0. The lists loaded on connect already
+    // hold the current state, so re-applying every old snapshot would walk the sidebar through all
+    // of history (and open sessions that were waiting long ago) before it settles.
+    if (replayed && this.autoLoad && REPLAY_SUPERSEDED.has(ev.type)) return;
     switch (ev.type) {
       case 'machine.updated': {
         const m = ev.data.machine;
@@ -611,7 +665,7 @@ export class BizziStore {
       }
       case 'workspace.created':
       case 'workspace.updated':
-        this.patch({ workspaces: { ...this.state.workspaces, [ev.data.workspace.id]: ev.data.workspace } });
+        this.putWorkspace(ev.data.workspace);
         return;
       case 'workspace.removed': {
         if (!this.state.workspaces) return;
@@ -626,7 +680,7 @@ export class BizziStore {
         this.dropSession(ev.data.sessionId);
         return;
       case 'install.progress':
-        this.applyProgress(ev.data, ev.ts);
+        this.applyProgress(ev.data, ev.ts, replayed);
         return;
       case 'knowledge.changed':
         this.patch({ knowledgeRev: this.state.knowledgeRev + 1 });
@@ -716,9 +770,22 @@ export class BizziStore {
     this.patch({ accounts: { ...this.state.accounts, [key]: next } });
   }
 
-  private applyProgress(data: GlobalEventMap['install.progress'], ts: string): void {
+  /**
+   * `replayed`: the event is history caught up on (re)subscribing, not live. A job that started and
+   * finished entirely in that history is dropped: it ended before this client was around, and
+   * showing it again would bring back every past install or detected version change (already
+   * dismissed or not) on each restart or reload. Jobs still running, or finishing live, are kept.
+   */
+  private applyProgress(data: GlobalEventMap['install.progress'], ts: string, replayed = false): void {
     const jobId = data.jobId ?? `${data.agent}:${data.tool ?? 'agent'}`;
     const prev = this.state.jobs[jobId];
+    if (!replayed) this.replayedJobs.delete(jobId);
+    else if (!prev) this.replayedJobs.add(jobId);
+    if (replayed && (data.done ?? false) && this.replayedJobs.has(jobId)) {
+      this.replayedJobs.delete(jobId);
+      if (prev) this.patch({ jobs: withoutKey(this.state.jobs, jobId) });
+      return;
+    }
     const job: InstallJob = prev
       ? { ...prev }
       : {
@@ -796,7 +863,10 @@ export class BizziStore {
     const results = await Promise.allSettled([this.loadAgents(machineId), this.loadWorkspaces(machineId), this.loadSessions({ machineId })]);
     const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
     if (failed) this.setMachineError(machineId, failed.reason);
-    else this.clearMachineError(machineId);
+    else {
+      this.clearMachineError(machineId);
+      this.retryModels(machineId);
+    }
   }
 
   async loadMachines(): Promise<void> {
@@ -835,18 +905,43 @@ export class BizziStore {
   }
 
   private readonly modelsInflight = new Map<string, Promise<readonly ModelOption[]>>();
+  /**
+   * Model lists recorded empty because the machine couldn't be asked (offline, restarting), by key.
+   * They are asked again once the machine is back (`loadMachine`), so a restart doesn't leave the
+   * model dropdown as a free-text field.
+   */
+  private readonly modelsFailed = new Map<string, { machineId: string | null | undefined; agent: AgentKind }>();
 
   private async fetchModels(machineId: string | null | undefined, agent: AgentKind, refresh: boolean): Promise<readonly ModelOption[]> {
     const t = this.target(machineId);
+    const key = modelsKey(machineId, agent);
     let models: ModelOption[] = [];
     try {
       const params: MethodParams<'agents.models'> = refresh ? { ...t, agent, refresh: true } : { ...t, agent };
       models = (await this.client.request('agents.models', params, { timeoutMs: 60_000 })).models;
+      this.modelsFailed.delete(key);
     } catch (e) {
       this.logger.log('debug', 'agents.models failed', { machineId: t.machineId, agent, error: String(e) });
+      // An older node that can't list models never will; anything else is worth asking again.
+      if (isUnsupported(e)) this.modelsFailed.delete(key);
+      else this.modelsFailed.set(key, { machineId, agent });
     }
-    this.patch({ models: { ...this.state.models, [modelsKey(machineId, agent)]: models } });
+    this.patch({ models: { ...this.state.models, [key]: models } });
     return models;
+  }
+
+  /** Ask again for the model lists a machine couldn't give earlier (it is reachable again). */
+  private retryModels(machineId: string): void {
+    for (const [key, f] of this.modelsFailed) {
+      if (this.targetMachineId(f.machineId) !== machineId) continue;
+      this.modelsFailed.delete(key);
+      void this.loadModels(f.machineId, f.agent);
+    }
+  }
+
+  /** `session.context`: the agent's breakdown with details and what bizzi added at the last start. */
+  async sessionContext(sessionId: string): Promise<MethodResult<'session.context'>> {
+    return this.client.request('session.context', { sessionId });
   }
 
   /** User-wide prefs; an older server without `prefs.*` leaves them null. */
@@ -857,6 +952,13 @@ export class BizziStore {
     } catch (e) {
       if (!isUnsupported(e)) throw e;
     }
+  }
+
+  /** Merge a prefs patch on the server (the hub's when connected to one); returns the stored prefs. */
+  async savePrefs(patch: Partial<UserPrefs>): Promise<UserPrefs> {
+    const { prefs } = await this.client.request('prefs.set', { prefs: patch });
+    this.patch({ prefs });
+    return prefs;
   }
 
   /**
@@ -884,7 +986,7 @@ export class BizziStore {
     const rec: Record<string, WorkspaceInfo> = {};
     // Replace only this machine's workspaces.
     for (const w of Object.values(this.state.workspaces ?? {})) if (t.machineId && w.machineId !== t.machineId) rec[w.id] = w;
-    for (const w of workspaces) rec[w.id] = w;
+    for (const w of workspaces) if (!w.hidden) rec[w.id] = w;
     this.patch({ workspaces: rec });
   }
 
@@ -897,9 +999,19 @@ export class BizziStore {
       const replaced = opts.workspaceId ? s.workspaceId === opts.workspaceId : !t.machineId || s.machineId === t.machineId;
       if (!replaced) rec[s.id] = s;
     }
-    for (const s of sessions) rec[s.id] = keepSeen(this.state.sessions[s.id], s);
-    this.patch({ sessions: rec });
-    for (const s of sessions) this.maybeWatch(s);
+    const listed = sessions.filter((s) => s.purpose !== 'login');
+    for (const s of listed) rec[s.id] = keepSeen(this.state.sessions[s.id], s);
+    const logins = sessions.filter((s) => s.purpose === 'login');
+    const dropped = Object.keys(this.state.sessions).filter((id) => !(id in rec));
+    this.logger.log('info', 'sessions listed', {
+      ...(t.machineId ? { machineId: t.machineId } : {}),
+      ...(opts.workspaceId ? { workspaceId: opts.workspaceId } : {}),
+      listed: listed.length,
+      open: listed.filter((s) => s.status !== 'ended').length,
+      ...(dropped.length ? { dropped: dropped.length, droppedIds: dropped.slice(0, 10) } : {}),
+    });
+    this.patch(logins.length > 0 ? { sessions: rec, loginSessions: { ...this.state.loginSessions, ...Object.fromEntries(logins.map((s) => [s.id, s])) } } : { sessions: rec });
+    for (const s of listed) this.maybeWatch(s);
   }
 
   /** Per-login usage; servers without `usage.list` leave `usageState` 'unsupported' (accounts may still come as events). */
@@ -986,7 +1098,7 @@ export class BizziStore {
 
   async createWorkspace(params: MethodParams<'workspace.create'>): Promise<WorkspaceInfo> {
     const { workspace } = await this.client.request('workspace.create', { ...this.target(params.machineId), ...params });
-    this.patch({ workspaces: { ...this.state.workspaces, [workspace.id]: workspace } });
+    this.putWorkspace(workspace);
     return workspace;
   }
 
@@ -1014,14 +1126,14 @@ export class BizziStore {
   /** Rename a workspace or set its identity color and icon (spec §11.1; `''` clears); `workspace.updated` follows. */
   async setWorkspace(params: MethodParams<'workspace.set'>): Promise<WorkspaceInfo> {
     const { workspace } = await this.client.request('workspace.set', params);
-    this.patch({ workspaces: { ...this.state.workspaces, [workspace.id]: workspace } });
+    this.putWorkspace(workspace);
     return workspace;
   }
 
   /** `git worktree add` + a workspace of kind 'worktree' under the repo workspace. */
   async createWorktree(params: MethodParams<'worktree.create'>): Promise<WorkspaceInfo> {
     const { workspace } = await this.client.request('worktree.create', params);
-    this.patch({ workspaces: { ...this.state.workspaces, [workspace.id]: workspace } });
+    this.putWorkspace(workspace);
     return workspace;
   }
 
@@ -1036,6 +1148,17 @@ export class BizziStore {
     const { session } = await this.client.request('session.create', params);
     this.upsertSession(session);
     return session;
+  }
+
+  /** The agents' own conversations in a workspace's directory that a new session can resume (`sessions.native`). */
+  async nativeSessions(workspaceId: string, agent?: AgentKind): Promise<NativeSession[]> {
+    const { sessions } = await this.client.request('sessions.native', agent ? { workspaceId, agent } : { workspaceId }, { timeoutMs: 60_000 });
+    return sessions;
+  }
+
+  /** Full-text search over prompts and replies of past sessions on one machine (`history.search`). */
+  async searchHistory(params: MethodParams<'history.search'>): Promise<MethodResult<'history.search'>> {
+    return this.client.request('history.search', params);
   }
 
   async forkSession(sessionId: string, title?: string): Promise<SessionInfo> {
@@ -1062,9 +1185,10 @@ export class BizziStore {
     this.client.resetChannel(sessionChannel(sessionId));
     this.terminal.clear(sessionId);
     const s = this.state;
-    if (!(sessionId in s.sessions) && !(sessionId in s.timelines)) return;
+    if (!(sessionId in s.sessions) && !(sessionId in s.timelines) && !(sessionId in s.loginSessions)) return;
     this.patch({
       sessions: withoutKey(s.sessions, sessionId),
+      loginSessions: withoutKey(s.loginSessions, sessionId),
       timelines: withoutKey(s.timelines, sessionId),
       capabilities: withoutKey(s.capabilities, sessionId),
     });
@@ -1086,7 +1210,7 @@ export class BizziStore {
         this.upsertSession(session);
         return session;
       });
-      const info = this.state.sessions[sessionId] ?? (await get);
+      const info = this.state.sessions[sessionId] ?? this.state.loginSessions[sessionId] ?? (await get);
       const fresh = this.client.lastSeq(ch) === 0 && !this.client.isSubscribed(ch);
       const sub = info.mode === 'terminal' && fresh ? this.lateJoinTerminal(sessionId) : this.client.subscribe(ch);
       await Promise.all([sub, get]);
@@ -1139,6 +1263,18 @@ export class BizziStore {
     await this.client.request('session.stop', { sessionId });
   }
 
+  /** Reopen an ended session: it takes messages again and keeps its history. */
+  async reopenSession(sessionId: string): Promise<SessionInfo> {
+    const { session } = await this.client.request('session.reopen', { sessionId });
+    this.upsertSession(session);
+    return session;
+  }
+
+  /** A fresh conversation in the same session (`/clear`): the agent forgets everything so far. */
+  async clearSession(sessionId: string): Promise<void> {
+    await this.client.request('session.clear', { sessionId });
+  }
+
   /** Restart the agent process on the installed version at the next safe point (updates.md §5). */
   async restartSession(sessionId: string): Promise<void> {
     await this.client.request('session.restart', { sessionId });
@@ -1156,6 +1292,22 @@ export class BizziStore {
     if (target <= (s.seenThrough ?? 0)) return;
     this.patch({ sessions: { ...this.state.sessions, [sessionId]: { ...s, seenThrough: target } } });
     this.sendSeen(sessionId);
+  }
+
+  /**
+   * The user has dealt with the question a session's last reply ended on (`SessionInfo.asks`): it no longer
+   * waits on them. Applied locally at once; servers without `session.dismissAsks` keep the local value only.
+   */
+  async dismissAsks(sessionId: string): Promise<void> {
+    const s = this.state.sessions[sessionId];
+    if (!s?.asks) return;
+    const { asks: _dismissed, ...rest } = s;
+    this.patch({ sessions: { ...this.state.sessions, [sessionId]: rest } });
+    try {
+      await this.client.request('session.dismissAsks', { sessionId });
+    } catch (e) {
+      if (!isUnsupported(e)) throw e;
+    }
   }
 
   private sendSeen(sessionId: string): void {
@@ -1275,6 +1427,21 @@ export class BizziStore {
     return job;
   }
 
+  // ---------------------------------------------------------------- macOS permissions (spec §8.2)
+
+  /** The privacy permissions agents on a machine have and lack. Checking never shows a prompt. */
+  async getPermissions(machineId?: string | null): Promise<MachinePermissions> {
+    const { permissions } = await this.client.request('machine.permissions', this.target(machineId));
+    return permissions;
+  }
+
+  /** Ask macOS for one permission on that machine (a prompt, or its System Settings pane); returns the new state. */
+  async requestPermission(params: { machineId?: string | null; id: MachinePermissionId; action?: 'ask' | 'settings' }): Promise<MachinePermissions> {
+    const { machineId, ...rest } = params;
+    const { permissions } = await this.client.request('machine.permission.request', { ...this.target(machineId), ...rest }, { timeoutMs: 200_000 });
+    return permissions;
+  }
+
   // ---------------------------------------------------------------- orchestration (spec §12.2)
 
   async getOrchestrationSettings(params: { machineId?: string | null; workspaceId?: string } = {}): Promise<OrchestrationSettings> {
@@ -1283,8 +1450,11 @@ export class BizziStore {
     return settings;
   }
 
-  /** Set a machine's tags, description and/or identity color (knowledge.md §9, spec §11.1); `machine.updated` follows. */
-  async setMachine(params: { machineId?: string | null; tags?: string[]; description?: string; color?: LabelColor | '' }): Promise<MachineInfo> {
+  /**
+   * Set a machine's tags, description, identity color (knowledge.md §9, spec §11.1) and/or keep-awake
+   * setting (spec §8.1); `machine.updated` follows.
+   */
+  async setMachine(params: { machineId?: string | null; tags?: string[]; description?: string; color?: LabelColor | ''; keepAwake?: Partial<KeepAwakeSettings> }): Promise<MachineInfo> {
     const { machineId, ...rest } = params;
     const { machine } = await this.client.request('machine.set', { ...this.target(machineId), ...rest });
     // Keep the hub's view of presence; only the user fields changed.
@@ -1295,6 +1465,7 @@ export class BizziStore {
       else delete next.description;
       if (machine.color) next.color = machine.color;
       else delete next.color;
+      if (machine.keepAwake) next.keepAwake = machine.keepAwake;
     }
     const p: Partial<BizziState> = { machines: { ...this.state.machines, [machine.id]: next } };
     if (this.state.machine?.id === machine.id) p.machine = next;
@@ -1310,6 +1481,7 @@ export class BizziStore {
   }
 
   dismissJob(jobId: string): void {
+    this.replayedJobs.delete(jobId);
     if (!(jobId in this.state.jobs)) return;
     this.patch({ jobs: withoutKey(this.state.jobs, jobId) });
   }
@@ -1502,10 +1674,17 @@ export function inboxEqual(a: InboxEntry[], b: InboxEntry[]): boolean {
   return true;
 }
 
-/** Number of suggested knowledge items waiting in the inbox. */
+/** Number of suggested knowledge items waiting for a decision (live changes with an undo don't count). */
 export function selectKnowledgeSuggestionCount(s: BizziState): number {
   let n = 0;
-  for (const c of s.knowledgeInbox ?? []) n += c.items.length;
+  for (const c of s.knowledgeInbox ?? []) for (const i of c.items) if (i.status === 'suggested') n++;
+  return n;
+}
+
+/** Number of knowledge changes that are already live (or forgotten) and can still be undone. */
+export function selectKnowledgeNoticeCount(s: BizziState): number {
+  let n = 0;
+  for (const c of s.knowledgeInbox ?? []) for (const i of c.items) if (i.status !== 'suggested') n++;
   return n;
 }
 

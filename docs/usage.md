@@ -19,7 +19,8 @@ Billing classes (`metered` / `plan` / `budgetless`) are defined in spec §12.3 a
 | Claude (Agent SDK) | `getContextUsage()` → `totalTokens`, `percentage` | `maxTokens` / `rawMaxTokens`; `modelUsage[].contextWindow` on results | yes: categories with `id` (system_prompt, system_tools, mcp_tools, memory_files, skills, messages, autocompact_buffer, free_space, …) and `kind` (used / free / buffer / deferred) | compact-boundary messages |
 | Codex (app-server) | `ThreadTokenUsage.last` (the latest turn's input = what's in the window) | `modelContextWindow` | no | context-compaction events (verify) |
 | OpenCode v2 | latest assistant message tokens | model `limit.context` (models.dev) | no | `compaction` config (`keep.tokens`, `buffer`) |
-| agy / terminal mode | none | none | none | none |
+| agy (ACP) | `usage_update.used` (after each model call, on start, reload and model change) | `usage_update.size` | no | `compaction_update` (reported as `context.compacted`) |
+| terminal mode | none | none | none | none |
 
 Today `Usage` (`packages/protocol/src/model.ts`) carries `contextWindow` but not occupancy, and `usage.updated` is the running session total. A running total is not context: summing tokens over turns overcounts, and compaction resets occupancy.
 
@@ -31,12 +32,16 @@ New event `context.updated { used, window, usable?, compactAt?, categories?: { i
 - `usable` = window minus the agent's compaction buffer, when known. Warnings key off `usable`, not `window`.
 - `categories` only where the agent reports them (Claude). bizzi adds its own row, **bizzi overhead**, for what bizzi injects (knowledge rules, the knowledge and agent-to-agent MCP tools), estimated from the tool schemas and instruction text it sends.
 - `context.compacted { before, after }` when the agent compacts.
+- `context.cleared { previousRef? }` after `session.clear` (`/clear` in the composer): the agent process is stopped and a fresh one starts without resuming, so the context starts from zero. The bizzi session, its timeline, spend and budget carry on; the context bar is empty until the new process reports.
 - Agents without data report nothing; the UI shows "context unknown", never a guess.
 
 ### 1.3 UI
 
 - **Session header:** a thin bar showing `used / usable`; neutral below 60%, amber from 80%, red near compaction. The label reads "71% · compacts at 80%".
 - **Breakdown:** clicking the bar (long-press on the phone) shows a stacked bar by category, like Claude's `/context`, with "bizzi overhead" called out. This is where you notice that six MCP servers cost 30k tokens before you've typed anything.
+- **What each row is made of (`session.context`).** Opening the breakdown asks the node for two things, neither stored in the event log:
+  - `usage`: the running agent's breakdown with `details` per row. For Claude that's `getContextUsage({ detail: 'full' })`, the same numbers as `/context` (token-count API, no model turn): each memory file, each MCP server's loaded and deferred tools, each server's instructions, each built-in tool, each skill, the system prompt's sections. bizzi's own servers stay in the bizzi rows. Absent while the agent isn't running or when it can't say.
+  - `injection`: what bizzi added the last time the agent started or resumed, from the start hooks' reports (`PrepareStartResult.report`, kept on the live session and never sent to the agent). The parts are the machine card, each rule, each memory in the digest (and how many didn't fit), the tools notes, and each bizzi MCP server's instructions and tool definitions. Tool definitions are measured by building the server in process and listing its tools. Sizes are estimates at about 4 characters a token. When bizzi's additions are switched off (knowledge.md §3.3a) it says so instead.
 - **Not in the sidebar.** Context is per session; the sidebar stays as spec §11.1 describes. The sidebar's hover / long-press breakdown can include context % per session.
 
 ## 2. Context and cost when farming out
@@ -82,7 +87,7 @@ A login is an agent account (`AgentInstall` account label, spec §4). The same C
 | Claude API key | `total_cost_usd` on results | metered spend |
 | Codex (ChatGPT login) | `account/rateLimits/read`, `account/rateLimits/updated` | `primary` and `secondary` windows (`usedPercent`, `windowDurationMins`, `resetsAt`), credits, `planType`, spend-control state |
 | OpenCode | per provider: tokens × models.dev price | metered spend; subscription logins through OpenCode (Copilot, ChatGPT) have no window data (verify) |
-| agy | unknown | verify; until then "no usage data" |
+| agy (Google login) | `agy -p /usage --output-format json`, polled by the node (`@bizzi/services`, every 3 min while an agy session is live, else 15 min); read-only, starts no turn and spends no quota | per pool (Gemini models; Claude and GPT models): a `5h` and a `weekly` bucket with `remaining_fraction` and `reset_time`, reported as windows with `group`; identity is the active account in `~/.gemini/google_accounts.json`. API-key logins exit 2 and report nothing |
 | Indirect (LiteLLM, Bifrost) | a widget (§4) | whatever the gateway reports, e.g. LiteLLM `/key/info` → `spend`, `max_budget`, `budget_reset_at` |
 
 Collection:
@@ -99,7 +104,7 @@ interface AccountUsage {
   agent: AgentKind; accountId: string; label: string;      // e.g. "claude · max · mc@…"
   billing: 'metered' | 'plan' | 'budgetless';
   machines: string[];
-  windows?: { id: string; label: string; usedPercent: number; resetsAt?: string; windowMins?: number }[];
+  windows?: { id: string; label: string; usedPercent: number; resetsAt?: string; windowMins?: number; group?: string }[]; // group: quota pool (agy)
   spend?: { usd: number; capUsd?: number; period?: string; resetsAt?: string };
   status: 'ok' | 'warning' | 'limited' | 'unknown';
   observedAt: string;                                    // ISO; the UI shows age
@@ -108,15 +113,30 @@ interface AccountUsage {
 
 ### 3.4 UI
 
-- **Desktop: bottom bar.** One compact meter per login, most constrained first:
+- **Desktop: bottom bar.** One compact meter per login, in a fixed order (by agent, then label) so meters never swap places as usage moves. Each quota pool is a two-row stack, the shortest window on top and the longest below, always in that order (never "whichever is fuller"), so the rows don't swap as usage moves. A login with several pools (agy: Gemini, Claude/GPT) shows one named stack per pool:
 
   ```
-  [C] max   5h ▓▓▓▓▓▓░░ 62% ↻1h20  7d 31%   [X] pro  5h 18%   [L] billed $554 / $2,474 (22%)   [H] h200 3/8
+  [C] max  5h ▓▓▓▓▓░░░ 62% ↻1h20    [A] google  Gemini 5h ▓▓▓▓▓░ 70% ↻2h19   Claude/GPT 5h ▓▓▓▓▓▓ 100% ↻3h11    [L] billed $554 / $2,474 (22%)
+           7d ▓▓░░░░░░ 31% ↻3d3h                       7d ▓░░░░░ 17% ↻6d21h                  7d ▓▓▓░░░  50% ↻6d21h
   ```
 
-  Color carries state only (neutral, amber from 80%, red when limited). Click opens the usage panel: every window with reset time, which sessions consumed it, a 7-day sparkline, machines using the login. When the bar is narrow it shows the most constrained login plus `+n`.
+  Logins are split by a divider. Color carries state (green, amber with ⚠ from 80%, red with ✕ when limited), always with a symbol too so it never rests on hue alone. Toasts (Undo after ⌘W, errors) show at the right end of the bar, clear of the composer. Click opens the usage panel: every window with reset time, which sessions consumed it, a 7-day sparkline, machines using the login. When the bar is narrow it shows the most constrained login plus `+n`.
 - **Phone:** no persistent bottom bar (the tab bar is there). A usage chip in the Machines and Inbox headers shows the most constrained login; tapping it opens the same panel as a sheet. Push notifications at 80% and 95% of a plan window and when a login is limited, so you can switch before a helper tree stalls.
 - **Where they also appear:** the fan-out preflight (§2) and the session header's model picker ("Opus · plan 5h 62%").
+
+### 3.5 Arranging the bar (later)
+
+The bar's fixed order (§3.4) is a default. Eventually you choose the **order** and **visibility** of everything in it.
+
+- **Items:** every login (keyed `agent:accountId`) and every `bar` widget (keyed `machineId:widgetId`) go in one list, so a widget can sit between two logins. Today widgets always come after logins.
+- **Arranging:** an **Arrange** mode in the usage panel (and Settings › Usage) lists every item with a drag handle and a show/hide toggle (👁 / ⊘, not color alone). Dragging a meter in the bar itself is a nice extra, not required. **Reset to default** brings back §3.4's order with everything shown.
+- **Storage:** user-wide, like the theme: `UserPrefs.usageBar?: { order: string[]; hidden: string[] }` through `prefs.get` / `prefs.set` (theming.md §5), so every device shows the same bar and a change on one repaints the others. localStorage is only the first-paint cache.
+- **New and missing items:** a login or widget that isn't in `order` yet (a new login, a new machine's widget) is **shown**, placed after the ordered ones in default order. New things are never hidden silently. A key in `order` whose item is gone (logged out, machine offline) keeps its place, so the item comes back where it was.
+- **Hidden means hidden from the bar only.** A hidden login still appears in the usage panel (dimmed, "hidden from bar"), still counts in the fan-out preflight and budgets, and still sends the 80% / 95% / limited notifications.
+- **Narrow bar and phone chip:** these show the most constrained **visible** login. If every login is hidden, the chip shows only the gauge.
+- **Maybe later:** per-item detail, such as which windows a login shows (5h only, or 5h + 7d), or a group's pools on their own.
+
+Open: should hidden logins pop back into the bar on their own when they get limited? (Leaning no, since the notification already covers it.) Is there a need for a per-device override (a smaller set on a laptop screen)?
 
 ## 4. Widgets (small plugins)
 
@@ -176,11 +196,12 @@ Values are cached on the node and relayed through the hub like events; a stale v
 ## 5. Phasing
 
 - **M2:** `context.updated` and the session header bar; per-login snapshots from the Claude and Codex adapters; the desktop bottom bar and the phone chip; `http` and `command` widgets.
+- **Later:** arranging the bar (§3.5).
 - **M4:** helper `budget`, `session_read` `maxTokens`, baselines, the fan-out preflight and the tree view (with spec §12).
 
 ## 6. Open questions
 
 1. Claude's window query is experimental. If it disappears, is `rate_limit_event` alone enough (it only arrives while sessions run)?
-2. agy and OpenCode subscription logins: is any usage data exposed?
+2. OpenCode subscription logins: is any usage data exposed? (agy: yes, through `/usage`; see §3.2.)
 3. Account identity for merging across machines: Claude and Codex expose an account email or ID through their auth status; confirm both, and decide what to do for API-key logins (key fingerprint).
 4. The "bizzi overhead" estimate: count tokens per model tokenizer, or approximate from bytes?

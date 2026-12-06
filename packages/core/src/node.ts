@@ -22,6 +22,7 @@ import {
   type InputBlock,
   type NodeCaller,
   type SessionEventBody,
+  type UserPrefs,
 } from '@bizzi/protocol';
 import { AdapterRegistry } from './agents.ts';
 import { BaselineTracker, baselinesExtension } from './baselines.ts';
@@ -44,9 +45,12 @@ import { Forks } from './fork.ts';
 import { HubPort } from './hub-port.ts';
 import { DEFAULT_WAIT_MS, MAX_READ_TOKENS, MAX_WAIT_MS, OrchestrationSettingsStore, Orchestrator, WAIT_UNTIL } from './orchestration.ts';
 import { Pipelines, pipelinesExtension } from './pipelines.ts';
+import { KeepAwake, parseKeepAwakeSettings, readKeepAwakeSettings, type PowerBackend } from './power.ts';
+import { parsePermissionId, unsupportedPermissions, type PermissionsBackend } from './permissions.ts';
 import { Restarts } from './restart.ts';
 import { asParams, oneOf, optBool, optInt, optString, reqBase64, reqInt, reqString, type Params } from './params.ts';
-import { Sessions, composePrepareStart, validateCommand, type AgentEnvProvider, type PrepareStart } from './sessions.ts';
+import { Sessions, composePrepareStart, validateCommand, type AgentEnvProvider, type ExtrasOff, type PrepareStart } from './sessions.ts';
+import { History, type HistorySearchParams } from './history.ts';
 import { Store } from './store.ts';
 import { themesExtension } from './themes.ts';
 import { DEFAULT_MAX_BYTES, fsList, fsRead, gitDiff, gitStatus } from './tools.ts';
@@ -92,16 +96,48 @@ export interface NodeOptions {
   version: string;
   /** Hook to add env / MCP servers / system prompt text when an adapter session starts. */
   prepareStart?: PrepareStart;
+  /**
+   * This machine's switch for bizzi's additions to agent sessions (rules, memory, machine card, bizzi
+   * tools); false drops them, like `UserPrefs.sessionExtras: false` does on every machine. Default: on.
+   */
+  machineExtras?: () => boolean;
   /** Grace period for adapters to confirm an interrupt (default 15 s). */
   interruptGraceMs?: number;
   /** Service extensions (provisioning, knowledge, secrets…); started in order, stopped in reverse. */
   extensions?: NodeExtension[];
   /** Workspace picker (fs.browse / fs.complete / fs.suggest) overrides; tests set `home` and `caseInsensitive`. */
   browse?: Pick<BrowserOptions, 'home' | 'caseInsensitive' | 'maxEntries'>;
+  /**
+   * After start, continue structured sessions whose turn the last shutdown or crash cut off
+   * (`Sessions.resumeInterrupted`). Default true; `false` leaves them for the next message.
+   */
+  resumeInterrupted?: boolean;
+  /** Delay before that resume, so the caller can finish wiring (default 1 s). */
+  resumeDelayMs?: number;
+  /**
+   * Title model for untitled sessions: given the first message, returns a short title to replace the
+   * one taken from the message (titles.ts). `agentEnv` gives an agent's stored secrets (API keys).
+   */
+  suggestTitle?: (text: string, ctx: { agentEnv: AgentEnvProvider }) => Promise<string | undefined>;
+  /**
+   * Holds the machine awake while agents work (spec §8.1; `platformPowerBackend()` from power.ts). Absent:
+   * the keep-awake setting is stored but shows as unavailable. `bizzi serve` passes the OS's backend.
+   */
+  power?: PowerBackend;
+  /**
+   * Checks and asks for the OS privacy permissions agents need (spec §8.2; `platformPermissionsBackend()`
+   * from permissions.ts). Absent: `machine.permissions` reports them as unsupported.
+   */
+  permissions?: PermissionsBackend;
+  /** Keep-awake linger after the last work ends (default 90 s; tests shorten it). */
+  keepAwakeLingerMs?: number;
 }
 
 /** Protocol methods the core doesn't implement; they answer `unsupported` unless an extension claims them. */
 const UNIMPLEMENTED = [
+  // The launcher owns the hub link (`bizzi serve`'s hub extension).
+  'hub.status',
+  'hub.join',
   'agent.plan',
   'agent.install',
   'agent.login',
@@ -168,7 +204,9 @@ const MACHINE_TARGET_METHODS: ReadonlySet<string> = new Set([
   'agents.models',
   'workspaces.list',
   'workspace.create',
+  'sessions.native',
   'sessions.list',
+  'history.search',
   'agent.plan',
   'agent.install',
   'agent.login',
@@ -197,6 +235,8 @@ const MACHINE_TARGET_METHODS: ReadonlySet<string> = new Set([
   'fs.complete',
   'fs.suggest',
   'machine.set',
+  'machine.permissions',
+  'machine.permission.request',
   // ---- pipelines (docs/pipelines.md)
   'pipelines.list',
   'pipeline.get',
@@ -217,9 +257,13 @@ const MACHINE_TARGET_METHODS: ReadonlySet<string> = new Set([
 ] satisfies DispatchMethod[]);
 
 const DISPOSE_TIMEOUT_MS = 10_000;
+/** `session.create` `promptHint`: only the start of it is used. */
+const PROMPT_HINT_MAX = 4000;
 
 /** Meta key for the machine's user-owned fields (tags, description), which survive restarts. */
 const MACHINE_USER_META = 'machineUser';
+/** Meta key for the keep-awake setting (spec §8.1). */
+const KEEP_AWAKE_META = 'keepAwake';
 
 export interface Subscription {
   lastSeq: number;
@@ -246,6 +290,10 @@ export interface BizziNode {
   readonly hub: HubPort;
   /** Forks onto other machines (topology.md §6). */
   readonly forks: Forks;
+  /** Keeping the machine awake while agents work (spec §8.1). */
+  readonly keepAwake: KeepAwake;
+  /** Read-only views over every session on this node for agents (sessions_overview, session_peek). */
+  readonly history: History;
   /** Typed in-process call. Throws BizziError. */
   call<M extends DispatchMethod>(method: M, params: MethodParams<M>): Promise<MethodResult<M>>;
   /** Untyped entry point used by transports: validates `method` and `params`. */
@@ -278,11 +326,25 @@ export async function createNode(opts: NodeOptions): Promise<BizziNode> {
     const machine = buildMachineInfo({ id: machineId, name: opts.machineName, version: opts.version });
     applyMachineUserFields(machine, readMachineUserFields(store.getMeta(MACHINE_USER_META)));
     for (const ext of opts.extensions ?? []) ext.describeMachine?.(machine);
-    const machineJson = JSON.stringify(machine);
-    if (store.getMeta('machineInfo') !== machineJson) {
-      store.setMeta('machineInfo', machineJson);
-      bus.append(GLOBAL_CHANNEL, { type: 'machine.updated', data: { machine } });
-    }
+    const publishMachine = (): void => {
+      const machineJson = JSON.stringify(machine);
+      if (store.getMeta('machineInfo') !== machineJson) {
+        store.setMeta('machineInfo', machineJson);
+        bus.append(GLOBAL_CHANNEL, { type: 'machine.updated', data: { machine: { ...machine } } });
+      }
+    };
+    const keepAwake = new KeepAwake({
+      ...(opts.power ? { backend: opts.power } : {}),
+      settings: readKeepAwakeSettings(store.getMeta(KEEP_AWAKE_META)),
+      logger: logger.child({ component: 'power' }),
+      ...(opts.keepAwakeLingerMs !== undefined ? { lingerMs: opts.keepAwakeLingerMs } : {}),
+      onChange: (state) => {
+        machine.keepAwake = state;
+        if (store.isOpen) publishMachine();
+      },
+    });
+    machine.keepAwake = keepAwake.state();
+    publishMachine();
 
     const envProviders = new Map<NodeExtension, AgentEnvProvider>();
     const agentEnv: AgentEnvProvider = async (agent) => {
@@ -297,6 +359,13 @@ export async function createNode(opts: NodeOptions): Promise<BizziNode> {
     const settings = new OrchestrationSettingsStore(store, workspaces);
     // NodeOptions.prepareStart first, then each extension's, merged.
     const startHooks: PrepareStart[] = opts.prepareStart ? [opts.prepareStart] : [];
+    // Read when a session starts; the prefs table opens with the built-in extensions below.
+    let readPrefs = (): UserPrefs => ({});
+    const extrasOff = (): ExtrasOff | undefined => {
+      if (readPrefs().sessionExtras === false) return 'everywhere';
+      if (opts.machineExtras && !opts.machineExtras()) return 'machine';
+      return undefined;
+    };
     const sessions = new Sessions({
       store,
       bus,
@@ -304,13 +373,32 @@ export async function createNode(opts: NodeOptions): Promise<BizziNode> {
       registry,
       machineId,
       logger,
-      prepareStart: composePrepareStart(() => startHooks),
+      prepareStart: composePrepareStart(() => startHooks, () => extrasOff()),
       interruptGraceMs: opts.interruptGraceMs,
       agentEnv,
       treeBudgetUsd: (workspaceId) => settings.effective(workspaceId).treeBudgetUsd,
       probeBilling: async (agent) => (await registry.list()).find((a) => a.agent === agent)?.billing,
+      ...(opts.suggestTitle ? { suggestTitle: (text: string) => opts.suggestTitle!(text, { agentEnv }) } : {}),
     });
     sessions.load();
+    // Count the work that may hold the machine awake on every session change (coalesced per tick).
+    let countQueued = false;
+    const countWork = (): void => {
+      countQueued = false;
+      let turns = 0;
+      let background = 0;
+      for (const s of sessions.list()) {
+        if (s.status === 'running') turns++;
+        else if (s.background?.length) background++;
+      }
+      keepAwake.update({ turns, background });
+    };
+    bus.on(GLOBAL_CHANNEL, (ev) => {
+      if (countQueued || (ev.type !== 'session.created' && ev.type !== 'session.updated' && ev.type !== 'session.removed')) return;
+      countQueued = true;
+      queueMicrotask(countWork);
+    });
+    countWork();
     const hub = new HubPort();
     const orchestration = new Orchestrator({ sessions, workspaces, registry, settings, bus, logger, store, machine, hub });
     const restarts = new Restarts({ sessions, registry, bus, logger });
@@ -319,7 +407,11 @@ export async function createNode(opts: NodeOptions): Promise<BizziNode> {
     const browser = new FsBrowser({ ...opts.browse, workspaces: () => workspaces.list() });
     node = new Node(opts.version, machine, logger, store, bus, registry, workspaces, sessions, orchestration, restarts, browser);
     node.hub = hub;
+    node.keepAwake = keepAwake;
+    if (opts.permissions) node.permissions = opts.permissions;
     node.forks = new Forks({ sessions, workspaces, registry, bus, hub, machine, dataDir: opts.dataDir, logger });
+    const self = node;
+    node.history = new History({ store, sessions, workspaces, orchestration, hub, machine: () => self.machine });
     const usage = new UsageTracker({ dbPath: store.path, bus, machineId, logger: logger.child({ component: 'usage' }) });
     node.usage = usage;
     const baselines = new BaselineTracker({
@@ -340,7 +432,9 @@ export async function createNode(opts: NodeOptions): Promise<BizziNode> {
     const n = node;
     // Built-ins served through the extension mechanism (usage.list, baselines.list, themes.*), started first.
     const pipelines = new Pipelines({ dbPath: store.path, bus, sessions, workspaces, registry, orchestration, machineId, logger });
-    const builtins = [usageExtension(usage), baselinesExtension(baselines), themesExtension(store.path), pipelinesExtension(pipelines)];
+    const themes = themesExtension(store.path);
+    readPrefs = () => themes.prefs();
+    const builtins = [usageExtension(usage), baselinesExtension(baselines), themes, pipelinesExtension(pipelines)];
     const contexts = [...builtins, ...(opts.extensions ?? [])].map((ext): [NodeExtension, ExtensionContext] => [
       ext,
       {
@@ -357,6 +451,14 @@ export async function createNode(opts: NodeOptions): Promise<BizziNode> {
     ]);
     node.registerExtensions(contexts);
     await node.startExtensions(contexts);
+    // After extensions and a beat for the caller's wiring (`bizzi serve` binds knowledge to the
+    // machine and starts listening): a resumed agent needs their session-start hooks.
+    if (opts.resumeInterrupted !== false) {
+      const t = setTimeout(() => {
+        void sessions.resumeInterrupted().catch((err: unknown) => logger.log('warn', 'resuming interrupted turns failed', { err }));
+      }, opts.resumeDelayMs ?? 1000);
+      t.unref();
+    }
     return node;
   } catch (err) {
     if (node) await node.close().catch(() => {});
@@ -380,6 +482,9 @@ class Node implements BizziNode {
   readonly restarts: Restarts;
   hub!: HubPort;
   forks!: Forks;
+  keepAwake!: KeepAwake;
+  history!: History;
+  permissions?: PermissionsBackend;
   readonly #browser: FsBrowser;
   readonly #store: Store;
   readonly #handlers: Record<DispatchMethod, Handler>;
@@ -464,6 +569,7 @@ class Node implements BizziNode {
             this.logger.log('warn', 'extension stop failed', { err });
           }
         }
+        this.keepAwake?.close();
         this.orchestration.close();
         this.restarts.close();
         await this.sessions.close();
@@ -540,14 +646,28 @@ class Node implements BizziNode {
         if (description) next.description = description;
         const color = p.color === undefined ? cur.color : parseLabelColor(p.color);
         if (color) next.color = color;
+        const keepAwake = p.keepAwake === undefined ? undefined : parseKeepAwakeSettings(p.keepAwake, this.keepAwake.settings);
         this.#store.setMeta(MACHINE_USER_META, JSON.stringify(next));
         applyMachineUserFields(this.machine, next);
+        if (keepAwake) {
+          this.#store.setMeta(KEEP_AWAKE_META, JSON.stringify(keepAwake));
+          // Publishes machine.updated (with the user fields above) when the state changes.
+          this.keepAwake.setSettings(keepAwake);
+        }
         const machineJson = JSON.stringify(this.machine);
         if (this.#store.getMeta('machineInfo') !== machineJson) {
           this.#store.setMeta('machineInfo', machineJson);
           this.bus.append(GLOBAL_CHANNEL, { type: 'machine.updated', data: { machine: { ...this.machine } } });
         }
-        return { machine: { ...this.machine, tags: [...this.machine.tags] } };
+        return { machine: { ...this.machine, tags: [...this.machine.tags], ...(this.machine.keepAwake ? { keepAwake: { ...this.machine.keepAwake } } : {}) } };
+      },
+      'machine.permissions': async () => ({ permissions: this.permissions ? await this.permissions.check() : unsupportedPermissions(this.machine.os) }),
+      'machine.permission.request': async (p) => {
+        const id = parsePermissionId(p.id);
+        const action = p.action === undefined ? 'ask' : p.action;
+        if (action !== 'ask' && action !== 'settings') throw new BizziError('bad_request', 'action must be "ask" or "settings"');
+        if (!this.permissions) throw new BizziError('unsupported', unsupportedPermissions(this.machine.os).reason ?? 'not supported on this machine');
+        return { permissions: await this.permissions.request(id, action) };
       },
       'agents.list': async (p) => ({ agents: await this.registry.list(optBool(p, 'refresh') ?? false) }),
       'agents.models': async (p) => {
@@ -558,11 +678,12 @@ class Node implements BizziNode {
 
       'workspaces.list': () => ({ workspaces: ws.list() }),
       'workspace.create': async (p) => {
-        const opts: { path: string; name?: string; create?: boolean } = { path: reqString(p, 'path') };
+        const opts: { path: string; name?: string; create?: boolean; hidden?: boolean } = { path: reqString(p, 'path') };
         const name = optString(p, 'name');
         const create = optBool(p, 'create');
         if (name !== undefined) opts.name = name;
         if (create !== undefined) opts.create = create;
+        if (optBool(p, 'hidden')) opts.hidden = true;
         return { workspace: await ws.create(opts) };
       },
       'workspace.remove': async (p) => {
@@ -614,11 +735,17 @@ class Node implements BizziNode {
         return {};
       },
 
+      'sessions.native': async (p) => {
+        const agent = optString(p, 'agent') as AgentKind | undefined;
+        const limit = optInt(p, 'limit', 1, 200);
+        return { sessions: await s.native(reqString(p, 'workspaceId'), agent, limit ?? undefined) };
+      },
       'sessions.list': (p) => {
         const spawnedBy = optString(p, 'spawnedBy');
         return { sessions: s.list(optString(p, 'workspaceId'), spawnedBy !== undefined ? { spawnedBy } : {}) };
       },
       'session.get': (p) => s.get(reqString(p, 'sessionId')),
+      'session.context': (p) => s.context(reqString(p, 'sessionId')),
       'session.create': async (p) => {
         const params: MethodParams<'session.create'> = {
           workspaceId: reqString(p, 'workspaceId'),
@@ -630,6 +757,8 @@ class Node implements BizziNode {
           const v = optString(p, k);
           if (v) params[k] = v;
         }
+        const hint = optString(p, 'promptHint')?.trim();
+        if (hint) params.promptHint = hint.slice(0, PROMPT_HINT_MAX);
         const cols = optInt(p, 'cols', 1, 10_000);
         const rows = optInt(p, 'rows', 1, 10_000);
         if (cols) params.cols = cols;
@@ -645,6 +774,8 @@ class Node implements BizziNode {
           if (group.length > 128) throw new BizziError('bad_request', 'group must be at most 128 characters');
           params.group = group;
         }
+        const purpose = oneOf(p, 'purpose', ['login'] as const);
+        if (purpose) params.purpose = purpose;
         return { session: await s.create(params) };
       },
       'session.fork': async (p) => ({ session: await s.fork(reqString(p, 'sessionId'), optString(p, 'title') || undefined) }),
@@ -658,6 +789,26 @@ class Node implements BizziNode {
         return {};
       },
       'session.markSeen': (p) => ({ seenThrough: s.markSeen(reqString(p, 'sessionId'), reqInt(p, 'seq')) }),
+      'session.dismissAsks': (p) => {
+        s.dismissAsks(reqString(p, 'sessionId'));
+        return {};
+      },
+      'history.search': (p) => {
+        const role = optString(p, 'role');
+        if (role !== undefined && role !== 'user' && role !== 'assistant') throw new BizziError('bad_request', "role must be 'user' or 'assistant'");
+        const params: HistorySearchParams = { query: reqString(p, 'query') };
+        for (const k of ['workspaceId', 'projectId', 'sessionId'] as const) {
+          const v = optString(p, k);
+          if (v !== undefined) params[k] = v;
+        }
+        if (role) params.role = role;
+        const limit = optInt(p, 'limit', 1, 1000);
+        const offset = optInt(p, 'offset');
+        if (limit !== undefined) params.limit = limit;
+        if (offset !== undefined) params.offset = offset;
+        return this.history.search(params);
+      },
+      'history.brief': async (p) => ({ brief: await this.history.brief(reqString(p, 'sessionId')) }),
       'session.interrupt': async (p) => {
         await s.interrupt(reqString(p, 'sessionId'));
         return {};
@@ -666,6 +817,7 @@ class Node implements BizziNode {
         await s.stop(reqString(p, 'sessionId'));
         return {};
       },
+      'session.reopen': (p) => ({ session: s.reopen(reqString(p, 'sessionId')) }),
       'session.set': async (p) => {
         const params: MethodParams<'session.set'> = { sessionId: reqString(p, 'sessionId') };
         for (const k of ['model', 'permissionMode', 'effort'] as const) {
@@ -680,6 +832,10 @@ class Node implements BizziNode {
           params.title = title;
         }
         return { session: await s.set(params) };
+      },
+      'session.clear': async (p) => {
+        await s.clear(reqString(p, 'sessionId'));
+        return {};
       },
       'session.restart': (p) => {
         this.restarts.request(reqString(p, 'sessionId'));

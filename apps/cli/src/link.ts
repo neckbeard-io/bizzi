@@ -1,9 +1,10 @@
 // Hub link for `bizzi serve`: load (or, with BIZZI_PAIR_CODE, create) the hub credential and keep the node
-// linked to the hub. Runs in the background; the local server works regardless of the link.
+// linked to the hub. Runs in the background; the local server works regardless of the link. `hub.status`
+// and `hub.join` (local connections only) let the desktop app see the link and join a hub at runtime.
 
-import { BizziError, type Logger } from '@bizzi/protocol';
-import type { BizziNode } from '@bizzi/core';
-import { connectToHub, hubNodeUrl, loadCredential, type HubCredential, type HubLink } from '@bizzi/hub';
+import { BizziError, type Logger, type NodeHubLink } from '@bizzi/protocol';
+import type { BizziNode, NodeExtension } from '@bizzi/core';
+import { connectToHub, hubHttpBase, hubNodeUrl, loadCredential, type HubCredential, type HubLink, type HubLinkState } from '@bizzi/hub';
 import { pairNode } from './pair.ts';
 
 export interface HubLinkConfig {
@@ -13,85 +14,170 @@ export interface HubLinkConfig {
   /** $BIZZI_PAIR_CODE: pair on first start when there is no credential yet. */
   pairCode?: string;
   logger: Logger;
+  /** Tests: how long `hub.join` waits for the new link to come up before answering (default 10 s). */
+  joinWaitMs?: number;
 }
 
-export interface HubLinkHandle {
-  readonly link: HubLink | undefined;
-  close(): Promise<void>;
-}
+const LINK_STATE: Record<HubLinkState, NodeHubLink['state']> = {
+  connecting: 'connecting',
+  connected: 'connected',
+  disconnected: 'disconnected',
+  closed: 'disconnected',
+};
 
-/** Returns undefined when no hub is configured (no URL and no saved credential). */
-export function startHubLink(node: BizziNode, cfg: HubLinkConfig): HubLinkHandle | undefined {
-  const log = cfg.logger.child({ component: 'hub-link' });
-  let cred: HubCredential | undefined;
-  try {
-    cred = loadCredential(cfg.dataDir);
-  } catch (err) {
-    log.log('error', 'cannot read the hub credential; not connecting', { err: (err as Error).message });
-    return undefined;
+/** Owns this node's hub link: started with the node, joinable later through `hub.join`. */
+export class HubControl {
+  readonly #cfg: HubLinkConfig;
+  readonly #log: Logger;
+  #node: BizziNode | undefined;
+  #cred: HubCredential | undefined;
+  #link: HubLink | undefined;
+  #state: NodeHubLink['state'] = 'off';
+  #error: string | undefined;
+  #closed = false;
+  /** Auto-pairing (BIZZI_PAIR_CODE) or a `hub.join` in progress. */
+  #pairing = false;
+  #run: Promise<void> | undefined;
+  #wake: (() => void) | undefined;
+
+  constructor(cfg: HubLinkConfig) {
+    this.#cfg = cfg;
+    this.#log = cfg.logger.child({ component: 'hub-link' });
   }
-  if (!cred && !cfg.url) return undefined;
-  if (!cred && !cfg.pairCode) {
-    log.log('warn', 'not paired with a hub; run "bizzi pair <hub-url> <code>" or set BIZZI_PAIR_CODE', { hub: cfg.url });
-    return undefined;
+
+  /** The node extension with `hub.status` and `hub.join` (the hub link itself refuses both). */
+  extension(): NodeExtension {
+    return {
+      methods: {
+        'hub.status': () => ({ link: this.status() }),
+        'hub.join': (p: unknown) => this.join(p),
+      },
+    };
   }
-  if (cred && cred.machineId && cred.machineId !== node.machine.id) {
-    log.log('error', 'hub credential belongs to a different machine; re-pair with "bizzi pair --force"', {
-      credentialMachineId: cred.machineId,
-      machineId: node.machine.id,
+
+  get link(): HubLink | undefined {
+    return this.#link;
+  }
+
+  status(): NodeHubLink | null {
+    if (!this.#cred) return null;
+    const out: NodeHubLink = { hubUrl: hubHttpBase(this.#cfg.url ?? this.#cred.hubUrl), deviceId: this.#cred.deviceId, state: this.#state };
+    if (this.#error) out.error = this.#error;
+    return out;
+  }
+
+  /** Start linking (call once, after the node is up). Nothing configured: waits for `hub.join`. */
+  start(node: BizziNode): void {
+    this.#node = node;
+    const cfg = this.#cfg;
+    const log = this.#log;
+    try {
+      this.#cred = loadCredential(cfg.dataDir);
+    } catch (err) {
+      log.log('error', 'cannot read the hub credential; not connecting', { err: (err as Error).message });
+      return;
+    }
+    if (!this.#cred && !cfg.url) return;
+    if (!this.#cred && !cfg.pairCode) {
+      log.log('warn', 'not paired with a hub; run "bizzi pair <hub-url> <code>" or set BIZZI_PAIR_CODE', { hub: cfg.url });
+      return;
+    }
+    if (this.#cred && this.#cred.machineId && this.#cred.machineId !== node.machine.id) {
+      this.#error = 'the saved hub credential belongs to a different machine; pair again';
+      log.log('error', 'hub credential belongs to a different machine; re-pair with "bizzi pair --force"', {
+        credentialMachineId: this.#cred.machineId,
+        machineId: node.machine.id,
+      });
+      return;
+    }
+    if (this.#cred) {
+      this.#connect(this.#cred);
+      return;
+    }
+    this.#pairing = true;
+    this.#run = this.#autoPair(node).finally(() => (this.#pairing = false));
+  }
+
+  /** `hub.join`: pair with a one-time machine code, save the credential, connect. */
+  async join(params: unknown): Promise<{ link: NodeHubLink }> {
+    const p = (params ?? {}) as { hubUrl?: unknown; code?: unknown };
+    if (typeof p.hubUrl !== 'string' || !p.hubUrl.trim()) throw new BizziError('bad_request', 'hubUrl is required');
+    if (typeof p.code !== 'string' || !p.code.trim()) throw new BizziError('bad_request', 'code is required');
+    const node = this.#node;
+    if (!node || this.#closed) throw new BizziError('unsupported', 'this node is not ready to join a hub');
+    const base = hubHttpBase(p.hubUrl.trim());
+    const cur = this.status();
+    if (cur && !cur.error) {
+      if (cur.hubUrl === base) return { link: cur };
+      throw new BizziError('conflict', `this machine is already on the hub at ${cur.hubUrl}`);
+    }
+    if (this.#pairing) throw new BizziError('conflict', 'this machine is already pairing with a hub');
+    this.#pairing = true;
+    try {
+      const { credential, file } = await pairNode({ dataDir: this.#cfg.dataDir, hubUrl: base, code: p.code.trim(), name: node.machine.name, machineId: node.machine.id });
+      this.#log.log('info', 'joined hub', { hub: base, deviceId: credential.deviceId, file });
+      // A new pairing replaces a stale credential (one that belonged to another machine).
+      this.#cfg.url = undefined;
+      this.#cred = credential;
+      this.#error = undefined;
+      this.#connect(credential);
+    } finally {
+      this.#pairing = false;
+    }
+    await this.#link?.waitConnected(this.#cfg.joinWaitMs ?? 10_000).catch(() => {});
+    return { link: this.status()! };
+  }
+
+  async close(): Promise<void> {
+    this.#closed = true;
+    this.#wake?.();
+    await this.#run;
+    await this.#link?.close();
+  }
+
+  #connect(cred: HubCredential): void {
+    if (this.#closed || !this.#node) return;
+    const url = this.#cfg.url ? hubNodeUrl(this.#cfg.url) : cred.hubUrl;
+    this.#state = 'connecting';
+    this.#link = connectToHub(this.#node, {
+      url,
+      credentials: cred,
+      logger: this.#cfg.logger,
+      onStateChange: (s) => {
+        this.#state = LINK_STATE[s];
+      },
     });
-    return undefined;
   }
 
-  let closed = false;
-  let link: HubLink | undefined;
-  let wake: (() => void) | undefined;
-  const sleep = (ms: number) =>
-    new Promise<void>((resolve) => {
+  async #autoPair(node: BizziNode): Promise<void> {
+    const cfg = this.#cfg;
+    let attempt = 0;
+    while (!this.#cred && !this.#closed) {
+      try {
+        const res = await pairNode({ dataDir: cfg.dataDir, hubUrl: cfg.url!, code: cfg.pairCode!, name: node.machine.name, machineId: node.machine.id });
+        this.#cred = res.credential;
+        this.#log.log('info', 'paired with hub', { deviceId: res.credential.deviceId, file: res.file });
+      } catch (err) {
+        if (err instanceof BizziError && err.code !== 'machine_offline' && err.code !== 'internal') {
+          this.#log.log('error', 'auto-pairing failed; check BIZZI_PAIR_CODE (codes are single use and expire)', { err: err.message });
+          return;
+        }
+        attempt++;
+        this.#log.log('info', 'hub not reachable for pairing yet; retrying', { err: (err as Error).message, attempt });
+        await this.#sleep(Math.min(30_000, 500 * 2 ** Math.min(attempt, 6)) * (0.5 + Math.random() / 2));
+      }
+    }
+    if (this.#closed || !this.#cred) return;
+    this.#connect(this.#cred);
+  }
+
+  #sleep(ms: number): Promise<void> {
+    return new Promise<void>((resolve) => {
       const t = setTimeout(resolve, ms);
-      wake = () => {
+      this.#wake = () => {
         clearTimeout(t);
         resolve();
       };
     });
-
-  const run = (async () => {
-    let attempt = 0;
-    while (!cred && !closed) {
-      try {
-        const res = await pairNode({
-          dataDir: cfg.dataDir,
-          hubUrl: cfg.url!,
-          code: cfg.pairCode!,
-          name: node.machine.name,
-          machineId: node.machine.id,
-        });
-        cred = res.credential;
-        log.log('info', 'paired with hub', { deviceId: cred.deviceId, file: res.file });
-      } catch (err) {
-        if (err instanceof BizziError && err.code !== 'machine_offline' && err.code !== 'internal') {
-          log.log('error', 'auto-pairing failed; check BIZZI_PAIR_CODE (codes are single use and expire)', { err: err.message });
-          return;
-        }
-        attempt++;
-        log.log('info', 'hub not reachable for pairing yet; retrying', { err: (err as Error).message, attempt });
-        await sleep(Math.min(30_000, 500 * 2 ** Math.min(attempt, 6)) * (0.5 + Math.random() / 2));
-      }
-    }
-    if (closed || !cred) return;
-    const url = cfg.url ? hubNodeUrl(cfg.url) : cred.hubUrl;
-    link = connectToHub(node, { url, credentials: cred, logger: cfg.logger });
-  })();
-
-  return {
-    get link() {
-      return link;
-    },
-    async close() {
-      closed = true;
-      wake?.();
-      await run;
-      await link?.close();
-    },
-  };
+  }
 }

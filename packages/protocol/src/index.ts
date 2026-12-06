@@ -1,4 +1,5 @@
 export * from './adapter.ts';
+export * from './bin-path.ts';
 export * from './capabilities.ts';
 export * from './envelope.ts';
 export * from './events.ts';
@@ -7,3 +8,5 @@ export * from './ids.ts';
 export * from './methods.ts';
 export * from './model.ts';
 export * from './node-args.ts';
+export * from './npm-env.ts';
+export * from './titles.ts';

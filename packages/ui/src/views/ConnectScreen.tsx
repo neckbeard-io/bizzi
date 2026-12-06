@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { getNative, hubHttpBase, pairWithHub, parsePairLink } from '@bizzi/client';
 import type { FetchLike } from '@bizzi/client';
@@ -9,9 +9,12 @@ import type { IconName } from '../components/icons.tsx';
 import { TitleBarStrip } from '../components/layout.tsx';
 import { Button, Card, ErrorText, Field, Input, cx } from '../components/ui.tsx';
 import {
+  allowHubInDesktop,
   MOCK_HUB_URL,
+  resumedPair,
   MOCK_URL,
   defaultDeviceName,
+  demoAvailable,
   defaultHubUrl,
   defaultUrl,
   forgetHub,
@@ -19,7 +22,10 @@ import {
   isMockHub,
   normalizeUrl,
   rememberHub,
+  desktopConnection,
+  electronTarget,
   rememberMode,
+  requestJoinAfterPairing,
   rememberTarget,
   savedHub,
   savedTarget,
@@ -31,14 +37,14 @@ type Mode = 'local' | 'hub' | 'node';
 
 /** First screen: this computer (desktop app), a hub (pair with a code or QR), or a node URL + token. */
 export function ConnectScreen(props: { error: string | null; pairCode?: string | null; onConnect: (t: ConnectionTarget) => void }): ReactNode {
-  const local = window.bizzi?.connection;
+  const local = desktopConnection();
   const [hub, setHub] = useState(savedHub);
   const [mode, setMode] = useState<Mode>(() => (props.pairCode || !local ? 'hub' : 'local'));
 
   const connectLocal = (): void => {
     if (!local) return;
     rememberMode('local');
-    props.onConnect(local.token === undefined ? { url: local.url, source: 'electron' } : { url: local.url, token: local.token, source: 'electron' });
+    props.onConnect(electronTarget(local));
   };
 
   return (
@@ -55,7 +61,7 @@ export function ConnectScreen(props: { error: string | null; pairCode?: string |
         </div>
 
         <div className={cx('mb-4 grid gap-2', local ? 'grid-cols-2' : 'grid-cols-1')}>
-          {local ? <ModeTile icon="machine" title="This computer" subtitle="The node in this app" active={mode === 'local'} onClick={() => setMode('local')} /> : null}
+          {local ? <ModeTile icon="machine" title="This computer" subtitle="Agents on this computer" active={mode === 'local'} onClick={() => setMode('local')} /> : null}
           <ModeTile icon="link" title="Hub" subtitle="All your machines" active={mode === 'hub'} onClick={() => setMode('hub')} />
         </div>
 
@@ -63,7 +69,7 @@ export function ConnectScreen(props: { error: string | null; pairCode?: string |
 
         {mode === 'local' && local ? (
           <div className="flex flex-col gap-3">
-            <p className="text-sm text-muted">Work with the agents on this computer. No pairing needed; the app talks to its own node.</p>
+            <p className="text-sm text-muted">Work with the agents on this computer. No pairing needed: this app runs them itself.</p>
             <Button variant="primary" onClick={connectLocal}>
               Open this computer
             </Button>
@@ -76,7 +82,10 @@ export function ConnectScreen(props: { error: string | null; pairCode?: string |
             name={hub.name}
             onConnect={() => {
               rememberMode('hub');
-              props.onConnect(hubTarget(hub));
+              // Desktop: a hub paired before the app kept a list of hubs reloads once, then connects.
+              void allowHubInDesktop(hub.hubUrl).then((ok) => {
+                if (ok) props.onConnect(hubTarget(hub));
+              });
             }}
             onForget={() => {
               forgetHub();
@@ -88,6 +97,8 @@ export function ConnectScreen(props: { error: string | null; pairCode?: string |
             initialCode={props.pairCode ?? ''}
             onPaired={(creds) => {
               rememberHub(creds);
+              // Desktop: this computer joins the hub as a machine too, once the window is on it.
+              if (local && !isMockHub(creds.hubUrl)) requestJoinAfterPairing(creds.hubUrl);
               props.onConnect(hubTarget(creds));
             }}
           />
@@ -96,25 +107,27 @@ export function ConnectScreen(props: { error: string | null; pairCode?: string |
         <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted">
           {mode !== 'node' ? (
             <button type="button" className="underline-offset-2 hover:underline" onClick={() => setMode('node')}>
-              Connect to a node with a token
+              Connect to a machine directly, with a token
             </button>
           ) : (
             <button type="button" className="underline-offset-2 hover:underline" onClick={() => setMode(local ? 'local' : 'hub')}>
               Back
             </button>
           )}
-          <button
-            type="button"
-            className="underline-offset-2 hover:underline"
-            onClick={() => {
-              const u = new URL(window.location.href);
-              u.searchParams.set('mock', '1');
-              window.history.replaceState(null, '', u);
-              props.onConnect({ url: MOCK_URL, source: 'mock', mock: { role: 'hub', demo: [] } });
-            }}
-          >
-            Try the demo
-          </button>
+          {demoAvailable(window.location) ? (
+            <button
+              type="button"
+              className="underline-offset-2 hover:underline"
+              onClick={() => {
+                const u = new URL(window.location.href);
+                u.searchParams.set('mock', '1');
+                window.history.replaceState(null, '', u);
+                props.onConnect({ url: MOCK_URL, source: 'mock', mock: { role: 'hub', demo: [] } });
+              }}
+            >
+              Try the demo
+            </button>
+          ) : null}
         </div>
       </Card>
     </div>
@@ -168,24 +181,37 @@ function SavedHub(props: { hubUrl: string; name: string; onConnect: () => void; 
 }
 
 async function hubFetch(hubUrl: string): Promise<FetchLike | undefined> {
-  if (!isMockHub(hubUrl)) return undefined;
+  if (!isMockHub(hubUrl) || !demoAvailable(window.location)) return undefined;
   const mock = await import('../mock/index.ts');
   return mock.createMockHubFetch(mock.sharedMockHub());
 }
 
 function PairForm(props: { initialCode: string; onPaired: (creds: Awaited<ReturnType<typeof pairWithHub>>) => void }): ReactNode {
   const native = getNative();
-  const [hubUrl, setHubUrl] = useState(() => defaultHubUrl(window.location));
+  const [resume] = useState(() => resumedPair(window.location.hash));
+  const [hubUrl, setHubUrl] = useState(() => resume?.hubUrl ?? defaultHubUrl(window.location));
   const [code, setCode] = useState(props.initialCode ? formatPairingCode(props.initialCode) : '');
-  const [name, setName] = useState(() => defaultDeviceName(navigator.userAgent, native?.platform));
+  const [name, setName] = useState(() => resume?.name ?? defaultDeviceName(navigator.userAgent, native?.platform));
   const [scanError, setScanError] = useState<string | null>(null);
 
   const pair = useAction(async () => {
     const base = hubHttpBase(hubUrl);
+    // Desktop: the window may only reach hubs it knows. A new one is added, then the page reloads here
+    // with the form filled in and finishes pairing by itself.
+    const q = new URLSearchParams({ code, hub: base, name, resume: '1' });
+    if (!(await allowHubInDesktop(base, `#/pair?${q.toString()}`))) return;
     const fetch = await hubFetch(base);
     const creds = await pairWithHub({ hubUrl: base, code, name, ...(fetch ? { fetch } : {}) });
     props.onPaired(creds);
   });
+
+  // Back from the desktop's reload for a newly allowed hub: pair right away (once).
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (!resume || resumed.current || !code.trim() || !hubUrl.trim()) return;
+    resumed.current = true;
+    void pair.run();
+  }, [resume, code, hubUrl, pair]);
 
   /** Accept a pasted or scanned pairing link in either field. */
   const applyLink = (text: string): boolean => {
@@ -233,7 +259,7 @@ function PairForm(props: { initialCode: string; onPaired: (creds: Awaited<Return
           required
         />
       </Field>
-      <Field label="Pairing code" hint="From another paired device (Settings → Devices), or the hub's setup code on first start">
+      <Field label="Pairing code" hint="From another paired device (Settings → Devices & machines), or the hub's setup code on first start">
         <Input
           value={code}
           onChange={(e) => {
@@ -256,8 +282,14 @@ function PairForm(props: { initialCode: string; onPaired: (creds: Awaited<Return
         Pair and connect
       </Button>
       <p className="text-center text-[11px] text-muted">
-        This device creates its own key; the hub only learns the public half. Demo hub: <span className="font-mono">{MOCK_HUB_URL}</span>, code{' '}
-        <span className="font-mono">DEMO-1234</span>.
+        {desktopConnection() ? 'This computer joins the hub as a machine too, and keeps working on its own. ' : null}
+        This device creates its own key; the hub only learns the public half.
+        {demoAvailable(window.location) ? (
+          <>
+            {' '}
+            Demo hub: <span className="font-mono">{MOCK_HUB_URL}</span>, code <span className="font-mono">DEMO-1234</span>.
+          </>
+        ) : null}
       </p>
     </form>
   );
@@ -280,7 +312,7 @@ function NodeForm(props: { onConnect: (t: ConnectionTarget) => void }): ReactNod
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-3">
-      <Field label="Node URL" hint="e.g. ws://127.0.0.1:7777/ws">
+      <Field label="Machine URL" hint="e.g. ws://127.0.0.1:7777/ws">
         <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="ws://host:port/ws" autoCapitalize="off" autoCorrect="off" spellCheck={false} required />
       </Field>
       <Field label="Token">

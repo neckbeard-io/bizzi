@@ -273,11 +273,12 @@ export function chooseAgent(o: {
 
 /**
  * Step 2: a follow-up goes to the open session while it's live, unless the prompt changes the target
- * with a token. "Live" = not ended or failed, structured, and its machine online.
+ * with a token. "Live" = not closed (a failed session resumes on the next message), structured, and
+ * its machine online.
  */
 export function continues(session: SessionInfo | undefined, tokens: ParsedTokens, online: boolean): boolean {
   if (!session || !online || session.mode !== 'structured') return false;
-  if (session.status === 'ended' || session.status === 'failed') return false;
+  if (session.status === 'ended') return false;
   return !tokens.any;
 }
 
@@ -304,12 +305,6 @@ export function decisionFor(
   if (s.rule) d.rule = s.rule;
   if (sessionId) d.sessionId = sessionId;
   return d;
-}
-
-/** A session title from the prompt: its first line, at most 60 characters. */
-export function titleFor(text: string): string {
-  const line = text.trim().split('\n')[0]!.replace(/\s+/g, ' ');
-  return line.length > 60 ? `${line.slice(0, 59)}…` : line;
 }
 
 /** Comma-separated words of a rule form → its `match` list. */

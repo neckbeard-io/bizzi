@@ -7,11 +7,12 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { createNode, type BizziNode } from '@bizzi/core';
 import { FakeAdapter, defaultScript, type FakeScript } from '@bizzi/core/testing';
 import type { McpServerSpec, SessionInfo } from '@bizzi/protocol';
-import { createOrchestrationExtension, MCP_SERVER_NAME, type OrchestrationExtension } from '../src/index.ts';
+import { createAgentsMcpServer, createOrchestrationExtension, MCP_SERVER_NAME, type OrchestrationExtension } from '../src/index.ts';
 
 function tempDir(): { path: string; cleanup: () => void } {
   const path = mkdtempSync(join(os.tmpdir(), 'bizzi-orch-'));
@@ -79,7 +80,8 @@ async function parentWithClient(t: import('node:test').TestContext, h: Harness, 
   const spec = opts.mcpServers?.[MCP_SERVER_NAME] as Extract<McpServerSpec, { type: 'http' }> | undefined;
   assert.ok(spec, 'bizzi-agents injected');
   assert.equal(spec.type, 'http');
-  assert.match(opts.systemPromptAppend ?? '', /bizzi-agents tools/);
+  // Claude reads the server's own instructions; the tools note is only for other agents.
+  assert.doesNotMatch(opts.systemPromptAppend ?? '', /bizzi-agents tools/);
   const client = await connect(spec);
   t.after(() => client.close());
   return { session, workspace, spec, client };
@@ -104,7 +106,7 @@ test('bizzi-agents MCP: Claude asks Codex to review in a worktree, waits, reads 
   const { session: parent, workspace, client } = await parentWithClient(t, h, { permissionMode: 'acceptEdits' });
 
   const tools = (await client.listTools()).tools.map((x) => x.name).sort();
-  assert.deepEqual(tools, ['machines_list', 'session_answer', 'session_interrupt', 'session_read', 'session_send', 'session_start', 'session_stop', 'session_wait', 'sessions_list']);
+  assert.deepEqual(tools, ['machines_list', 'native_sessions_list', 'session_answer', 'session_interrupt', 'session_peek', 'session_read', 'session_send', 'session_start', 'session_stop', 'session_wait', 'sessions_list', 'sessions_overview']);
 
   const started = await call(client, 'session_start', {
     agent: 'codex',
@@ -321,4 +323,126 @@ test('bizzi-agents: session_answer with parentAnswersApprovals (spec §12.5)', a
   assert.equal(late.isError, undefined);
   assert.equal(late.structuredContent?.answered, false);
   assert.match(textOf(late), /Already answered by parent session/);
+});
+
+test('session_wait keeps a long wait alive with progress, and returns early when the client has no progress token', async (t) => {
+  const h = await harness(t);
+  const { workspace } = await h.node.call('workspace.create', { path: h.repo });
+  const { session: parent } = await h.node.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
+  const server = createAgentsMcpServer(h.node, parent.id, { progressEveryMs: 30, silentWaitMaxMs: 150 });
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  await server.connect(st);
+  const client = new Client({ name: 'test', version: '0' });
+  await client.connect(ct);
+  t.after(() => client.close());
+  const { session: helper } = await h.node.orchestration.startHelper(parent.id, { agent: 'claude', prompt: 'hi' });
+  await h.node.orchestration.wait(parent.id, helper.id, 'idle', 5000);
+
+  // With a progress token: keep-alives until the timeout; the helper never ends, so reached is false.
+  let beats = 0;
+  const kept = (await client.callTool({ name: 'session_wait', arguments: { sessionId: helper.id, until: 'ended', timeout: 0.3 } }, undefined, {
+    onprogress: () => {
+      beats += 1;
+    },
+  })) as CallToolResult & { structuredContent?: Record<string, unknown> };
+  assert.equal(kept.structuredContent?.reached, false);
+  assert.ok(beats >= 3, `expected keep-alives, got ${beats}`);
+
+  // Without one: a long wait comes back after silentWaitMaxMs instead of outliving the client's patience.
+  const t0 = Date.now();
+  const early = await call(client, 'session_wait', { sessionId: helper.id, until: 'ended', timeout: 30 });
+  assert.equal(early.structuredContent?.reached, false);
+  assert.ok(Date.now() - t0 < 5000, 'returned early');
+});
+
+test('bizzi-agents: sessions_overview and session_peek see every session, read-only', async (t) => {
+  const h = await harness(t);
+  const { session: me, workspace, client } = await parentWithClient(t, h);
+  const { session: other } = await h.node.call('session.create', { workspaceId: workspace.id, agent: 'claude', title: 'Other work' });
+  await waitFor(() => h.node.sessions.get(other.id).session.status === 'idle', 'other idle');
+  await h.node.call('session.send', { sessionId: other.id, input: [{ type: 'text', text: 'Shall I push?' }] });
+  await waitFor(() => h.node.sessions.get(other.id).session.status === 'idle' && !h.node.sessions.isBusy(other.id), 'other done');
+
+  const ov = await call(client, 'sessions_overview', { workspace: h.repo });
+  assert.equal(ov.isError, undefined, textOf(ov));
+  const sessions = ov.structuredContent!.sessions as { sessionId: string; self?: boolean; waiting?: { asks?: { heuristic: boolean } } }[];
+  assert.deepEqual(new Set(sessions.map((s) => s.sessionId)), new Set([me.id, other.id]));
+  assert.equal(sessions.find((s) => s.sessionId === me.id)!.self, true);
+  assert.equal(sessions.find((s) => s.sessionId === other.id)!.waiting?.asks?.heuristic, true);
+  assert.match(textOf(ov), /WAITING ON THE USER: asks \(heuristic\): echo: Shall I push\?/);
+  assert.match(textOf(ov), /asked: Shall I push\?/);
+
+  const waiting = await call(client, 'sessions_overview', { waitingOnly: true, limit: 5 });
+  assert.deepEqual((waiting.structuredContent!.sessions as { sessionId: string }[]).map((s) => s.sessionId), [other.id]);
+
+  const peek = await call(client, 'session_peek', { sessionId: other.id });
+  assert.equal(peek.isError, undefined, textOf(peek));
+  assert.equal(peek.structuredContent!.finalMessage, 'echo: Shall I push?');
+  assert.equal(peek.structuredContent!.title, 'Other work');
+
+  // Peeking doesn't make it yours: driving it is still refused.
+  for (const [tool, args] of [['session_send', { sessionId: other.id, text: 'hi' }], ['session_stop', { sessionId: other.id }], ['session_read', { sessionId: other.id }]] as const) {
+    const r = await call(client, tool, args);
+    assert.equal(r.isError, true, tool);
+    assert.match(textOf(r), /not_found: no helper/);
+  }
+  assert.equal(h.node.sessions.get(other.id).session.status, 'idle');
+});
+
+test('bizzi-agents: the /history endpoint serves bizzi-memory with its own per-session token, scoped to the project', async (t) => {
+  const h = await harness(t);
+  const { session: me, workspace } = await parentWithClient(t, h);
+  const { session: other } = await h.node.call('session.create', { workspaceId: workspace.id, agent: 'claude', title: 'Earlier' });
+  await waitFor(() => h.node.sessions.get(other.id).session.status === 'idle', 'other idle');
+  await h.node.call('session.send', { sessionId: other.id, input: [{ type: 'text', text: 'migrate the billing tables' }] });
+  await waitFor(() => h.node.sessions.get(other.id).session.status === 'idle' && !h.node.sessions.isBusy(other.id), 'other done');
+  const elsewhere = join(h.repo, '..', 'elsewhere');
+  mkdirSync(elsewhere);
+  const { workspace: ws2 } = await h.node.call('workspace.create', { path: elsewhere });
+  const { session: far } = await h.node.call('session.create', { workspaceId: ws2.id, agent: 'claude' });
+  await waitFor(() => h.node.sessions.get(far.id).session.status === 'idle', 'far idle');
+  await h.node.call('session.send', { sessionId: far.id, input: [{ type: 'text', text: 'billing in another project' }] });
+  await waitFor(() => h.node.sessions.get(far.id).session.status === 'idle' && !h.node.sessions.isBusy(far.id), 'far done');
+
+  const ep = h.ext.historyEndpoint(me.id)!;
+  assert.match(ep.url, /^http:\/\/127\.0\.0\.1:\d+\/history$/);
+  const post = (body: unknown, token = ep.token) =>
+    fetch(ep.url, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+  const search = (await (await post({ method: 'search', params: { query: 'billing' } })).json()) as { result: { hits: { sessionId: string }[] } };
+  assert.deepEqual(new Set(search.result.hits.map((x) => x.sessionId)), new Set([other.id]), 'not the other project');
+  const brief = (await (await post({ method: 'brief', params: { sessionId: other.id } })).json()) as { result: { brief: { asked: { first: string } } } };
+  assert.equal(brief.result.brief.asked.first, 'migrate the billing tables');
+  const refused = (await (await post({ method: 'brief', params: { sessionId: far.id } })).json()) as { error: { code: string } };
+  assert.equal(refused.error.code, 'not_found');
+  const bad = (await (await post({ method: 'stop', params: {} })).json()) as { error: { code: string } };
+  assert.equal(bad.error.code, 'bad_request');
+
+  // The MCP bearer is not a history token, and vice versa; a re-mint replaces the old one; ending revokes it.
+  const mcpToken = (h.claude.starts.find((s) => s.sessionId === me.id)!.mcpServers![MCP_SERVER_NAME] as { headers: Record<string, string> }).headers.Authorization!.slice(7);
+  assert.equal((await post({ method: 'search', params: { query: 'x' } }, mcpToken)).status, 401);
+  const next = h.ext.historyEndpoint(me.id)!;
+  assert.equal((await post({ method: 'search', params: { query: 'x' } })).status, 401, 'old token replaced');
+  assert.equal((await post({ method: 'search', params: { query: 'x' } }, next.token)).status, 200);
+  // An agent start mints the history token, then the bizzi-agents one; the second must not revoke the first.
+  await h.ext.prepareStart!(h.node.sessions.get(me.id).session, workspace);
+  assert.equal((await post({ method: 'search', params: { query: 'x' } }, next.token)).status, 200, 'history token survives a bizzi-agents mint');
+  await h.node.call('session.stop', { sessionId: me.id });
+  await waitFor(() => h.node.sessions.get(me.id).session.status === 'ended', 'me ended');
+  assert.equal((await post({ method: 'search', params: { query: 'x' } }, next.token)).status, 401);
+});
+
+test('session.context lists what bizzi-agents adds: instructions and each tool definition; the note only for other agents', async (t) => {
+  const h = await harness(t);
+  const { session, workspace } = await parentWithClient(t, h);
+  const parts = (await h.node.call('session.context', { sessionId: session.id })).injection?.parts ?? [];
+  assert.deepEqual(parts.map((p) => p.kind), ['mcp-instructions', 'mcp-tools']);
+  const tools = parts[1]!;
+  assert.equal(tools.server, MCP_SERVER_NAME);
+  assert.ok(tools.items?.some((i) => i.label === 'session_start'));
+  assert.equal(tools.tokens, tools.items!.reduce((n, i) => n + i.tokens, 0));
+
+  const { session: cx } = await h.node.call('session.create', { workspaceId: workspace.id, agent: 'codex' });
+  await waitFor(() => h.codex.starts.find((s) => s.sessionId === cx.id), 'codex start');
+  const codexParts = (await h.node.call('session.context', { sessionId: cx.id })).injection?.parts ?? [];
+  assert.equal(codexParts[0]?.label, 'Note about the bizzi-agents tools');
 });

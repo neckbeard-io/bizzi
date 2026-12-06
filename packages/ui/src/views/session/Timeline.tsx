@@ -1,17 +1,30 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode, TouchEvent as ReactTouchEvent, WheelEvent as ReactWheelEvent } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { useBizzi } from '../../app/context.tsx';
+import { waitingSteers } from '@bizzi/client';
+import type { SteerItem } from '@bizzi/client';
+import { useCondensed } from '../../app/condensed.ts';
+import { useBizzi, useStore } from '../../app/context.tsx';
 import { Icon } from '../../components/icons.tsx';
-import { Empty, Spinner } from '../../components/ui.tsx';
-import { TimelineRow } from './items.tsx';
+import { Empty, Spinner, cx } from '../../components/ui.tsx';
+import { timelineRows } from '../../lib/condense.ts';
+import { followAfterScroll } from '../../lib/follow.ts';
+import { pinnedPromptIndex, promptText } from '../../lib/pinnedPrompt.ts';
+import { AGENT_LABEL } from '../../lib/states.ts';
+import { RevealProvider, useTimelineFind } from './FindBar.tsx';
+import { ActivityGroup, TimelineRow } from './items.tsx';
 
 const EMPTY: readonly string[] = [];
-const PIN_THRESHOLD = 80;
+/** A scroll this soon (ms) after the reader's last wheel, touch or key counts as theirs (covers momentum). */
+const USER_SCROLL_MS = 600;
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
 /**
  * Virtualized session timeline. Only visible rows are mounted; each row subscribes to its own item.
- * Sticks to the bottom while new output arrives unless the user scrolled up.
+ * Sticks to the bottom while new output arrives until the user scrolls up, by any amount, so a streaming
+ * reply can be read from its top while it's still being written. Once the prompt of the turn
+ * in view scrolls off the top, it stays pinned above the timeline. In condensed mode each run of tool calls
+ * between the agent's messages is one row that opens to show them.
  */
 export function Timeline(props: { sessionId: string }): ReactNode {
   const { sessionId } = props;
@@ -20,87 +33,362 @@ export function Timeline(props: { sessionId: string }): ReactNode {
   const gap = useBizzi((s) => s.gaps[`session:${sessionId}`]?.state === 'skipped');
   const parentRef = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  // scrollTop after the last scroll event or programmatic scroll, to tell which way the reader moved.
+  const lastTop = useRef(0);
+  const touchY = useRef<number | null>(null);
+  // When the reader last scrolled by hand, and whether they hold the scrollbar: only their moves up stop following.
+  const lastInput = useRef(0);
+  const pointerDown = useRef(false);
   const [showJump, setShowJump] = useState(false);
+  const [pinnedIndex, setPinnedIndex] = useState(-1);
+  const store = useStore();
+  const condensed = useCondensed();
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  // `order` changes only when items are added, and an item's kind never changes.
+  const rows = useMemo(() => {
+    const items = store.getState().timelines[sessionId]?.items ?? {};
+    return timelineRows(order, (id) => items[id]?.kind, condensed);
+  }, [store, sessionId, order, condensed]);
+  // Prompt rows, in order. A prompt's input never changes.
+  const prompts = useMemo(() => {
+    const items = store.getState().timelines[sessionId]?.items ?? {};
+    const out: number[] = [];
+    rows.forEach((r, i) => {
+      if (!r.group && promptText(items[r.ids[0] ?? '']) !== null) out.push(i);
+    });
+    return out;
+  }, [store, sessionId, rows]);
+
+  const toggleGroup = useCallback((key: string) => {
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  }, []);
+
+  // Row holding each item: find and steer jumps work on items, the virtualizer on rows.
+  const rowOf = useMemo(() => {
+    const m = new Map<string, number>();
+    rows.forEach((r, i) => {
+      for (const id of r.ids) m.set(id, i);
+    });
+    return m;
+  }, [rows]);
 
   const v = useVirtualizer({
-    count: order.length,
+    count: rows.length,
     getScrollElement: () => parentRef.current,
     estimateSize: () => 64,
     overscan: 6,
-    getItemKey: (i) => order[i] ?? i,
+    getItemKey: (i) => rows[i]?.key ?? i,
     paddingStart: 16,
     paddingEnd: 16,
   });
 
   const total = v.getTotalSize();
 
+  // ⌘F: find in this conversation.
+  const find = useTimelineFind({
+    sessionId,
+    order,
+    scrollRef: parentRef,
+    // Find counts in items; a match inside a folded group opens it.
+    scrollToIndex: (index) => {
+      const id = order[index];
+      const ri = id === undefined ? undefined : rowOf.get(id);
+      if (ri === undefined) return;
+      const row = rows[ri];
+      if (row?.group) setOpen((prev) => (prev.has(row.key) ? prev : new Set(prev).add(row.key)));
+      v.scrollToIndex(ri, { align: 'center' });
+    },
+    topIndex: () => {
+      const top = parentRef.current?.scrollTop ?? 0;
+      const ri = v.getVirtualItems().find((vi) => vi.end > top)?.index ?? 0;
+      const first = rows[ri]?.ids[0];
+      return first === undefined ? 0 : Math.max(0, order.indexOf(first));
+    },
+    unpin: () => {
+      pinned.current = false;
+      setShowJump(true);
+    },
+  });
+
+  const updatePinned = useCallback(() => {
+    const el = parentRef.current;
+    if (!el) return;
+    const cache = v.measurementsCache;
+    setPinnedIndex(pinnedPromptIndex(prompts, (i) => cache[i], el.scrollTop));
+  }, [v, prompts]);
+
   useLayoutEffect(() => {
     const el = parentRef.current;
-    if (el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [total, order.length]);
+    if (el && pinned.current) {
+      el.scrollTop = el.scrollHeight;
+      lastTop.current = el.scrollTop;
+    }
+    updatePinned();
+  }, [total, rows.length, updatePinned]);
+
+  // When the scroller itself changes size (the message box grows as you type), stay at the bottom if pinned.
+  const hasRows = order.length > 0;
+  useLayoutEffect(() => {
+    const el = parentRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      if (!pinned.current) return;
+      el.scrollTop = el.scrollHeight;
+      lastTop.current = el.scrollTop;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [hasRows]);
 
   const onScroll = useCallback(() => {
     const el = parentRef.current;
     if (!el) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < PIN_THRESHOLD;
-    pinned.current = atBottom;
-    setShowJump(!atBottom);
-  }, []);
+    const user = pointerDown.current || performance.now() - lastInput.current < USER_SCROLL_MS;
+    const following = followAfterScroll({ prevTop: lastTop.current, top: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, following: pinned.current, user });
+    lastTop.current = el.scrollTop;
+    pinned.current = following;
+    setShowJump(!following);
+    updatePinned();
+  }, [updatePinned]);
+
+  // A wheel or drag upward stops following at once: its scroll event can land after the next chunk of
+  // output has already pulled the view back to the bottom.
+  const stopFollowing = (): void => {
+    const el = parentRef.current;
+    if (!pinned.current || !el || el.scrollHeight <= el.clientHeight) return;
+    pinned.current = false;
+    setShowJump(true);
+  };
+  const onWheel = (e: ReactWheelEvent): void => {
+    lastInput.current = performance.now();
+    if (e.deltaY < 0) stopFollowing();
+  };
+  const onKeyDown = (e: ReactKeyboardEvent): void => {
+    if (SCROLL_KEYS.has(e.key)) lastInput.current = performance.now();
+  };
+  const onPointerDown = (): void => {
+    pointerDown.current = true;
+    const up = (): void => {
+      pointerDown.current = false;
+      lastInput.current = performance.now();
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+  const onTouchMove = (e: ReactTouchEvent): void => {
+    lastInput.current = performance.now();
+    const y = e.touches[0]?.clientY;
+    if (y === undefined) return;
+    if (touchY.current !== null && y > touchY.current + 2) stopFollowing();
+    touchY.current = y;
+  };
+
+  const jumpToPrompt = (index: number): void => {
+    pinned.current = false;
+    v.scrollToIndex(index, { align: 'start' });
+  };
+
+  const jumpToItem = (id: string): void => {
+    const index = rowOf.get(id);
+    if (index === undefined) return;
+    pinned.current = false;
+    v.scrollToIndex(index, { align: 'center' });
+  };
 
   const jump = (): void => {
     pinned.current = true;
     setShowJump(false);
-    if (order.length > 0) v.scrollToIndex(order.length - 1, { align: 'end' });
+    if (rows.length > 0) v.scrollToIndex(rows.length - 1, { align: 'end' });
     const el = parentRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   };
 
   if (order.length === 0) {
     return (
-      <div className="flex h-full items-center justify-center">
-        {loaded ? (
-          <Empty icon="chat" title="No messages yet">
-            Send a message to start.
-          </Empty>
-        ) : (
-          <Spinner className="text-muted" />
-        )}
+      <div className="flex h-full flex-col">
+        {find.bar}
+        <div className="flex min-h-0 flex-1 items-center justify-center">
+          {loaded ? (
+            <Empty icon="chat" title="No messages yet">
+              Send a message to start.
+            </Empty>
+          ) : (
+            <Spinner className="text-muted" />
+          )}
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="relative h-full">
-      <div ref={parentRef} onScroll={onScroll} className="scrollbar-thin h-full overflow-y-auto" style={{ overflowAnchor: 'none' }}>
-        {gap ? <div className="mx-auto max-w-3xl px-4 pt-2 text-xs text-warn">Some events could not be loaded; the timeline may be incomplete.</div> : null}
-        <div style={{ height: total, position: 'relative' }}>
-          {v.getVirtualItems().map((vi) => {
-            const id = order[vi.index];
-            if (!id) return null;
-            return (
-              <div
-                key={vi.key}
-                data-index={vi.index}
-                ref={v.measureElement}
-                style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${vi.start}px)` }}
-              >
-                <div className="mx-auto max-w-3xl px-3 py-1.5 md:px-5">
-                  <TimelineRow sessionId={sessionId} itemId={id} />
+    <div className="flex h-full flex-col">
+      {find.bar}
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={parentRef}
+          onScroll={onScroll}
+          onWheel={onWheel}
+          onKeyDown={onKeyDown}
+          onPointerDown={onPointerDown}
+          onTouchStart={(e) => {
+            touchY.current = e.touches[0]?.clientY ?? null;
+          }}
+          onTouchMove={onTouchMove}
+          onTouchEnd={() => {
+            touchY.current = null;
+          }}
+          className="scrollbar-thin h-full overflow-y-auto"
+          style={{ overflowAnchor: 'none' }}
+        >
+          {gap ? <div className="mx-auto max-w-3xl px-4 pt-2 text-xs text-warn">Some events could not be loaded; the timeline may be incomplete.</div> : null}
+          <div style={{ height: total, position: 'relative' }}>
+            {v.getVirtualItems().map((vi) => {
+              const row = rows[vi.index];
+              if (!row) return null;
+              const id = row.ids[0] ?? '';
+              return (
+                <div
+                  key={vi.key}
+                  data-index={vi.index}
+                  ref={v.measureElement}
+                  style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${vi.start}px)` }}
+                >
+                  {row.group ? (
+                    <div className="mx-auto max-w-3xl px-3 py-1.5 md:px-5">
+                      <ActivityGroup sessionId={sessionId} ids={row.ids} open={open.has(row.key)} onToggle={() => toggleGroup(row.key)} revealId={find.currentItemId} />
+                    </div>
+                  ) : (
+                    <div className="mx-auto max-w-3xl px-3 py-1.5 md:px-5" data-find-item={id}>
+                      <RevealProvider value={find.currentItemId === id}>
+                        <TimelineRow sessionId={sessionId} itemId={id} />
+                      </RevealProvider>
+                    </div>
+                  )}
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
+        </div>
+        {pinnedIndex >= 0 && rows[pinnedIndex]?.ids[0] ? (
+          <PinnedPrompt key={rows[pinnedIndex].key} sessionId={sessionId} itemId={rows[pinnedIndex].ids[0]} onJump={() => jumpToPrompt(pinnedIndex)} />
+        ) : null}
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 flex flex-col items-center gap-2 px-3">
+          <SteerStrip sessionId={sessionId} onJump={jumpToItem} />
+          {showJump ? (
+            <button
+              type="button"
+              onClick={jump}
+              className="pointer-events-auto flex items-center gap-1 rounded-full border border-border bg-panel px-3 py-1 text-xs shadow-md"
+            >
+              <Icon name="chevronDown" size={14} /> Latest
+            </button>
+          ) : null}
         </div>
       </div>
-      {showJump ? (
+    </div>
+  );
+}
+
+function steerPreview(item: SteerItem | undefined): string {
+  if (!item) return '';
+  const text = item.input.map((b) => (b.type === 'text' ? b.text : '')).join(' ').replace(/\s+/g, ' ').trim();
+  if (text) return text;
+  return item.input.some((b) => b.type === 'image') ? '(image)' : '';
+}
+
+/**
+ * Kept above the composer while a message steered into the running turn hasn't been read by the
+ * agent yet, so it can't scroll away unnoticed; then says briefly whether the agent read it.
+ */
+function SteerStrip(props: { sessionId: string; onJump: (itemId: string) => void }): ReactNode {
+  const { sessionId } = props;
+  const store = useStore();
+  const receipts = useBizzi((s) => s.capabilities[sessionId]?.steerReceipts ?? false);
+  const key = useBizzi((s) => (receipts ? waitingSteers(s.timelines[sessionId]).join('\n') : ''));
+  const agent = useBizzi((s) => s.sessions[sessionId]?.agent);
+  const who = agent ? AGENT_LABEL[agent] : 'the agent';
+  const Who = who.charAt(0).toUpperCase() + who.slice(1);
+  const waiting = useMemo(() => (key ? key.split('\n') : []), [key]);
+  const prev = useRef<string[]>(waiting);
+  const [outcome, setOutcome] = useState<{ id: string; read: boolean } | null>(null);
+
+  useEffect(() => {
+    const gone = prev.current.filter((id) => !waiting.includes(id));
+    prev.current = waiting;
+    const last = gone[gone.length - 1];
+    if (!last) return;
+    const item = store.getState().timelines[sessionId]?.items[last];
+    if (item?.kind !== 'steer') return;
+    setOutcome({ id: last, read: Boolean(item.deliveredAt) });
+  }, [waiting, store, sessionId]);
+
+  useEffect(() => {
+    if (!outcome || waiting.length > 0) return;
+    const t = setTimeout(() => setOutcome(null), outcome.read ? 4000 : 10000);
+    return () => clearTimeout(t);
+  }, [outcome, waiting.length]);
+
+  const first = waiting[0];
+  const firstItem = useBizzi((s) => (first ? s.timelines[sessionId]?.items[first] : undefined));
+  const shell = 'pointer-events-auto flex max-w-full items-center gap-2 rounded-full border px-3 py-1 text-xs shadow-md';
+
+  if (first) {
+    const preview = steerPreview(firstItem?.kind === 'steer' ? firstItem : undefined);
+    return (
+      <button type="button" onClick={() => props.onJump(first)} className={cx(shell, 'border-warn/60 bg-panel text-fg')} title="Show the message" role="status">
+        <Spinner size={12} className="shrink-0 text-warn" />
+        <span className="shrink-0">
+          {waiting.length > 1 ? `${waiting.length} steered messages` : 'Steered message'} waiting for {who} to read
+        </span>
+        {preview ? <span className="min-w-0 truncate text-muted">“{preview}”</span> : null}
+      </button>
+    );
+  }
+  if (!outcome) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        props.onJump(outcome.id);
+        setOutcome(null);
+      }}
+      className={cx(shell, 'bg-panel', outcome.read ? 'border-ok/60 text-ok' : 'border-warn/60 text-warn')}
+      title="Show the message"
+      role="status"
+    >
+      <Icon name={outcome.read ? 'check' : 'alert'} size={12} className="shrink-0" />
+      {outcome.read ? `${Who} read your steered message` : `The turn ended before ${who} read your steered message`}
+    </button>
+  );
+}
+
+/** The prompt of the turn in view, kept above the timeline once its bubble scrolls off the top. */
+function PinnedPrompt(props: { sessionId: string; itemId: string; onJump: () => void }): ReactNode {
+  const text = useBizzi((s) => promptText(s.timelines[props.sessionId]?.items[props.itemId]));
+  const [open, setOpen] = useState(false);
+  if (!text) return null;
+  return (
+    <div className="absolute inset-x-0 top-0 z-10 border-b border-border bg-bg/90 px-3 py-1.5 shadow-sm backdrop-blur md:px-5">
+      <div className="mx-auto flex max-w-3xl items-start gap-1 rounded-xl bg-accent-soft py-1 pr-1 pl-3 text-sm">
         <button
           type="button"
-          onClick={jump}
-          className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-panel px-3 py-1 text-xs shadow-md"
+          className={cx('min-w-0 flex-1 py-0.5 text-left break-words whitespace-pre-wrap text-fg', open ? 'scrollbar-thin max-h-[40vh] overflow-y-auto' : 'line-clamp-2')}
+          onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
+          title={open ? 'Collapse' : 'Show the whole prompt'}
         >
-          <Icon name="chevronDown" size={14} /> Latest
+          {text}
         </button>
-      ) : null}
+        <button type="button" className="shrink-0 rounded-md p-1 text-muted hover:bg-panel-2 hover:text-fg" onClick={props.onJump} title="Scroll to this prompt" aria-label="Scroll to this prompt">
+          <Icon name="chevronDown" size={14} className="rotate-180" />
+        </button>
+      </div>
     </div>
   );
 }

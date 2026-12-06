@@ -18,6 +18,8 @@ export interface ClientConnOptions {
   remote?: string;
   /** Base URL derived from the upgrade request (for pairUrl when no publicUrl is configured). */
   baseUrl?: string;
+  /** Called once when hello succeeds (the server lifts its pre-auth limits). */
+  onAuthenticated?: () => void;
 }
 
 interface ChannelSub {
@@ -84,7 +86,10 @@ export class ClientConn implements ClientHandle {
       sub.off();
     }
     this.#subs.clear();
-    if (this.#device) this.#relay.removeClient(this);
+    if (this.#device) {
+      this.#relay.removeClient(this);
+      this.#log.log('info', 'client disconnected');
+    }
   }
 
   #send(msg: ServerMsg): void {
@@ -135,13 +140,17 @@ export class ClientConn implements ClientHandle {
     } catch (err) {
       return this.#reject(id, err instanceof Error ? err.message : 'invalid token');
     }
+    // A machine's credential only opens its own node link (/ws/node). Accepted here, it would let whoever
+    // holds it (e.g. any agent running on that machine) drive sessions and terminals on every other machine.
+    if (device.kind !== 'device') return this.#reject(id, 'this credential belongs to a machine; machines connect on /ws/node');
     clearTimeout(this.#helloTimer);
+    this.#o.onAuthenticated?.();
     this.#device = device;
     this.#relay.addClient(this);
     this.#relay.store.touchDevice(device.id, new Date().toISOString());
     const client = p.client as { name?: unknown } | undefined;
     this.#log = this.#log.child({ deviceId: device.id, client: typeof client?.name === 'string' ? client.name : undefined });
-    this.#log.log('debug', 'client connected');
+    this.#log.log('info', 'client connected', { device: device.name });
     this.#send({ id, result: this.#relay.helloResult() } as ServerMsg);
   }
 

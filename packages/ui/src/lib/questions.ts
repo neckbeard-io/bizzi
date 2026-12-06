@@ -10,17 +10,23 @@ export interface QuestionDraft {
 
 export const EMPTY_DRAFT: QuestionDraft = { selected: {}, text: {} };
 
-/** Select an option: replaces the choice for single-select questions, toggles it for multiSelect. */
+/**
+ * Select an option: replaces the choice for single-select questions, toggles it for multiSelect. A single-select
+ * question has one answer, so picking an option clears any typed "Other" text.
+ */
 export function toggleOption(draft: QuestionDraft, q: QuestionSpec, label: string): QuestionDraft {
   const cur = draft.selected[q.id] ?? [];
   let next: string[];
   if (q.multiSelect) next = cur.includes(label) ? cur.filter((l) => l !== label) : [...cur, label];
   else next = cur.length === 1 && cur[0] === label ? [] : [label];
-  return { ...draft, selected: { ...draft.selected, [q.id]: next } };
+  const text = !q.multiSelect && next.length && draft.text[q.id] ? { ...draft.text, [q.id]: '' } : draft.text;
+  return { selected: { ...draft.selected, [q.id]: next }, text };
 }
 
-export function setText(draft: QuestionDraft, qid: string, text: string): QuestionDraft {
-  return { ...draft, text: { ...draft.text, [qid]: text } };
+/** Set the free text. For a single-select question typed text is the answer, so it clears the picked option. */
+export function setText(draft: QuestionDraft, q: QuestionSpec, text: string): QuestionDraft {
+  const selected = !q.multiSelect && text.trim() && draft.selected[q.id]?.length ? { ...draft.selected, [q.id]: [] } : draft.selected;
+  return { selected, text: { ...draft.text, [q.id]: text } };
 }
 
 /** Questions without options are free-text and may be left empty; the others need an answer. */

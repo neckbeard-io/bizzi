@@ -2,7 +2,7 @@
 
 export type SessionTab = 'chat' | 'plan' | 'files' | 'changes';
 /** Global (app-level) settings; `general` is Appearance. Machine-scoped settings live on the machine page. */
-export type SettingsSection = 'general' | 'knowledge' | 'devices' | 'updates' | 'connection';
+export type SettingsSection = 'general' | 'hotkeys' | 'knowledge' | 'permissions' | 'devices' | 'updates' | 'connection';
 
 export type Route =
   /** Every machine: the machine → workspace tree (phone); on desktop the sidebar is the tree, so it redirects. */
@@ -26,7 +26,7 @@ export type Route =
   | { name: 'ask'; sessionId?: string };
 
 const TABS: readonly SessionTab[] = ['chat', 'plan', 'files', 'changes'];
-const SECTIONS: readonly SettingsSection[] = ['general', 'knowledge', 'devices', 'updates', 'connection'];
+const SECTIONS: readonly SettingsSection[] = ['general', 'hotkeys', 'knowledge', 'permissions', 'devices', 'updates', 'connection'];
 
 export function parseHash(hash: string): Route {
   const path = hash.replace(/^#\/?/, '').split('?')[0] ?? '';
@@ -120,4 +120,17 @@ export function pairCodeFromLocation(loc: { search: string; hash: string }): str
   }
   const m = /^pair\/([^/?#]+)/.exec(h);
   return m?.[1] ? decodeURIComponent(m[1]) : null;
+}
+
+/**
+ * The route to save as "where you were", so a restart (or an update) reopens it; null for pages that
+ * aren't worth coming back to or the start page: pairing, a login terminal, list pages, and one-off
+ * requests carried in a query (`?add=1`).
+ */
+export function restorableHash(hash: string): string | null {
+  const h = hash.replace(/^#\/?/, '');
+  if (!h || h.includes('?') || h.startsWith('pair')) return null;
+  const r = parseHash(hash);
+  if (r.name === 'login' || r.name === 'machines' || r.name === 'workspaces') return null;
+  return routeHref(r);
 }

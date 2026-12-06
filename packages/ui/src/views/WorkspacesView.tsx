@@ -83,7 +83,7 @@ export function WorkspaceRow(props: { workspace: WorkspaceInfo; foreign: boolean
     for (const x of Object.values(s.sessions)) {
       if (x.workspaceId !== w.id) continue;
       total++;
-      if (x.status === 'waiting_approval' || x.status === 'waiting_input') attention++;
+      if (x.status === 'waiting_approval' || x.status === 'waiting_input' || (x.status === 'idle' && x.asks)) attention++;
       else if (x.status === 'running' || x.status === 'starting') running++;
     }
     return { total, attention, running };

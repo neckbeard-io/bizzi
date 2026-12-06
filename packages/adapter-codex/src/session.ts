@@ -4,6 +4,7 @@ import { extname } from 'node:path';
 import {
   BizziError,
   newId,
+  sameMcpServers,
   type AccountUsage,
   type AdapterSession,
   type ApprovalDecision,
@@ -15,6 +16,7 @@ import {
   type InputBlock,
   type Logger,
   type McpServerSpec,
+  type McpServerState,
   type PlanItem,
   type QuestionAnswers,
   type StartSessionOptions,
@@ -67,6 +69,7 @@ import type { ConfigReadResponse } from './generated/v2/ConfigReadResponse.ts';
 import type { GetAccountResponse } from './generated/v2/GetAccountResponse.ts';
 import type { GetAccountRateLimitsResponse } from './generated/v2/GetAccountRateLimitsResponse.ts';
 import type { ListMcpServerStatusResponse } from './generated/v2/ListMcpServerStatusResponse.ts';
+import { mcpFromCodex, mcpStartup, type McpStartup } from './mcp.ts';
 import type { ThreadTokenUsage } from './generated/v2/ThreadTokenUsage.ts';
 
 export interface CodexSessionConfig {
@@ -74,6 +77,8 @@ export interface CodexSessionConfig {
   clientInfo: { name: string; version: string };
   requestTimeoutMs: number;
   interruptTimeoutMs: number;
+  /** Delay before re-listing MCP servers after one comes up (default 500 ms). */
+  mcpRereadMs?: number;
 }
 
 interface ActiveTurn {
@@ -91,6 +96,8 @@ interface ActiveTurn {
   lastSum?: TokenUsageBreakdown;
   sawUsage: boolean;
   openTools: Set<string>;
+  /** bizzi steerIds (sent as clientUserMessageId) whose userMessage item hasn't appeared yet. */
+  steers?: Set<string>;
 }
 
 type ApprovalMethod =
@@ -237,7 +244,7 @@ interface ToolStart {
   input?: unknown;
 }
 
-function toolStartFor(item: ThreadItem): ToolStart | undefined {
+export function toolStartFor(item: ThreadItem): ToolStart | undefined {
   switch (item.type) {
     case 'commandExecution':
       return {
@@ -386,6 +393,12 @@ export class CodexSession implements AdapterSession {
   /** Estimated tokens of bizzi's MCP tool schemas, once Codex has listed them. */
   #bizziMcpTokens = 0;
   #bizziServers = new Set<string>();
+  // ---- MCP servers (session.info.mcpServers)
+  #mcpList: ListMcpServerStatusResponse | undefined;
+  #mcpStartup = new Map<string, McpStartup>();
+  /** The last list sent; undefined until the first read. */
+  #mcpSent: McpServerState[] | undefined;
+  #mcpTimer: ReturnType<typeof setTimeout> | undefined;
   #compactAt: number | undefined;
   #lastTokenUsage: ThreadTokenUsage | undefined;
   #lastContext: ContextUsage | undefined;
@@ -529,15 +542,21 @@ export class CodexSession implements AdapterSession {
     this.#adoptTurnId(turn, resp.turn.id);
   }
 
-  async steer(input: InputBlock[]): Promise<void> {
+  async steer(input: InputBlock[], steerId?: string): Promise<void> {
     this.#assertAlive();
     const turn = this.#turn;
     if (!turn) throw new BizziError('conflict', 'no codex turn in progress to steer');
     const expectedTurnId = turn.codexTurnId ?? (await this.#waitForTurnId(turn));
     const params: TurnSteerParams = { threadId: this.#threadId as string, input: toUserInput(input), expectedTurnId };
+    if (steerId) {
+      // Codex records the input as a userMessage item carrying this id once the model takes it in.
+      params.clientUserMessageId = steerId;
+      (turn.steers ??= new Set()).add(steerId);
+    }
     try {
       await this.#proc.rpc.request('turn/steer', params, this.#cfg.requestTimeoutMs);
     } catch (e) {
+      if (steerId) turn.steers?.delete(steerId);
       if (e instanceof RpcError) throw new BizziError('conflict', `turn/steer rejected: ${e.message}`, { rpcCode: e.code });
       throw toBizziError(e, 'turn/steer failed');
     }
@@ -611,6 +630,7 @@ export class CodexSession implements AdapterSession {
   async stop(): Promise<void> {
     if (this.#stopped) return;
     this.#stopped = true;
+    if (this.#mcpTimer) clearTimeout(this.#mcpTimer);
     if (this.#turn) this.#finishTurn('interrupted');
     this.#cancelApprovals('session stopped');
     this.#cancelQuestions();
@@ -840,6 +860,14 @@ export class CodexSession implements AdapterSession {
         this.#noteCompaction(p.turnId);
         return;
       }
+      case 'mcpServer/startupStatus/updated': {
+        const p = n.params as NotificationParams<'mcpServer/startupStatus/updated'>;
+        this.#mcpStartup.set(p.name, mcpStartup(p));
+        if (this.#mcpSent !== undefined) this.#emitMcp();
+        // Connected now: list again for its tools (debounced, servers tend to come up together).
+        if (p.status === 'ready' && this.#mcpList) this.#scheduleMcpRead();
+        return;
+      }
       case 'thread/tokenUsage/updated': {
         const p = n.params as NotificationParams<'thread/tokenUsage/updated'>;
         this.#lastTokenUsage = p.tokenUsage;
@@ -907,16 +935,13 @@ export class CodexSession implements AdapterSession {
       return undefined;
     };
     const config = rpc.request<ConfigReadResponse>('config/read', { cwd: opts.cwd }, t).catch(quiet('config/read'));
-    const mcp = this.#bizziServers.size
-      ? rpc
-          .request<ListMcpServerStatusResponse>('mcpServerStatus/list', { threadId: this.#threadId, detail: 'toolsAndAuthOnly', limit: 100 }, t)
-          .catch(quiet('mcpServerStatus/list'))
-      : Promise.resolve(undefined);
+    const mcp = this.#readMcp();
     const account = rpc.request<GetAccountResponse>('account/read', { refreshToken: false }, t).catch(quiet('account/read'));
 
     const limit = (await config)?.config?.model_auto_compact_token_limit;
     if (limit !== null && limit !== undefined && Number(limit) > 0) this.#compactAt = Number(limit);
     void mcp.then((r) => {
+      if (!this.#bizziServers.size) return;
       const n = mcpToolTokens(r, this.#bizziServers);
       if (n === this.#bizziMcpTokens) return;
       this.#bizziMcpTokens = n;
@@ -935,6 +960,38 @@ export class CodexSession implements AdapterSession {
     if (!a.accountId) a.accountId = this.#rateLimits.accountId ?? '';
     this.#account = a.accountId ? a : null;
     this.#emitAccount();
+  }
+
+  /** `mcpServerStatus/list` → `session.info.mcpServers`; resolves with the list (undefined when it failed). */
+  async #readMcp(): Promise<ListMcpServerStatusResponse | undefined> {
+    const r = await this.#proc.rpc
+      .request<ListMcpServerStatusResponse>('mcpServerStatus/list', { threadId: this.#threadId, detail: 'toolsAndAuthOnly', limit: 100 }, this.#cfg.requestTimeoutMs)
+      .catch((e: unknown) => {
+        this.#logger.log('debug', 'mcpServerStatus/list failed', { error: errMessage(e) });
+        return undefined;
+      });
+    if (r) this.#mcpList = r;
+    this.#emitMcp();
+    return r;
+  }
+
+  #scheduleMcpRead(): void {
+    if (this.#mcpTimer || this.#stopped) return;
+    this.#mcpTimer = setTimeout(() => {
+      this.#mcpTimer = undefined;
+      if (!this.#stopped) void this.#readMcp();
+    }, this.#cfg.mcpRereadMs ?? 500);
+    this.#mcpTimer.unref?.();
+  }
+
+  #emitMcp(): void {
+    if (this.#stopped || (!this.#mcpList && this.#mcpStartup.size === 0)) return;
+    const next = mcpFromCodex(this.#mcpList, this.#mcpStartup, this.#bizziServers);
+    if (sameMcpServers(this.#mcpSent, next)) return;
+    const quietEmpty = this.#mcpSent === undefined && next.length === 0;
+    this.#mcpSent = next;
+    if (quietEmpty) return;
+    this.#emit({ type: 'session.info', data: { mcpServers: next } });
   }
 
   #emitContext(): void {
@@ -980,11 +1037,18 @@ export class CodexSession implements AdapterSession {
 
   #onItemStarted(item: ThreadItem): void {
     this.#items.set(item.id, item);
+    if (item.type === 'userMessage') this.#steerDelivered(item.clientId);
     const tool = toolStartFor(item);
     if (tool) this.#startTool(item.id, tool);
   }
 
-  #startTool(id: string, tool: ToolStart): void {
+  #steerDelivered(clientId: string | null): void {
+    const steers = this.#turn?.steers;
+    if (!clientId || !steers?.delete(clientId)) return;
+    this.#emit({ type: 'turn.steer.delivered', data: { steerId: clientId } });
+  }
+
+    #startTool(id: string, tool: ToolStart): void {
     const turn = this.#turn;
     if (turn?.openTools.has(id)) return;
     turn?.openTools.add(id);
@@ -1004,6 +1068,7 @@ export class CodexSession implements AdapterSession {
         return;
       }
       case 'userMessage':
+        this.#steerDelivered(item.clientId);
         return;
       case 'contextCompaction':
         this.#noteCompaction(this.#turn?.codexTurnId ?? `item:${item.id}`);

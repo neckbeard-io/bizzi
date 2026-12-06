@@ -1,4 +1,4 @@
-import type { SessionStatus, Usage } from '@bizzi/protocol';
+import type { KeepAwakeState, MachineInfo, SessionStatus, Usage } from '@bizzi/protocol';
 
 export function formatTokens(n: number | undefined): string {
   if (n === undefined || !Number.isFinite(n)) return '–';
@@ -50,6 +50,22 @@ export function formatRelative(iso: string | undefined, now: number = Date.now()
   const d = Math.floor(h / 24);
   if (d < 7) return `${d} d ago`;
   return new Date(t).toISOString().slice(0, 10);
+}
+
+/** A compact age for tight rows: "now", "4m", "2h", "3d", "5w", "1y". '' when unknown. */
+export function formatAgeShort(iso: string | undefined, now: number = Date.now()): string {
+  if (!iso) return '';
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return '';
+  const min = Math.floor(Math.max(0, now - t) / 60_000);
+  if (min < 1) return 'now';
+  if (min < 60) return `${min}m`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `${h}h`;
+  const d = Math.floor(h / 24);
+  if (d < 7) return `${d}d`;
+  if (d < 365) return `${Math.floor(d / 7)}w`;
+  return `${Math.floor(d / 365)}y`;
 }
 
 export function usageSummary(u: Usage | null | undefined): string {
@@ -141,10 +157,43 @@ export function errorInfo(e: unknown): { message: string; code: string | null; o
   return { message, code, offline: code === 'machine_offline' };
 }
 
+/**
+ * How bizzi runs on a machine (topology.md §0), as a short label and a one-line explanation. Older nodes
+ * don't report it: a container flag still says container, anything else is unknown (null).
+ */
+export function machineKind(m: Pick<MachineInfo, 'install' | 'container'>): { label: string; hint: string } | null {
+  const install = m.install ?? (m.container ? 'container' : undefined);
+  switch (install) {
+    case 'desktop':
+      return { label: 'desktop', hint: 'The bizzi app: agents run as you on this computer, which also has its own window.' };
+    case 'host':
+      return { label: 'host', hint: 'Headless install: agents run directly on the machine as your user, with its files, tools and Docker.' };
+    case 'container':
+      return { label: 'container', hint: "Runs in a container: agents are sandboxed, with the container's own home and tools, not the host's." };
+    default:
+      return null;
+  }
+}
+
 /** "online", "last seen 5 min ago", or "offline". */
 export function machinePresence(m: { online: boolean; lastSeenAt?: string }, now: number = Date.now()): string {
   if (m.online) return 'online';
   return m.lastSeenAt ? `last seen ${formatRelative(m.lastSeenAt, now)}` : 'offline';
+}
+
+/**
+ * Why bizzi is (or would be) keeping the machine awake (spec §8.1), e.g. "Keeping awake: 2 turns running".
+ * Undefined when it isn't holding anything and nothing is paused.
+ */
+export function keepAwakeSummary(k: KeepAwakeState | undefined): string | undefined {
+  if (!k?.supported) return undefined;
+  const why: string[] = [];
+  if (k.turns) why.push(`${k.turns} ${k.turns === 1 ? 'turn' : 'turns'} running`);
+  if (k.background) why.push(`${k.background} ${k.background === 1 ? 'session' : 'sessions'} with background work`);
+  if (k.pausedOnBattery) return `Not keeping awake on battery (${why.join(', ')})`;
+  if (!k.active) return undefined;
+  if (why.length === 0) return 'Keeping awake a little longer after the last work ended';
+  return `Keeping awake: ${why.join(', ')}`;
 }
 
 /** "m:ss" for countdowns (pairing code expiry). */

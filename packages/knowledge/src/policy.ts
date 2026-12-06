@@ -28,6 +28,8 @@ export interface PolicyConfig {
 }
 
 export interface KnowledgeSettings {
+  /** The whole layer: injection at session start, the bizzi-memory MCP server and harvest. Default on. */
+  enabled: boolean;
   policy: PolicyConfig;
   /** Per-project policy (replaces preset, merges overrides over the global ones). */
   projects?: Record<string, Partial<PolicyConfig>>;
@@ -36,6 +38,7 @@ export interface KnowledgeSettings {
 }
 
 export const DEFAULT_SETTINGS: KnowledgeSettings = {
+  enabled: true,
   policy: { preset: 'balanced' },
   defaultAgentScope: 'project',
 };

@@ -48,21 +48,28 @@
   --diff-hunk-foreground: #3949ab;
   --primary-soft: #eef0ff;
   --primary-text: #4f46e5;
-  --state-waiting: #b45309;
-  --state-working: #4f46e5;
-  --state-done: #0369a1;
-  --state-failed: #dc2626;
-  --state-idle: #6b6b76;
+  --state-waiting: #c27c00;
+  --state-working: #0a66ff;
+  --state-done: #0a7d3e;
+  --state-failed: #ee1144;
+  --state-idle: #868c9c;
+  --state-waiting-foreground: #000000;
   --radius: 0.5rem;
   /* Identity colors (spec §11.1), DEFAULT_LABELS in defaults.ts; resolveTheme derives them per theme. */
-  --label-red: #dc2626;
-  --label-orange: #c2410c;
-  --label-yellow: #a16207;
-  --label-green: #15803d;
-  --label-teal: #0f766e;
-  --label-blue: #2563eb;
-  --label-purple: #9333ea;
-  --label-pink: #db2777;
+  --label-red: #ff1f3d;
+  --label-orange: #b53b00;
+  --label-yellow: #a68a00;
+  --label-green: #00994d;
+  --label-teal: #00809c;
+  --label-blue: #0047d6;
+  --label-purple: #9e00ff;
+  --label-pink: #e0008a;
+  --agent-claude: #d9480f;
+  --agent-codex: #8b3dff;
+  --agent-opencode: #0f8a5f;
+  --agent-agy: #0b5ad0;
+  --agent-shell: #4b505c;
+  --agent-api: #d0287f;
   color-scheme: light;
 }
 
@@ -106,20 +113,27 @@
   --diff-hunk-foreground: #a5b4fc;
   --primary-soft: #23244a;
   --primary-text: #8b93ff;
-  --state-waiting: #fbbf24;
-  --state-working: #8b93ff;
-  --state-done: #38bdf8;
-  --state-failed: #f87171;
-  --state-idle: #9a9aa6;
+  --state-waiting: #ffcc00;
+  --state-working: #3d8bff;
+  --state-done: #7dffd4;
+  --state-failed: #ff3333;
+  --state-idle: #6c7488;
+  --state-waiting-foreground: #000000;
   --radius: 0.5rem;
-  --label-red: #f87171;
-  --label-orange: #fb923c;
-  --label-yellow: #facc15;
-  --label-green: #4ade80;
-  --label-teal: #2dd4bf;
-  --label-blue: #60a5fa;
-  --label-purple: #c084fc;
-  --label-pink: #f472b6;
+  --label-red: #ff2c4f;
+  --label-orange: #ff8b00;
+  --label-yellow: #ffef0c;
+  --label-green: #00ff7f;
+  --label-teal: #1afcff;
+  --label-blue: #5faaff;
+  --label-purple: #9659ff;
+  --label-pink: #ff00b1;
+  --agent-claude: #ff8f5a;
+  --agent-codex: #d6b4ff;
+  --agent-opencode: #3ee0a0;
+  --agent-agy: #4a8cff;
+  --agent-shell: #b4b9c4;
+  --agent-api: #ff5fb8;
   color-scheme: dark;
 }
 
@@ -194,6 +208,10 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  /* Sidebar rows: neutral (the foreground mixed into the sidebar, opaque so hover actions can sit on
+     it), never the theme's primary, which stays for real interactive accents. */
+  --color-row-hover: color-mix(in oklab, var(--foreground) 6%, var(--sidebar));
+  --color-row-selected: color-mix(in oklab, var(--foreground) 13%, var(--sidebar));
 
   /* bizzi-only */
   --color-diff-add: var(--diff-add);
@@ -207,6 +225,13 @@
   --color-state-done: var(--state-done);
   --color-state-failed: var(--state-failed);
   --color-state-idle: var(--state-idle);
+  --color-state-waiting-foreground: var(--state-waiting-foreground);
+  --color-agent-claude: var(--agent-claude);
+  --color-agent-codex: var(--agent-codex);
+  --color-agent-opencode: var(--agent-opencode);
+  --color-agent-agy: var(--agent-agy);
+  --color-agent-shell: var(--agent-shell);
+  --color-agent-api: var(--agent-api);
   --color-safety-warn: var(--safety-warn);
   --color-safety-warn-foreground: var(--safety-warn-foreground);
   --color-safety-danger: var(--safety-danger);
@@ -218,8 +243,14 @@
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 0.25rem);
 
-  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
-  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  /* The font prefs (theming.md §7a) set --bizzi-font-* on :root (src/lib/fonts.ts); these are the defaults. */
+  --font-mono: var(--bizzi-font-mono);
+  --font-sans: var(--bizzi-font-sans);
+}
+
+:root {
+  --bizzi-font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', 'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace;
+  --bizzi-font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 }
 
 /*
@@ -237,7 +268,7 @@
     margin: 0;
     background: var(--background);
     color: var(--foreground);
-    font-family: var(--font-sans);
+    font-family: var(--bizzi-font-sans);
     font-size: var(--font-size-base, 14px);
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
@@ -265,8 +296,8 @@
 }
 
 /*
- * Desktop title bar strip (theming.md §8): drag the window by it. Dialogs and menus that open over it
- * stay clickable.
+ * Desktop title bar strip, or the headers that stand in for it on macOS (theming.md §8): drag the window
+ * by it. Controls inside it, and dialogs and menus that open over it, stay clickable.
  */
 @utility app-drag {
   -webkit-app-region: drag;
@@ -276,7 +307,8 @@
 }
 @layer base {
   [role='dialog'],
-  [role='menu'] {
+  [role='menu'],
+  .app-drag :is(a, button, input, select, textarea, summary, label, [role='button'], [role='tab'], [tabindex], [contenteditable='true']) {
     -webkit-app-region: no-drag;
   }
 }
@@ -342,7 +374,7 @@
   text-underline-offset: 2px;
 }
 .md code {
-  font-family: var(--font-mono);
+  font-family: var(--bizzi-font-mono);
   font-size: 0.88em;
   background: var(--code);
   border: 1px solid var(--border);
@@ -357,6 +389,13 @@
   overflow-x: auto;
   font-size: 0.86em;
   line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Settings › Appearance › Wrap code blocks off: long lines scroll sideways instead. */
+.code-nowrap .md pre {
+  white-space: pre;
+  overflow-wrap: normal;
 }
 .md pre code {
   background: none;
@@ -425,4 +464,53 @@
   100% {
     left: 100%;
   }
+}
+
+/* ---------------------------------------------------------------- marks */
+
+/* Session state symbols (spec §11.1, components/marks.tsx). Shape carries the state, so motion is extra:
+   working spins its arc, background work turns a dotted ring slowly, waiting pulses. Reduced motion keeps
+   the shapes still. */
+@keyframes mark-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.animate-mark-spin {
+  animation: mark-spin 0.9s linear infinite;
+  transform-origin: center;
+}
+.animate-mark-orbit {
+  animation: mark-spin 3.2s linear infinite;
+  transform-origin: center;
+}
+@keyframes mark-pulse {
+  50% {
+    opacity: 0.6;
+  }
+}
+.animate-mark-pulse {
+  animation: mark-pulse 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-mark-spin,
+  .animate-mark-orbit,
+  .animate-mark-pulse {
+    animation: none;
+  }
+}
+
+/* Find in session (⌘F): every match in the rows in view, and the current one. A match that isn't on screen
+   as text (inside a tool input shown as JSON, say) outlines its row instead. */
+::highlight(bizzi-find) {
+  background-color: color-mix(in srgb, var(--warn) 30%, transparent);
+}
+::highlight(bizzi-find-current) {
+  background-color: var(--warn);
+  color: var(--background);
+}
+[data-find-current] {
+  outline: 2px solid var(--warn);
+  outline-offset: 2px;
+  border-radius: 8px;
 }

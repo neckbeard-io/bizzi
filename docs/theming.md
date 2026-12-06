@@ -47,11 +47,25 @@ bizzi's UI (`packages/ui/src/index.css`) has tokens Chorus doesn't: status color
 
 1. Rename bizzi's tokens to Chorus's names where they're the same idea (`bg` → `background`, `panel` → `card`, `fg` → `foreground`, `accent` → `primary`, …), so themes from Chorus and Terax drop in unchanged.
 2. Add bizzi-only optional tokens: `ok`, `warn`, `err`, `info`, `code`, `diffAdd`, `diffAddForeground`, `diffDel`, `diffDelForeground`, `diffHunk`, `primarySoft` (tinted primary fill), `primaryText` (accent-colored text: links, accent badges, selected labels), plus `stateWaiting`, `stateWorking`, `stateDone`, `stateFailed`, `stateIdle`.
-3. **Derive what a theme leaves out.** Status and diff colors come from the theme's ANSI palette (red, yellow, green, blue), which every theme with a terminal palette has. Failing that, they come from bizzi's defaults. State colors derive from the status colors (waiting = warn, failed = err, done = info, working = primary, idle = muted foreground). `primaryText` is the primary nudged toward the foreground until it reads at 4.5:1 on the page, the card, the sidebar and `primarySoft`; it equals the primary whenever the primary already passes. A primary can be a fine fill and still too faint as text on its own soft tint: Dracula's `#bd93f9` was 3.5:1 there.
+3. **Derive what a theme leaves out.** Status and diff colors come from the theme's ANSI palette (red, yellow, green, blue), which every theme with a terminal palette has. Failing that, they come from bizzi's defaults. State colors are **not** derived: a theme that doesn't set them gets bizzi's set. Deriving them from the status colors and the primary gave themes look-alike states for colorblind users (a pink primary as "working" next to a blue "done"). `primaryText` is the primary nudged toward the foreground until it reads at 4.5:1 on the page, the card, the sidebar and `primarySoft`; it equals the primary whenever the primary already passes. A primary can be a fine fill and still too faint as text on its own soft tint: Dracula's `#bd93f9` was 3.5:1 there.
 
 **Identity colors** (spec §11.1, built 2026-11-25) aren't theme tokens. `resolveTheme` derives `labels` for every theme from `DEFAULT_LABELS` (one set of eight inks per polarity), nudging each one toward the foreground until it reaches 3:1 on `sidebar`, `card` and `background`. They're written as `--label-<name>`. A theme file can't set them, so a theme can't make two machines look alike.
 
-**Color carries state** (spec §11.1), so state colors must stay readable and distinct in every theme: at least 3:1 against `sidebar` and `card`, and the five clearly distinguishable from each other. When a derived set fails, bizzi's defaults for those tokens are used instead.
+**Color carries state** (spec §11.1), alongside the state symbol's shape, so state colors must stay readable and distinct in every theme: at least 3:1 against `sidebar` and `card`, and the five clearly distinguishable from each other. When a theme's own state colors fail, bizzi's defaults for those tokens are used instead.
+
+bizzi's state colors are vivid and picked to stay apart under color blindness. After simulating full protanopia, deuteranopia and tritanopia (Machado 2009, `simulateCvd` in `color.ts`), every pair is still at least ΔE 18 apart; a test holds the defaults to that.
+
+| State | Dark | Light |
+|---|---|---|
+| waiting | `#ffcc00` amber | `#c27c00` |
+| working (and background) | `#3d8bff` electric blue | `#0a66ff` |
+| done, not yet seen | `#7dffd4` mint | `#0a7d3e` |
+| failed | `#ff3333` hot red | `#ee1144` |
+| idle | `#6c7488` slate | `#868c9c` |
+
+Text on a solid waiting fill (the "Needs you" pill, the `!` in the waiting triangle) is `--state-waiting-foreground`: black or white, whichever reads better on the resolved waiting color.
+
+**Agent colors** (the glyph tile of a session mark) work like identity colors: not theme tokens, one set per polarity in `DEFAULT_AGENT_COLORS`, nudged to 3:1 on `sidebar`, `card` and `background`, written as `--agent-<kind>`. The glyph carries the agent too, so no one has to rely on the hue.
 
 ## 4. Built-in themes
 
@@ -143,18 +157,25 @@ From Chorus's `validateTheme`, applied to built-ins in tests and to imports at l
 - **`panelStyle` later** (floating islands, a flush IDE grid, a minimal split). It's a layout system, not a palette, and it waits on the desktop layout settling.
 - Radii, gaps and heading font apply as soon as they're defined.
 
+## 7a. Fonts
+
+- **Two fonts, one user-wide choice.** The interface font and the code font (code blocks, inline code, diffs, `font-mono` text and terminals) are stored with the theme and density in `prefs.*` (`uiFont`, `codeFont`), so every device follows them. They aren't theme tokens: a theme can't change your font.
+- **Values.** A family name, or `system` for the platform font. Unset or `''` means bizzi's default, and the settings store the default as `''` so a later change of default reaches everyone who never picked one. The server accepts at most 80 letters, digits, spaces and `_ . - + &` (no quotes, so a value can't break out of the CSS declaration).
+- **Defaults.** Code: **JetBrains Mono** (OFL-1.1), shipped with the UI through `@fontsource-variable/jetbrains-mono`, so it works offline, on phones and in browsers that don't have it installed. Interface: the platform font (`system-ui` and friends).
+- **Any other name** is used where the device has it installed; the stack then falls through to the platform's own font. Settings › Appearance shows a sample line in the chosen font, so a missing font is visible right away.
+- **Wiring.** `src/lib/fonts.ts` builds the stacks and writes `--bizzi-font-mono` / `--bizzi-font-sans` on `:root`; Tailwind's `--font-mono` / `--font-sans` point at them. `public/theme-init.js` applies the cached stacks (`bizzi.fonts.paint`) before first paint. Terminals take the same code stack (it has no CSS-only keywords such as `ui-monospace`, which xterm's canvas `ctx.font` rejects) and re-measure their cells once the font has loaded and whenever it changes.
+
 ## 8. Terminal, editor and surfaces
 
 - **Terminal:** xterm.js gets the theme's terminal palette (background, foreground, cursor, selection and the 16 ANSI colors). When a theme has none, they're derived from its UI colors. This applies to terminal-mode sessions and login PTYs alike.
 - **Syntax highlighting:** `editorTheme` picks the highlight theme for code blocks and diffs, per variant.
 - **Phone:** the Capacitor status bar and the browser `theme-color` follow the theme's background.
 - **Desktop title bar.** The native title bar follows the OS appearance, so a dark theme used to get a gray strip on top. bizzi hides it and paints its own strip, the title bar's height, at the top of each column: `sidebar` over the sidebar and `card` over the main column, so it runs into the page header below. The strip drags the window (`app-drag`); dialogs, menus and the sidebar resize handle opt out (`no-drag`). The connect and connecting screens get a transparent strip, so the window can be dragged before there's a connection. Code: `apps/desktop/src/shared/chrome.ts`, `TitleBarStrip` in `packages/ui/src/components/layout.tsx`.
-  - **macOS:** `titleBarStyle: 'hidden'` (28 px). The traffic lights keep their standard place, over the sidebar strip's left end.
+  - **macOS:** `titleBarStyle: 'hidden'` with no strip: the traffic lights move into the app's 56 px top row (`trafficLightPosition` centers them in it): the sidebar header, which sits beside the page header at the same height, so there's no empty band above them. The sidebar header leaves 96 px free at its left end for them, before the logo (macOS 26's buttons are wider than earlier ones); without the sidebar (narrow window) the page header does. Both rows drag the window, while the controls inside them stay clickable (`no-drag`). In full screen, where macOS hides the lights, main sends `bizzi:fullscreen` and the UI drops the gap (`useInsetTitleBar`). The connect and connecting screens keep a transparent drag strip of the row's height.
   - **Windows and Linux:** `titleBarStyle: 'hidden'` with `titleBarOverlay` (32 px), so the OS still draws the window controls, at the main strip's right end. Their color (`card`) and symbol color (`foreground`) follow the theme live via `win.setTitleBarOverlay()`.
   - **Wiring:** `applyTheme` calls `window.bizzi.setChrome({ background, card, sidebar, foreground, dark })`, flattened to `#rrggbb`. Main accepts it only from the app's own frame and only as four `#rrggbb` colors and a boolean. It sets the overlay and `win.setBackgroundColor()` (no white flash on resize or reload), and saves the colors in `chrome.json` in the profile, so the next launch's first frame already matches.
   - **Not `nativeTheme.themeSource`:** forcing it to the theme's light/dark would also force `prefers-color-scheme` in the page, and the UI's `system` mode reads that, so the mode could never follow the OS again. Native menus and context menus follow the OS appearance.
   - **Opt out:** `BIZZI_NATIVE_TITLEBAR=1` keeps the native title bar (no strip).
-  - **Known gap:** in macOS full screen the traffic lights hide, but the 28 px strip stays.
   - **Browsers and phones:** nothing extra. The browser `theme-color` and the Capacitor status bar already follow the background.
 - **Later, desktop only:** Chorus's background image layer. It pauses during window resize and while hidden, which keeps it within the performance guardrails (tech-choices D0b).
 

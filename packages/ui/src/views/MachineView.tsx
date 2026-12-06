@@ -13,12 +13,14 @@ import { PresenceDot } from '../components/MachineSwitcher.tsx';
 import { Page, PageHeader, SectionTitle } from '../components/layout.tsx';
 import { Badge, Button, Card, CopyButton, Empty, ErrorText, Field, Input, Spinner, Textarea, cx } from '../components/ui.tsx';
 import { WidgetRow } from '../components/Widget.tsx';
-import { machinePresence } from '../lib/format.ts';
+import { keepAwakeSummary, machineKind, machinePresence } from '../lib/format.ts';
 import { parseTags } from '../lib/knowledge.ts';
 import { LABEL_COLOR_NAME } from '../lib/labels.ts';
 import { agentActions, hasUpdate } from '../lib/provision.ts';
 import { AGENT_LABEL, BILLING_HINT, BILLING_LABEL, RESTART_POLICY_LABEL, UPDATE_POLICY_LABEL, pendingUpdatesLabel } from '../lib/states.ts';
+import { KeepAwakePanel } from './settings/KeepAwakePanel.tsx';
 import { OrchestrationPanel } from './settings/OrchestrationPanel.tsx';
+import { PermissionsPanel } from './settings/PermissionsPanel.tsx';
 import { JobProgress } from './provision/JobProgress.tsx';
 import { PlanModal } from './provision/PlanModal.tsx';
 import { SecretsPanel } from './provision/SecretsPanel.tsx';
@@ -65,7 +67,7 @@ export function MachineView(props: { machineId?: string }): ReactNode {
         <PageHeader
           title={name}
           style={stripeStyle(machine?.color)}
-          subtitle={machine ? `${machine.hostname} · bizzi ${machine.bizziVersion}${serverVersion && !hub ? ` · server ${serverVersion}` : ''}` : undefined}
+          subtitle={machine ? `${machine.hostname} · bizzi ${machine.bizziVersion}${serverVersion && !hub && serverVersion !== machine.bizziVersion ? ` · core ${serverVersion}` : ''}` : undefined}
           back={() => navigate({ name: 'machines' })}
           actions={
             <>
@@ -88,6 +90,7 @@ export function MachineView(props: { machineId?: string }): ReactNode {
       <MachineWorkspaces machineId={machineId} online={online} />
 
       <SectionTitle>Agents</SectionTitle>
+      {machine?.container ? <ContainerHint name={name} /> : null}
       <ErrorText error={refresh.error ?? (online ? loadError : null)} className="mb-2" />
       {agents === null ? (
         online ? (
@@ -110,6 +113,20 @@ export function MachineView(props: { machineId?: string }): ReactNode {
       )}
 
       <SecretsPanel machineId={machineId} online={online} preset={secretFor} onPresetUsed={clearSecretFor} />
+
+      {machine ? (
+        <>
+          <SectionTitle>Machine settings · keep awake</SectionTitle>
+          <KeepAwakePanel machine={machine} online={online} />
+        </>
+      ) : null}
+
+      {machine?.os === 'darwin' ? (
+        <>
+          <SectionTitle>Machine settings · macOS permissions</SectionTitle>
+          <PermissionsPanel machine={machine} online={online} />
+        </>
+      ) : null}
 
       <SectionTitle>Machine settings · agent-to-agent</SectionTitle>
       <OrchestrationPanel machineId={machineId} online={online} />
@@ -212,6 +229,8 @@ function Fact(props: { label: string; children: ReactNode }): ReactNode {
 
 function MachineCard(props: { machine: MachineInfo; online: boolean }): ReactNode {
   const m = props.machine;
+  const awake = m.online && m.keepAwake?.active ? keepAwakeSummary(m.keepAwake) : undefined;
+  const kind = machineKind(m);
   return (
     <Card className="p-4">
       <div className="mb-3 flex items-center gap-2">
@@ -225,16 +244,42 @@ function MachineCard(props: { machine: MachineInfo; online: boolean }): ReactNod
       </div>
       <div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
         <Fact label="Host">{m.hostname}</Fact>
+        <Fact label="Runs as">{kind ? <span title={kind.hint}>{kind.label}</span> : 'unknown'}</Fact>
         <Fact label="Platform">
           {m.os} / {m.arch}
         </Fact>
-        <Fact label="Display">{m.headful ? 'headful (GUI)' : 'headless'}</Fact>
-        <Fact label="Power">{m.alwaysOn ? 'always on' : 'may sleep'}</Fact>
-        <Fact label="Roles">{m.roles.join(', ')}</Fact>
+        <Fact label="Display">{m.headful ? 'GUI' : 'no GUI'}</Fact>
+        <Fact label="Power">
+          {awake ? (
+            <span className="inline-flex items-center gap-1" title={`${awake}. Change it under Machine settings · keep awake.`}>
+              <Icon name="sun" size={12} className="text-warn" />
+              kept awake
+            </span>
+          ) : m.alwaysOn ? (
+            'always on'
+          ) : (
+            'may sleep'
+          )}
+        </Fact>
+        {m.roles.includes('hub') ? <Fact label="Hub">this machine is the hub</Fact> : null}
         <Fact label="Version">{m.bizziVersion}</Fact>
       </div>
       <MachinePurpose machine={m} online={props.online} />
     </Card>
+  );
+}
+
+/** Agents on a container machine live in the container, so the host's installs don't count. */
+function ContainerHint(props: { name: string }): ReactNode {
+  return (
+    <p className="mb-3 flex items-start gap-2 rounded-lg border border-border bg-panel px-3 py-2 text-sm text-muted">
+      <Icon name="machine" size={14} className="mt-0.5 shrink-0" />
+      <span>
+        {props.name} runs bizzi inside a container. Agents are found, installed and signed in there, in the container's own home folder,
+        so tools installed on the host don't show up here. Install and sign in from these cards even if the host already has them. For agents
+        that should work on the host itself (its Docker, logs and files), add a host install there too: <code className="font-mono text-xs">install.sh --node</code>.
+      </span>
+    </p>
   );
 }
 

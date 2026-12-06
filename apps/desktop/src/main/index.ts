@@ -2,7 +2,8 @@
 // `bizzi://` deep links, and the core supervisor (which runs the core as a separate process).
 // No product logic lives here; the renderer talks to the core directly over WebSocket.
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
   app,
@@ -11,22 +12,27 @@ import {
   ipcMain,
   Menu,
   powerMonitor,
+  screen,
   session,
   shell,
   systemPreferences,
   Tray,
 } from 'electron';
-import type { LogLevel, ServeReady } from '@bizzi/protocol';
+import type { LogLevel } from '@bizzi/protocol';
 import { createLogger, fileSink, stderrSink } from '../core/log.ts';
+import { ensureCoreCopy, pruneCoreCopies, readCoreId } from '../core/copy.ts';
 import { CoreManager, type CoreStatus } from '../core/manager.ts';
 import { coreNodeArgs, resolveCoreEntry, resolveCoreRuntime, resolveDataDir, testBuildFor } from '../core/runtime.ts';
 import { DEFAULT_CHROME, overlayFor, parseChrome, titleBarFor, windowChromeOptions, type ChromeColors } from '../shared/chrome.ts';
-import { IPC_BOOTSTRAP, IPC_CHROME, IPC_NAVIGATE, isMenuRoute, type Bootstrap } from '../shared/ipc.ts';
+import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_CONNECTION, IPC_FULLSCREEN, IPC_HUB_ALLOW, IPC_HUB_FORGET, IPC_LOG, IPC_NAVIGATE, connectionChanged, isMenuCommand, isMenuRoute, parseUiLog, uiLogLimiter, type BizziConnection, type Bootstrap, type MenuCommand } from '../shared/ipc.ts';
+import { initialBounds, parseWindowState, type WindowState } from '../shared/window-state.ts';
 import { IPC_UPDATE_ACTION, IPC_UPDATE_STATE, parseUpdateAction } from '../shared/update.ts';
 import { filePrefs, UpdateController } from '../update/controller.ts';
 import { detectInstall, installUpdate, relaunchEnv } from '../update/install.ts';
+import { hubConnectSources, hubOrigin, parseHubOrigins, withHub } from '../shared/hubs.ts';
 import { buildCsp } from './csp.ts';
 import { appMenu } from './menu.ts';
+import { presenceFor, smokeOptions, smokePassed, withRoute, type CheckResult, type SmokeOptions } from './presence.ts';
 import { trayIcon } from './tray.ts';
 import { APP_ORIGIN, handleAppProtocol, registerAppScheme, resolveUiSource, uiEntryUrl } from './ui.ts';
 
@@ -37,14 +43,31 @@ const env = process.env;
 
 // A build run from a bizzi checkout keeps apart from the installed app (runtime.ts, TestBuild).
 const testBuild = testBuildFor(app.getAppPath(), env);
+// Headless runs (smoke checks) and background runs stay off your screen and never take focus (presence.ts).
+const presence = presenceFor(env);
+const headless = presence === 'headless';
+const smoke = smokeOptions(env);
+/**
+ * A headless run gets a throwaway Electron profile, so it never meets the single-instance lock of a
+ * test build that's open (which would bring that one's window forward) or of another headless run.
+ * `npm run dev` hands it one (BIZZI_USER_DATA_DIR) and removes it after exit; otherwise we make it.
+ */
+const scratchUserData = headless && !env['BIZZI_USER_DATA_DIR'] ? mkdtempSync(join(tmpdir(), 'bizzi-headless-')) : null;
 if (env['BIZZI_USER_DATA_DIR']) app.setPath('userData', env['BIZZI_USER_DATA_DIR']);
+else if (scratchUserData) app.setPath('userData', scratchUserData);
 else if (testBuild) app.setPath('userData', testBuild.userDataDir);
+// Before launch finishes, so macOS never makes the app active or gives it a Dock icon.
+if (isMac && presence !== 'foreground') app.setActivationPolicy(headless ? 'prohibited' : 'accessory');
+// Chromium still writes to the profile while it shuts down, so it goes only at the very end.
+if (scratchUserData) process.on('exit', () => rmSync(scratchUserData, { recursive: true, force: true }));
+/** Set when a smoke check fails: the process exits with it. */
+let exitCode = 0;
 const appName = testBuild ? 'bizzi (test build)' : 'bizzi';
 
 const appDir = app.getAppPath();
 /** The bee icons (scripts/icons.ts); inside app.asar when packaged. */
 const assetsDir = join(appDir, 'assets');
-const appIcon = join(assetsDir, 'icon.png');
+const appIcon = join(assetsDir, testBuild ? 'icon-test.png' : 'icon.png');
 const dataDir = resolveDataDir(env, testBuild);
 const logFile = join(dataDir, 'logs', 'core.log');
 // Desktop log lines go to our stderr and into the core's log file (its stderr channel).
@@ -52,34 +75,56 @@ const log = createLogger([stderrSink, fileSink(logFile)], { proc: 'desktop' }, (
 
 const ui = resolveUiSource(env, app.isPackaged, process.resourcesPath, appDir);
 const uiOrigin = ui.kind === 'dev' ? new URL(ui.url).origin : APP_ORIGIN;
-const csp = buildCsp(ui.kind === 'dev' ? { devOrigin: uiOrigin } : {});
+/** Hubs the user paired with (by origin): the only sites besides the local core the window may connect to. */
+const hubsFile = join(app.getPath('userData'), 'hubs.json');
+let hubOrigins: string[] = loadHubOrigins();
+const csp = (): string => buildCsp({ ...(ui.kind === 'dev' ? { devOrigin: uiOrigin } : {}), connect: hubConnectSources(hubOrigins) });
 
 const titleBar = titleBarFor(process.platform, env);
 /** The theme's last chrome colors, kept so the next launch's first frame already matches. */
 const chromeFile = join(app.getPath('userData'), 'chrome.json');
 let chrome: ChromeColors = loadChrome();
+/** The main window's last size, position and maximized/full-screen state, restored on the next launch. */
+const windowStateFile = join(app.getPath('userData'), 'window.json');
+let windowStateTimer: NodeJS.Timeout | null = null;
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
 let stopped = false;
-/** The connection the current page was loaded with; a different one triggers a reload. */
-let loadedConn: ServeReady | null = null;
+/** Set by "Quit and Stop Sessions": stop the core on quit instead of leaving it running. */
+let stopCoreOnQuit = false;
+/**
+ * The packaged core's id (core/copy.ts). With one, the core runs from its own copy and outlives the
+ * app; without (dev runs, BIZZI_CORE_ENTRY, older bundles) quitting stops it as before.
+ */
+const bundledCoreId = app.isPackaged && !env['BIZZI_CORE_ENTRY'] ? readCoreId(process.resourcesPath) : null;
+/**
+ * The connection the current page was last given (at bootstrap or over `IPC_CONNECTION`); a different
+ * one is sent to it. Undefined while a load is under way and the page hasn't asked yet: it will pick
+ * up the current one.
+ */
+let loadedConn: BizziConnection | null | undefined;
+/** Smoke runs: the page changed (it moved onto a new core connection); wait for it to settle again. */
+let smokeSettle: (() => void) | null = null;
 
 const manager = new CoreManager({
   dataDir,
   logFile,
   logger: log,
+  coreId: bundledCoreId,
   resolveLaunch: async () => {
+    // Run the core from its copy, so replacing the app later doesn't pull files from under it.
+    const resourcesPath = bundledCoreId ? await ensureCoreCopy(process.resourcesPath, dataDir, bundledCoreId) : process.resourcesPath;
     const runtime = await resolveCoreRuntime({
       env,
       platform: process.platform,
       isPackaged: app.isPackaged,
-      resourcesPath: process.resourcesPath,
+      resourcesPath,
       execPath: process.execPath,
       electronNodeVersion: process.versions.node,
     });
-    const entry = resolveCoreEntry({ env, isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appDir });
+    const entry = resolveCoreEntry({ env, isPackaged: app.isPackaged, resourcesPath, appDir });
     if (!existsSync(entry)) throw new Error(`core entry not found: ${entry}`);
     log.log('info', 'core runtime', { kind: runtime.kind, command: runtime.command, nodeVersion: runtime.nodeVersion, entry });
     // A test build's core gets its data dir, secrets and widgets apart from the installed app's.
@@ -154,15 +199,20 @@ function setup(): void {
     e.preventDefault();
     if (quitting) return;
     quitting = true;
-    log.log('info', 'quitting');
+    saveWindowState();
+    // The core keeps running (and its sessions with it) unless it runs from inside the bundle or
+    // the user chose to stop it; the next launch re-adopts it.
+    const keepCore = bundledCoreId !== null && !stopCoreOnQuit;
+    log.log('info', 'quitting', { keepCore });
     updates.stop();
-    manager
-      .stop()
+    (keepCore ? manager.detach() : manager.stop())
       .catch((err: unknown) => log.log('error', 'core stop failed', { error: String(err) }))
       .finally(() => {
         stopped = true;
         tray?.destroy();
-        app.quit();
+        // Next tick: detach() settles within the same turn as this before-quit, and Electron drops
+        // an app.quit() made while it is still unwinding the quit this handler just cancelled.
+        setImmediate(() => (exitCode ? app.exit(exitCode) : app.quit()));
       });
   });
   app.on('window-all-closed', () => {
@@ -181,6 +231,7 @@ async function onReady(): Promise<void> {
     packaged: app.isPackaged,
     dataDir,
     ui: ui.kind === 'dev' ? ui.url : ui.dir,
+    ...(presence !== 'foreground' ? { presence } : {}),
   });
 
   const ses = session.defaultSession;
@@ -188,7 +239,7 @@ async function onReady(): Promise<void> {
   ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission));
   ses.webRequest.onHeadersReceived((details, cb) => {
     if (details.resourceType !== 'mainFrame' && details.resourceType !== 'subFrame') return cb({});
-    cb({ responseHeaders: { ...details.responseHeaders, 'Content-Security-Policy': [csp] } });
+    cb({ responseHeaders: { ...details.responseHeaders, 'Content-Security-Policy': [csp()] } });
   });
   if (ui.kind === 'dir') handleAppProtocol(ui.dir, csp);
 
@@ -196,6 +247,18 @@ async function onReady(): Promise<void> {
     if (win === null || e.sender !== win.webContents || originOf(e.senderFrame?.url ?? '') !== uiOrigin) return;
     const c = parseChrome(raw);
     if (c) applyChrome(c);
+  });
+  // The page's own log lines (connection, sessions shown in the sidebar), into core.log as proc "ui".
+  const uiLog = log.child({ proc: 'ui' });
+  const uiLimit = uiLogLimiter();
+  ipcMain.on(IPC_LOG, (e, raw: unknown) => {
+    if (!trustedSender(e)) return;
+    const entry = parseUiLog(raw);
+    if (!entry) return;
+    const verdict = uiLimit();
+    if (typeof verdict === 'object') uiLog.log('warn', 'ui log lines dropped', verdict);
+    if (verdict === 'drop') return;
+    uiLog.log(entry.level, entry.msg, entry.fields);
   });
   ipcMain.on(IPC_BOOTSTRAP, (e) => {
     const trusted = win !== null && e.sender === win.webContents && originOf(e.senderFrame?.url ?? '') === uiOrigin;
@@ -213,6 +276,25 @@ async function onReady(): Promise<void> {
     return updates.state;
   });
 
+  ipcMain.handle(IPC_HUB_ALLOW, (e, raw: unknown) => {
+    if (!trustedSender(e)) return null;
+    const origin = hubOrigin(raw);
+    if (!origin) return null;
+    if (hubOrigins.includes(origin)) return 'allowed';
+    hubOrigins = withHub(hubOrigins, origin);
+    saveHubOrigins();
+    log.log('info', 'hub allowed in the window CSP', { origin });
+    return 'reload';
+  });
+  ipcMain.handle(IPC_HUB_FORGET, (e, raw: unknown) => {
+    if (!trustedSender(e)) return;
+    const origin = hubOrigin(raw);
+    if (!origin || !hubOrigins.includes(origin)) return;
+    hubOrigins = hubOrigins.filter((o) => o !== origin);
+    saveHubOrigins();
+    log.log('info', 'hub removed from the window CSP', { origin });
+  });
+
   powerMonitor.on('suspend', () => log.log('info', 'system suspend', { component: 'power' }));
   powerMonitor.on('resume', () => log.log('info', 'system resume', { component: 'power' }));
 
@@ -224,11 +306,13 @@ async function onReady(): Promise<void> {
     ...(isMac ? {} : { iconPath: appIcon }),
   });
   // Packaged builds carry the icon in the bundle; in dev the Dock would show Electron's.
-  if (isMac && !app.isPackaged) app.dock?.setIcon(appIcon);
+  // A packaged test build would otherwise pass for the installed app.
+  if (isMac && !headless && (!app.isPackaged || testBuild)) app.dock?.setIcon(appIcon);
   Menu.setApplicationMenu(
     Menu.buildFromTemplate(
       appMenu(process.platform, {
         navigate: (hash) => openRoute(hash),
+        command: (name) => runCommand(name),
         back: () => win?.webContents.navigationHistory.goBack(),
         forward: () => win?.webContents.navigationHistory.goForward(),
         showCoreLog: () => shell.showItemInFolder(logFile),
@@ -237,21 +321,35 @@ async function onReady(): Promise<void> {
       }),
     ),
   );
-  tray = new Tray(trayIcon(process.platform, assetsDir));
-  tray.setToolTip(appName);
-  if (!isMac) tray.on('click', () => showWindow());
-  updateTray(manager.status);
+  if (!headless) {
+    tray = new Tray(trayIcon(process.platform, assetsDir, testBuild !== null));
+    tray.setToolTip(appName);
+    // The macOS menu bar icon is a monochrome template, so a test build says so in text.
+    if (isMac && testBuild) tray.setTitle('test');
+    if (!isMac) tray.on('click', () => showWindow());
+    updateTray(manager.status);
+  }
 
+  // The window comes up right away and shows "starting" until the core is there (replacing an
+  // out-of-date core takes a moment); then it moves onto the connection in place (onCoreStatus).
+  createWindow();
+  if (updateTarget.method !== 'unsupported') updates.start();
   const conn = await manager.start();
-  if (!conn) {
+  if (bundledCoreId) {
+    try {
+      const removed = pruneCoreCopies(dataDir, [bundledCoreId, manager.runningCoreId]);
+      if (removed.length) log.log('info', 'removed old core copies', { removed });
+    } catch (err) {
+      log.log('warn', 'could not prune old core copies', { error: String(err) });
+    }
+  }
+  if (!conn && !quitting && !headless) {
     void dialog.showMessageBox({
       type: 'warning',
       message: 'bizzi could not start its core',
       detail: `${manager.status.lastError ?? 'unknown error'}\n\nRetrying in the background. Log: ${logFile}`,
     });
   }
-  createWindow();
-  if (updateTarget.method !== 'unsupported') updates.start();
 }
 
 /** Menu / tray: open Settings › Updates and check now. */
@@ -265,9 +363,18 @@ function trustedSender(e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): 
 }
 
 function bootstrap(): Bootstrap {
-  const c = manager.status.connection;
-  loadedConn = c;
-  return { connection: c ? { url: c.url, token: c.token } : null, appVersion: app.getVersion(), accentColor: accentColor(), titleBar };
+  const status = manager.status;
+  const c = status.connection;
+  loadedConn = c ? { url: c.url, token: c.token } : null;
+  return {
+    connection: loadedConn,
+    // No connection yet but one is on its way: the UI waits instead of offering to configure one.
+    coreStarting: !c && status.state !== 'stopping' && status.state !== 'stopped',
+    appVersion: app.getVersion(),
+    accentColor: accentColor(),
+    titleBar,
+    fullScreen: win !== null && !win.isDestroyed() && win.isFullScreen(),
+  };
 }
 
 function loadChrome(): ChromeColors {
@@ -306,18 +413,75 @@ function accentColor(): string | null {
 function onCoreStatus(status: CoreStatus): void {
   updateTray(status);
   const c = status.connection;
-  if (!c || !win || quitting) return;
-  if (loadedConn && loadedConn.url === c.url && loadedConn.token === c.token) return;
-  log.log('info', 'core connection changed; reloading window', { url: c.url });
-  win.webContents.reload();
+  const next = c ? { url: c.url, token: c.token } : null;
+  if (!win || win.isDestroyed() || quitting) return;
+  if (loadedConn === undefined) return; // still loading; the page bootstraps with this connection
+  if (!connectionChanged(loadedConn, next)) return;
+  // The page moves onto the new core in place (a reconnect keeps everything on screen); reloading it
+  // would redraw the whole window from scratch on every core restart.
+  log.log('info', 'core connection changed; telling the window', { url: next.url });
+  loadedConn = next;
+  win.webContents.send(IPC_CONNECTION, next);
+  smokeSettle?.();
+}
+
+function loadHubOrigins(): string[] {
+  try {
+    return parseHubOrigins(JSON.parse(readFileSync(hubsFile, 'utf8')));
+  } catch {
+    return [];
+  }
+}
+
+function saveHubOrigins(): void {
+  try {
+    writeFileSync(hubsFile, JSON.stringify({ hubs: hubOrigins }));
+  } catch (err) {
+    log.log('warn', 'could not save hubs', { error: String(err) });
+  }
+}
+
+function loadWindowState(): WindowState | null {
+  try {
+    return parseWindowState(JSON.parse(readFileSync(windowStateFile, 'utf8')));
+  } catch {
+    return null;
+  }
+}
+
+function saveWindowState(): void {
+  if (windowStateTimer) clearTimeout(windowStateTimer);
+  windowStateTimer = null;
+  if (!win || win.isDestroyed() || headless) return;
+  const state: WindowState = { bounds: win.getNormalBounds(), maximized: win.isMaximized(), fullScreen: win.isFullScreen() };
+  try {
+    writeFileSync(windowStateFile, JSON.stringify(state));
+  } catch (err) {
+    log.log('warn', 'could not save window state', { error: String(err) });
+  }
+}
+
+/** Moves and resizes fire continuously while dragging; write once things settle. */
+function saveWindowStateSoon(): void {
+  if (windowStateTimer) clearTimeout(windowStateTimer);
+  windowStateTimer = setTimeout(saveWindowState, 500);
 }
 
 function createWindow(): void {
+  // One main window: a second one (say, the Dock clicked while the core starts) would be refused
+  // its bootstrap and show the connect screen.
+  if (win && !win.isDestroyed()) {
+    showWindow();
+    return;
+  }
+  const saved = headless ? null : loadWindowState();
+  const primary = screen.getPrimaryDisplay();
+  const workAreas = [primary, ...screen.getAllDisplays().filter((d) => d.id !== primary.id)].map((d) => d.workArea);
+  const min = { width: 720, height: 480 };
   win = new BrowserWindow({
-    width: 1280,
-    height: 820,
-    minWidth: 720,
-    minHeight: 480,
+    ...initialBounds(saved, workAreas, smoke?.size ?? { width: 1280, height: 820 }, min),
+    minWidth: min.width,
+    minHeight: min.height,
     show: false,
     title: appName,
     ...(isMac ? {} : { icon: appIcon }),
@@ -331,10 +495,36 @@ function createWindow(): void {
       webSecurity: true,
       allowRunningInsecureContent: false,
       spellcheck: false,
+      // Headless: the page renders in memory and never reaches the screen; capturePage still works.
+      offscreen: headless,
+      // A smoke check screenshots a window that may sit behind other apps; keep it painting.
+      ...(smoke ? { backgroundThrottling: false } : {}),
     },
   });
-  win.once('ready-to-show', () => win?.show());
+  win.once('ready-to-show', () => {
+    if (!win || headless) return;
+    // A test build or a background run opens behind whatever you're working in rather than taking
+    // focus; the Dock or the tray brings it forward.
+    const behind = testBuild !== null || presence === 'background';
+    if (behind) win.showInactive();
+    if (saved?.maximized) win.maximize();
+    if (!behind) win.show();
+    if (saved?.fullScreen) win.setFullScreen(true);
+  });
+  win.on('resize', saveWindowStateSoon);
+  win.on('move', saveWindowStateSoon);
+  win.on('maximize', saveWindowStateSoon);
+  win.on('unmaximize', saveWindowStateSoon);
+  win.on('enter-full-screen', () => {
+    saveWindowStateSoon();
+    win?.webContents.send(IPC_FULLSCREEN, true);
+  });
+  win.on('leave-full-screen', () => {
+    saveWindowStateSoon();
+    win?.webContents.send(IPC_FULLSCREEN, false);
+  });
   win.on('close', (e) => {
+    saveWindowState();
     // macOS: closing the window keeps bizzi in the menu bar; Quit exits.
     if (isMac && !quitting) {
       e.preventDefault();
@@ -345,12 +535,14 @@ function createWindow(): void {
   win.on('closed', () => {
     win = null;
   });
-  if (env['BIZZI_SMOKE_MS']) smokeTest(win, Number(env['BIZZI_SMOKE_MS']));
-  void win.loadURL(uiEntryUrl(ui));
+  if (smoke) smokeTest(win, smoke);
+  loadedConn = undefined;
+  void win.loadURL(withRoute(uiEntryUrl(ui), smoke?.route ?? null));
 }
 
 function showWindow(): void {
-  if (!app.isReady()) return;
+  // Headless runs never come on screen, whatever asks (a second launch, a deep link, the Dock).
+  if (!app.isReady() || headless) return;
   if (!win) createWindow();
   else {
     if (win.isMinimized()) win.restore();
@@ -370,6 +562,15 @@ function openRoute(hash: string): void {
   else wc.send(IPC_NAVIGATE, hash);
 }
 
+function runCommand(name: MenuCommand): void {
+  if (!isMenuCommand(name)) return;
+  showWindow();
+  const wc = win?.webContents;
+  if (!wc) return;
+  if (wc.isLoading()) wc.once('did-finish-load', () => wc.send(IPC_COMMAND, name));
+  else wc.send(IPC_COMMAND, name);
+}
+
 function updateTray(status: CoreStatus): void {
   if (!tray) return;
   tray.setContextMenu(
@@ -381,6 +582,18 @@ function updateTray(status: CoreStatus): void {
       { label: 'Check for Updates…', click: () => checkForUpdates() },
       { type: 'separator' },
       { label: 'Quit bizzi', accelerator: isMac ? 'Command+Q' : undefined, click: () => app.quit() },
+      ...(bundledCoreId && status.owned
+        ? [
+            {
+              label: 'Quit and Stop Sessions',
+              toolTip: 'Quit and stop the core too; running agents stop. Plain Quit leaves them running.',
+              click: () => {
+                stopCoreOnQuit = true;
+                app.quit();
+              },
+            },
+          ]
+        : []),
     ]),
   );
 }
@@ -437,24 +650,78 @@ function originOf(url: string): string {
   }
 }
 
-/** Dev check (BIZZI_SMOKE_MS=n): log what the page sees, save a screenshot, then quit. */
-function smokeTest(w: BrowserWindow, delayMs: number): void {
-  w.webContents.on('console-message', (e) => log.log('info', 'renderer console', { level: e.level, message: e.message }));
-  w.webContents.once('did-finish-load', () => {
-    setTimeout(async () => {
-      try {
-        const seen: unknown = await w.webContents.executeJavaScript(
-          `JSON.stringify({ url: location.href, bizzi: window.bizzi && { ...window.bizzi, connection: window.bizzi.connection && { url: window.bizzi.connection.url, token: window.bizzi.connection.token ? '<redacted>' : '' } }, keys: window.bizzi ? Object.keys(window.bizzi) : null, hasRequire: typeof require !== 'undefined', hasProcess: typeof process !== 'undefined', text: document.body.innerText.slice(0, 400) })`,
-        );
-        log.log('info', 'smoke: page state', { seen: JSON.parse(String(seen)) });
-        const png = await w.webContents.capturePage();
-        const { writeFile } = await import('node:fs/promises');
-        await writeFile(join(dataDir, 'smoke.png'), png.toPNG());
-        log.log('info', 'smoke: screenshot saved', { file: join(dataDir, 'smoke.png') });
-      } catch (err) {
-        log.log('error', 'smoke: failed', { error: String(err) });
-      }
-      app.quit();
-    }, delayMs);
+/**
+ * Smoke check (BIZZI_SMOKE_MS=n, presence.ts): once the page has settled n ms after its last load
+ * or core connection change, run the BIZZI_SMOKE_EVAL check, save smoke.png and
+ * smoke.json, then quit, with exit code 1 when the check failed.
+ */
+function smokeTest(w: BrowserWindow, o: SmokeOptions): void {
+  const consoleErrors: string[] = [];
+  w.webContents.on('console-message', (e) => {
+    log.log('info', 'renderer console', { level: e.level, message: e.message });
+    if (e.level === 'error' && consoleErrors.length < 50) consoleErrors.push(e.message);
   });
+  const outDir = o.outDir ?? dataDir;
+  let timer: NodeJS.Timeout | null = null;
+  let loaded = false;
+  const settle = (): void => {
+    if (!loaded) return; // the first load starts the clock
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => void run(), o.delayMs);
+  };
+  smokeSettle = settle;
+  w.webContents.on('did-finish-load', () => {
+    loaded = true;
+    settle();
+  });
+  const run = async (): Promise<void> => {
+    let page: unknown = null;
+    let check: CheckResult | null = null;
+    let screenshot = false;
+    try {
+      mkdirSync(outDir, { recursive: true });
+      const seen: unknown = await w.webContents.executeJavaScript(
+          `JSON.stringify({ url: location.href, bizzi: window.bizzi && { ...window.bizzi, connection: window.bizzi.connection && { url: window.bizzi.connection.url, token: window.bizzi.connection.token ? '<redacted>' : '' } }, keys: window.bizzi ? Object.keys(window.bizzi) : null, hasRequire: typeof require !== 'undefined', hasProcess: typeof process !== 'undefined', text: document.body.innerText.slice(0, 2000) })`,
+      );
+      page = JSON.parse(String(seen));
+      log.log('info', 'smoke: page state', { seen: page });
+      if (o.check) {
+        try {
+          const out: unknown = await w.webContents.executeJavaScript(`(async () => JSON.stringify((await (${o.check})) ?? null))()`);
+          check = { value: JSON.parse(String(out)) };
+        } catch (err) {
+          check = { error: String(err) };
+        }
+        log.log('info', 'smoke: check', { check });
+      }
+      const png = await w.webContents.capturePage();
+      if (!png.isEmpty()) {
+        writeFileSync(join(outDir, 'smoke.png'), png.toPNG());
+        screenshot = true;
+        log.log('info', 'smoke: screenshot saved', { file: join(outDir, 'smoke.png') });
+      } else log.log('error', 'smoke: screenshot was empty');
+    } catch (err) {
+      log.log('error', 'smoke: failed', { error: String(err) });
+    }
+    const ok = smokePassed({ screenshot, check });
+    const status = manager.status;
+    const report = {
+      ok,
+      presence,
+      route: o.route,
+      page,
+      check,
+      consoleErrors,
+      core: { state: status.state, lastError: status.lastError ?? null },
+      screenshot: screenshot ? join(outDir, 'smoke.png') : null,
+    };
+    try {
+      writeFileSync(join(outDir, 'smoke.json'), JSON.stringify(report, null, 2) + '\n');
+    } catch (err) {
+      log.log('error', 'smoke: could not write smoke.json', { error: String(err) });
+    }
+    log.log(ok ? 'info' : 'error', ok ? 'smoke: passed' : 'smoke: failed', { report: join(outDir, 'smoke.json') });
+    if (!ok) exitCode = 1;
+    app.quit();
+  };
 }

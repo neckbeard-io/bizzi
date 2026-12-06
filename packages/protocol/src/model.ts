@@ -1,5 +1,7 @@
 // Domain objects exchanged over the protocol. Hierarchy: Machine > Workspace > Session.
 
+import type { ToolKind } from './events.ts';
+
 // 'api': plain model API chat without tools (spec §6.5 item 1, @bizzi/adapter-api).
 export type AgentKind = 'claude' | 'codex' | 'opencode' | 'agy' | 'shell' | 'api';
 export const AGENT_KINDS: readonly AgentKind[] = ['claude', 'codex', 'opencode', 'agy', 'shell', 'api'];
@@ -18,6 +20,24 @@ export type SessionStatus =
 
 export type MachineRole = 'node' | 'hub';
 
+/**
+ * How bizzi runs on a machine (topology.md §0): `desktop`, the bizzi app (agents run as you, with a window);
+ * `host`, a headless install on the machine as your user (`install.sh --node`, `bizzi serve`); `container`,
+ * the node image, sandboxed from the host.
+ */
+export type MachineInstall = 'desktop' | 'host' | 'container';
+
+/** This machine's link to a hub (`hub.status`, `hub.join`): which hub, its id there, and the link's state now. */
+export interface NodeHubLink {
+  /** The hub's base URL, e.g. `https://bizzi.example.com`. */
+  hubUrl: string;
+  /** This machine's id on the hub (its paired machine entry). */
+  deviceId: string;
+  /** `off`: paired, but not linked (e.g. the credential belongs to another machine; see `error`). */
+  state: 'connecting' | 'connected' | 'disconnected' | 'off';
+  error?: string;
+}
+
 export interface MachineInfo {
   id: string;
   name: string;
@@ -26,6 +46,13 @@ export interface MachineInfo {
   arch: string;
   /** A display/GUI session is available to agents (macOS Aqua session, or a virtual X display). */
   headful: boolean;
+  /**
+   * The node runs inside a container (Docker, Podman). Agents are detected, installed and signed in
+   * inside it, in the container's own home, never the host's. Absent from nodes that predate it.
+   */
+  container?: boolean;
+  /** How bizzi runs here (desktop app, host install, container). Absent from nodes that predate it. */
+  install?: MachineInstall;
   alwaysOn: boolean;
   /** User-set labels (`gui`, `prod-access`, …); see `isMachineTag`. Set with `machine.set`. */
   tags: string[];
@@ -43,6 +70,99 @@ export interface MachineInfo {
    * on its network). A hub without one of its own borrows it with `route.score`.
    */
   routing?: { model: string; maxOptions: number };
+  /**
+   * Keeping this machine from idle-sleeping while agents work (spec §8.1): the node's setting and
+   * what it is holding now. Absent from nodes that predate it.
+   */
+  keepAwake?: KeepAwakeState;
+}
+
+/**
+ * macOS privacy permissions (TCC) an agent run by this node commonly needs (spec §8.2). macOS grants
+ * them to the app that started the node (`MachinePermissions.grantee`), so one grant covers every agent.
+ */
+export type MachinePermissionId =
+  | 'accessibility'
+  | 'screen_recording'
+  | 'full_disk_access'
+  | 'app_management'
+  | 'automation_system_events'
+  | 'automation_finder'
+  | 'folder_desktop'
+  | 'folder_documents'
+  | 'folder_downloads'
+  | 'local_network';
+export const MACHINE_PERMISSION_IDS: readonly MachinePermissionId[] = [
+  'accessibility',
+  'screen_recording',
+  'full_disk_access',
+  'app_management',
+  'automation_system_events',
+  'automation_finder',
+  'folder_desktop',
+  'folder_documents',
+  'folder_downloads',
+  'local_network',
+];
+
+/** `missing`: not granted (never asked, or turned down). `unknown`: macOS gives no way to check it. */
+export type MachinePermissionStatus = 'granted' | 'missing' | 'unknown';
+
+export interface MachinePermission {
+  id: MachinePermissionId;
+  status: MachinePermissionStatus;
+  /** Asking shows the macOS prompt now; otherwise the switch is only in System Settings. */
+  canPrompt: boolean;
+  /** Granted through another permission (Full Disk Access covers the folders). */
+  via?: MachinePermissionId;
+}
+
+export interface MachinePermissions {
+  /** False off macOS, or on a node that can't check (then `reason`). */
+  supported: boolean;
+  reason?: string;
+  /** What macOS grants these to: the app (or binary) that started the node. */
+  grantee?: { name: string; path: string; bundleId?: string };
+  /** A logged-in GUI session exists, so prompts and System Settings can appear on the machine's screen. */
+  gui: boolean;
+  items: MachinePermission[];
+}
+
+/**
+ * What keeps the machine awake: `off`; `turns`: a session is running a turn or a terminal session is busy;
+ * `turns_and_background`: also while a session has background work the agent is watching (`background.updated`).
+ */
+export type KeepAwakeMode = 'off' | 'turns' | 'turns_and_background';
+export const KEEP_AWAKE_MODES: readonly KeepAwakeMode[] = ['off', 'turns', 'turns_and_background'];
+
+/** Per-machine keep-awake setting, stored on the node and set with `machine.set`. */
+export interface KeepAwakeSettings {
+  mode: KeepAwakeMode;
+  /** Also hold the machine awake on battery; false = only while on a power adapter. */
+  onBattery: boolean;
+}
+
+export type PowerSource = 'ac' | 'battery' | 'unknown';
+
+/** The node's keep-awake setting and hold (`MachineInfo.keepAwake`). Only idle system sleep is held, never the display. */
+export interface KeepAwakeState {
+  /** This OS has a backend. False: the setting is stored but does nothing here (shown as unavailable). */
+  supported: boolean;
+  settings: KeepAwakeSettings;
+  /** The machine is being held awake now. */
+  active: boolean;
+  /** When the current hold started. */
+  since?: string;
+  /** Sessions running a turn (or busy terminals) that count under the setting. */
+  turns: number;
+  /** Sessions with background work that count under the setting (mode `turns_and_background`). */
+  background: number;
+  /** Nothing counts any more, but the hold lingers until then (a follow-up may be on its way). */
+  lingerUntil?: string;
+  /** Last power source seen; absent when it isn't checked (unsupported OS, or nothing to hold). */
+  power?: PowerSource;
+  /** There is work to hold for, but the machine is on battery and `onBattery` is off. */
+  pausedOnBattery?: boolean;
 }
 
 /** A machine tag: lowercase letters, digits, `.`, `_` and `-`, starting with a letter or digit, at most 64 characters. */
@@ -134,7 +254,46 @@ export interface WorkspaceInfo {
   color?: LabelColor;
   /** User-chosen icon in place of the name's first letter: one or two characters or an emoji (`isLabelIcon`). */
   icon?: string;
+  /**
+   * Registered by bizzi for its own use (the home directory `agent.login` runs in), not added by the user.
+   * Lists leave it out; adding the same path with `workspace.create` makes it a regular workspace.
+   */
+  hidden?: boolean;
 }
+
+/**
+ * A conversation the agent keeps on its own (a Claude Code transcript, a Codex thread) in a workspace's
+ * directory, which `session.create` can resume with `resumeRef` (`sessions.native`).
+ */
+export interface NativeSession {
+  agent: AgentKind;
+  /** The agent's own id: pass it as `session.create` `resumeRef`. */
+  ref: string;
+  /** The agent's title or summary for it, when it has one. */
+  title?: string;
+  /** The first thing the user asked, trimmed. */
+  preview?: string;
+  /** ISO times. */
+  startedAt?: string;
+  updatedAt: string;
+  /** The bizzi session that already resumes it, if any. */
+  sessionId?: string;
+}
+
+/** One entry of a conversation's history from before bizzi resumed it (`history.imported`). */
+export interface ImportedHistoryItem {
+  kind: 'user' | 'assistant' | 'tool';
+  /** user/assistant: the message text (may be cut short). tool: a one-line summary, e.g. the command. */
+  text: string;
+  /** ISO time, when the agent recorded one. */
+  at?: string;
+  /** tool only: the native tool name and its kind. */
+  name?: string;
+  toolKind?: ToolKind;
+}
+
+/** What a session is for when it isn't a conversation you started: 'login' = an `agent.login` flow. */
+export type SessionPurpose = 'login';
 
 export interface SessionInfo {
   id: string;
@@ -168,14 +327,88 @@ export interface SessionInfo {
   budget?: SessionBudget;
   /** Fan-out group (spec §12): sessions you started together on the same task share this id. */
   group?: string;
-  /** Highest seq viewed on any device (spec §4); "done, not yet seen" = idle with lastSeq > seenThrough. */
+  /** Set for sessions bizzi runs for its own flows (`agent.login`): lists leave them out; their own page shows them. */
+  purpose?: SessionPurpose;
+  /** Highest seq viewed on any device (spec §4); "done, not yet seen" = idle with doneSeq > seenThrough. */
   seenThrough?: number;
+  /**
+   * Seq of the session's latest `turn.completed` (0 before its first turn ends). "Done, not yet seen" compares
+   * this, not `lastSeq`, so events between turns (agent restarts, status and context reports) don't count as
+   * new output. Absent from older servers; clients then fall back to `lastSeq`.
+   */
+  doneSeq?: number;
+  /**
+   * The question the session's last turn ended on: its final reply asks the user something in plain text
+   * (a heuristic, not a pending `question.asked`). Lists show the session as waiting on the user until the
+   * next turn starts or someone dismisses it (`session.dismissAsks`). Viewing the session doesn't clear it.
+   */
+  asks?: string;
+  /**
+   * Latest context-window occupancy the agent reported (`context.updated`), without the breakdown, so lists
+   * (the sidebar tree) can show it for sessions nobody has open. Absent until the agent reports one.
+   */
+  context?: SessionContext;
+  /**
+   * Work the agent left running in the background between turns (`background.updated`): shell commands,
+   * subagents, workflows. Absent when there is none. Cleared whenever the agent process goes away, since the
+   * tasks die with it. Lists show such a session as still active (spec §11.1 "background").
+   */
+  background?: BackgroundTask[];
   // ---- parent answers approvals (spec §12.5)
   /** Helpers only: started while `parentAnswersApprovals` was on, so its parent may answer some of its approvals. */
   parentAnswersApprovals?: boolean;
   createdAt: string;
   updatedAt: string;
   lastSeq: number;
+}
+
+// ---- session history (history.search, history.brief)
+
+export interface HistoryHit {
+  sessionId: string;
+  title?: string;
+  agent: AgentKind;
+  workspaceId: string;
+  /** `user`: a prompt · `assistant`: a top-level reply. */
+  role: 'user' | 'assistant';
+  /** The event's seq on the session channel. */
+  seq: number;
+  ts: string;
+  /** Text around the match, matches in [ ]. */
+  snippet: string;
+}
+
+export interface HistorySearchResult {
+  hits: HistoryHit[];
+  /** Pass as `offset` for more. */
+  nextOffset?: number;
+  /** false: this SQLite has no FTS5, so terms matched as substrings, newest first. */
+  fullText: boolean;
+}
+
+/** What a session was asked, what it did, where it ended and what is still open; no transcript. */
+export interface SessionBrief {
+  sessionId: string;
+  title?: string;
+  agent: AgentKind;
+  status: SessionStatus;
+  workspace: { id: string; path?: string; branch?: string };
+  parentId?: string;
+  createdAt: string;
+  updatedAt: string;
+  asked: { first?: string; later: string[]; prompts: number };
+  did: {
+    turns: number;
+    tools: { total: number; byKind: Record<string, number>; failed: number };
+    changedFiles: { path: string; change: string }[];
+    /** Pull requests mentioned in replies, prompts and tool output (URLs, or "#n" when that's all there is). */
+    prs: string[];
+  };
+  ended: { state: SessionStatus; stopReason?: string; error?: string; lastReply?: string };
+  open: { approvals: string[]; questions: string[]; budget?: string; /** Heuristic: the last reply asks the user this. */ asks?: string };
+  /** The same as markdown, ready to hand to another session. */
+  text: string;
+  truncated: boolean;
 }
 
 /** Only `metered` spend counts toward `usd`; budgetless providers count tokens only (usage.md §2). */
@@ -260,11 +493,113 @@ export interface ContextUsage {
   categories?: ContextCategory[];
 }
 
+/** What `SessionInfo.context` keeps of a `ContextUsage` (no breakdown). */
+/** One piece of background work an agent is running (`background.updated`). */
+export interface BackgroundTask {
+  id: string;
+  /** What runs: a shell command, a subagent, a workflow, or something else the agent names. */
+  kind: 'shell' | 'agent' | 'workflow' | 'other';
+  /** The agent's one-line description ("Wait for PR checks to finish"). */
+  description: string;
+}
+
+export const MAX_BACKGROUND_TASKS = 50;
+export const MAX_BACKGROUND_DESCRIPTION = 200;
+
+/**
+ * One MCP server a session's agent has loaded (`session.info.mcpServers`), as the agent reports it.
+ * Display only: bizzi doesn't configure these yet (spec §6.8). Servers come from the agent's own config
+ * plus the ones bizzi injects (`bizzi: true`).
+ */
+export interface McpServerState {
+  name: string;
+  /**
+   * `pending`: still starting. `needs-auth`: the server wants a login (OAuth) before it can connect.
+   * `disabled`: configured but switched off.
+   */
+  status: 'connected' | 'pending' | 'failed' | 'needs-auth' | 'disabled';
+  /** Where the agent got it from, in its own words (`user`, `project`, `local`, `plugin`, `claudeai`, …). */
+  source?: string;
+  /** bizzi injected it into this session (bizzi-memory, bizzi-agents). */
+  bizzi?: true;
+  /** Tools it offers, when connected and the agent lists them. */
+  tools?: string[];
+  error?: string;
+}
+
+export const MAX_MCP_SERVERS = 100;
+export const MAX_MCP_TOOLS = 200;
+
+/** Cap an adapter's MCP server list for the wire: at most MAX_MCP_SERVERS, MAX_MCP_TOOLS tool names each, short errors. */
+export function clampMcpServers(servers: readonly McpServerState[]): McpServerState[] {
+  return servers.slice(0, MAX_MCP_SERVERS).map((m) => ({
+    ...m,
+    ...(m.tools ? { tools: m.tools.slice(0, MAX_MCP_TOOLS) } : {}),
+    ...(m.error ? { error: m.error.slice(0, 500) } : {}),
+  }));
+}
+
+/** Same servers, states, sources and tools (order-insensitive), so an unchanged list isn't resent. */
+export function sameMcpServers(a: readonly McpServerState[] | undefined, b: readonly McpServerState[] | undefined): boolean {
+  const key = (l: readonly McpServerState[] | undefined): string =>
+    JSON.stringify([...(l ?? [])].sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0)));
+  return a !== undefined && b !== undefined && key(a) === key(b);
+}
+
+export interface SessionContext {
+  used: number;
+  window: number;
+  usable?: number;
+  compactAt?: number;
+}
+
+/** Context occupancy 0..1+ of `usable` (or `window`), the share warnings key off; 0 for an unknown window. */
+export function contextFraction(c: SessionContext): number {
+  const of = c.usable ?? c.window;
+  return of > 0 ? c.used / of : 0;
+}
+
 export interface ContextCategory {
   id: string;
   label: string;
   tokens: number;
   kind: 'used' | 'free' | 'buffer' | 'deferred';
+  /** What the row is made of (files, MCP servers, tools, prompt sections), largest first; only from `session.context`. */
+  details?: ContextDetail[];
+}
+
+/** One entry of a context row: a memory file, an MCP server's tools, a skill, a prompt section. */
+export interface ContextDetail {
+  label: string;
+  tokens: number;
+  /** E.g. "12 tools", "deferred: loaded when used", the file's kind. */
+  note?: string;
+}
+
+/**
+ * One thing bizzi added when the session's agent last started (`session.context`). Tokens are estimates
+ * (about 4 characters each), from the text and tool definitions bizzi sent.
+ */
+export interface InjectionPart {
+  /** 'prompt': text appended to the system prompt; 'mcp-instructions' / 'mcp-tools': an MCP server bizzi added. */
+  kind: 'prompt' | 'mcp-instructions' | 'mcp-tools';
+  label: string;
+  tokens: number;
+  /** The MCP server, for the mcp-* kinds. */
+  server?: string;
+  /** Its entries (each rule, memory or tool), in the order sent; `id` for knowledge items. */
+  items?: { label: string; tokens: number; id?: string }[];
+  /** E.g. "3 more memories didn't fit". */
+  note?: string;
+}
+
+/** What bizzi added to a session the last time its agent started or resumed. */
+export interface SessionInjection {
+  /** When the agent started with it. */
+  at: string;
+  /** bizzi added nothing because its additions were switched off on every machine or on this one. */
+  off?: 'everywhere' | 'machine';
+  parts: InjectionPart[];
 }
 
 /**
@@ -306,6 +641,11 @@ export interface UsageWindow {
   usedPercent: number;
   resetsAt?: string;
   windowMins?: number;
+  /**
+   * Windows that limit the same pool of models share a group (agy: "Gemini models", "Claude and GPT
+   * models", each with its own 5h and weekly window). Absent: the login has one pool.
+   */
+  group?: string;
 }
 
 /** A node-run widget's rendered value (usage.md §4). Widgets are data, never client-side code. */
@@ -341,12 +681,26 @@ export interface UserPrefs {
   themeId?: string;
   density?: DensityPref;
   /**
+   * Interface font: a family name, or `system` for the platform font. Unset or '': `system`. Used when the
+   * device has it (JetBrains Mono ships with the UI), else the platform font.
+   */
+  uiFont?: string;
+  /** Code font (code blocks, diffs, terminals): a family name, or `system`. Unset or '': JetBrains Mono. */
+  codeFont?: string;
+  /**
    * Saved session-start profiles (`AgentProfile`). Each agent has a built-in Default profile
    * (`defaultProfileId(agent)`), stored here only once edited; the others are user-created.
    */
   agentProfiles?: AgentProfile[];
   /** Per agent (an `AgentKind` key), the profile the New session dialog preselects. Unset: the Default profile. */
   preferredProfiles?: Record<string, string>;
+  /**
+   * What bizzi adds to agent sessions on every machine: rules, the memory digest, the machine card and the
+   * bizzi-memory / bizzi-agents tools. `false` turns all of it off everywhere (the hub sends it to each
+   * machine, which keeps the last value it got); unset means on. Each machine also has its own switch
+   * (`KnowledgeSettings.enabled`); a session gets bizzi's additions only when both are on.
+   */
+  sessionExtras?: boolean;
 }
 
 /**
@@ -491,6 +845,12 @@ export interface KnowledgeItemInfo {
 export type KnowledgePreset = 'trusting' | 'balanced' | 'strict';
 
 export interface KnowledgeSettings {
+  /**
+   * This machine's switch for what bizzi adds to sessions. Off: sessions here get no rules, memory digest,
+   * machine card or bizzi-memory / bizzi-agents tools, and native memory isn't harvested. Absent (older
+   * nodes) means on. `UserPrefs.sessionExtras` is the same switch for every machine.
+   */
+  enabled?: boolean;
   preset: KnowledgePreset;
   /** Scope used when an agent writes without naming one. */
   defaultAgentScope: KnowledgeScopeLevel;
@@ -892,6 +1252,8 @@ export interface HelperStartRequest {
   /** Already capped by the parent's machine at what the parent's budgets have left. */
   budget?: SessionBudget;
   title?: string;
+  /** Resume this agent-native session (`NativeSession.ref`) instead of starting fresh. */
+  resumeRef?: string;
 }
 
 export interface HelperStartResult {

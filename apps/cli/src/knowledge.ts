@@ -14,8 +14,12 @@ export interface KnowledgeRuntime {
   store(machineId: string): KnowledgeStore;
   /** Session-start hook: the machine card, scoped rules, the memory digest and the bizzi-memory MCP server. */
   prepareStart: PrepareStart;
+  /** This machine's switch for everything bizzi adds to sessions (`KnowledgeSettings.enabled`); the node applies it. */
+  enabled(machineId: string): boolean;
   /** The node's machine (tags, description) for the card and tag rules; read at each session start. */
   bindMachine(machine: () => MachineInfo): void;
+  /** Where the bizzi-memory server reaches session history (history_search, handoff_brief), per session. */
+  bindHistory(history: (sessionId: string) => { url: string; token: string } | undefined): void;
   close(): void;
 }
 
@@ -34,14 +38,20 @@ export async function createKnowledgeRuntime(dataDir: string, logger: Logger): P
     return store;
   };
   let machine: (() => MachineInfo) | undefined;
+  let history: ((sessionId: string) => { url: string; token: string } | undefined) | undefined;
   return {
     store: open,
+    enabled: (machineId) => mod.loadSettings(open(machineId)).enabled,
     bindMachine(fn) {
       machine = fn;
     },
-    prepareStart: (session, workspace) => {
+    bindHistory(fn) {
+      history = fn;
+    },
+    prepareStart: async (session, workspace, hints) => {
       // Terminal sessions type into a TUI; they get no injected prompt or MCP server for now.
       if (session.mode !== 'structured') return {};
+      const st = open(session.machineId);
       const m = machine?.();
       const context = {
         agent: session.agent,
@@ -51,7 +61,22 @@ export async function createKnowledgeRuntime(dataDir: string, logger: Logger): P
         sessionId: session.id,
         ...(workspace.projectId ? { projectId: workspace.projectId } : {}),
       };
-      return mod.knowledgeForSession(context, { store: open(session.machineId), ...(m ? { machine: m } : {}) });
+      const h = history?.(session.id);
+      const env = h ? { [mod.HISTORY_URL_ENV]: h.url, [mod.HISTORY_TOKEN_ENV]: h.token } : undefined;
+      // What the session is about ranks the memory digest: the workspace, the title and the first message.
+      const query = [workspace.name, session.title, hints?.prompt].filter(Boolean).join('\n');
+      const out = mod.knowledgeForSession(context, {
+        store: st,
+        ...(query ? { query } : {}),
+        ...(m ? { machine: m } : {}),
+        ...(env ? { env } : {}),
+      });
+      // How big the tool definitions are, for session.context; never in the way of the start.
+      const tools = await mod.knowledgeToolsPart(st, context).catch((err: unknown) => {
+        logger.log('debug', 'could not measure the bizzi-memory tools', { err: String(err) });
+        return undefined;
+      });
+      return tools ? { ...out, report: [...out.report, tools] } : out;
     },
     close() {
       store?.close();

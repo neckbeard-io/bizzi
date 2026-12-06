@@ -4,6 +4,7 @@ import type {
   ApprovalItem,
   ErrorItem,
   FileChangeItem,
+  ImportedItem,
   MessageItem,
   CompactItem,
   QuestionItem,
@@ -18,18 +19,23 @@ import type {
   TurnEndItem,
   TurnItem,
 } from '@bizzi/client';
-import { questionSpecs, selectMachineOnline } from '@bizzi/client';
+import { questionSpecs, selectMachineOnline, steerState } from '@bizzi/client';
 import type { ApprovalDecisionKind, ApprovalResolution, InputBlock, QuestionItem as QuestionSpec, ToolKind } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { useAction } from '../../app/hooks.ts';
 import { DiffBlock } from '../../components/DiffView.tsx';
 import { Icon } from '../../components/icons.tsx';
 import type { IconName } from '../../components/icons.tsx';
-import { Badge, Button, Disclosure, ErrorText, Input, Spinner, Textarea, cx } from '../../components/ui.tsx';
+import { Badge, Button, Disclosure, ErrorText, Input, Modal, Spinner, Textarea, cx } from '../../components/ui.tsx';
+import { lineCount, shouldCollapse } from '../../lib/attachments.ts';
+import { sameSummary, summarizeActivity } from '../../lib/condense.ts';
 import { diffStats, parseUnifiedDiff } from '../../lib/diff.ts';
 import { formatDuration, formatTokens, prettyJson, tail, usageSummary } from '../../lib/format.ts';
+import { dataUrl } from '../../lib/images.ts';
 import { EMPTY_DRAFT, answerText, buildAnswers, isOptional, isQuickPick, missingAnswers, setText, toggleOption } from '../../lib/questions.ts';
 import type { QuestionDraft } from '../../lib/questions.ts';
+import { AGENT_LABEL } from '../../lib/states.ts';
+import { RevealProvider, useFindReveal } from './FindBar.tsx';
 import { Markdown } from './Markdown.tsx';
 
 /** One timeline row. Subscribes to its own item only, so a streaming delta re-renders just this row. */
@@ -45,7 +51,7 @@ function ItemView(props: { sessionId: string; item: TimelineItem }): ReactNode {
     case 'turn':
       return <TurnRow item={item} />;
     case 'steer':
-      return <SteerRow item={item} />;
+      return <SteerRow sessionId={sessionId} item={item} />;
     case 'message':
       return <MessageRow item={item} />;
     case 'reasoning':
@@ -72,7 +78,34 @@ function ItemView(props: { sessionId: string; item: TimelineItem }): ReactNode {
       return <RestartRow item={item} />;
     case 'compact':
       return <CompactRow item={item} />;
+    case 'imported':
+      return <ImportedRow item={item} />;
+    case 'cleared':
+      return (
+        <div className="flex items-center gap-3 text-xs text-muted" role="separator">
+          <span className="h-px flex-1 bg-border" />
+          <span>context cleared · the agent starts fresh from here</span>
+          <span className="h-px flex-1 bg-border" />
+        </div>
+      );
   }
+}
+
+/** Brackets a resumed conversation's earlier history (`history.imported`), read from the agent's own records. */
+function ImportedRow(props: { item: ImportedItem }): ReactNode {
+  const { item } = props;
+  const agent = AGENT_LABEL[item.agent] ?? item.agent;
+  const label =
+    item.edge === 'start'
+      ? `↑ earlier conversation from ${agent}${item.omitted ? ` · ${item.omitted} older entries not shown` : ''}`
+      : '↓ resumed in bizzi · new messages from here';
+  return (
+    <div className="flex items-center gap-3 text-xs text-muted" role="separator">
+      <span className="h-px flex-1 bg-border" />
+      <span>{label}</span>
+      <span className="h-px flex-1 bg-border" />
+    </div>
+  );
 }
 
 /** Divider: "restarted on 2.1.322" (updates.md §5); the bizzi session and its seq carry on. */
@@ -112,7 +145,7 @@ function CompactRow(props: { item: CompactItem }): ReactNode {
 function UserBubble(props: { children: ReactNode }): ReactNode {
   return (
     <div className="flex justify-end">
-      <div className="max-w-[85%] rounded-2xl rounded-br-md bg-accent-soft px-3.5 py-2 whitespace-pre-wrap text-fg">{props.children}</div>
+      <div className="flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md bg-accent-soft px-3.5 py-2 break-words whitespace-pre-wrap text-fg">{props.children}</div>
     </div>
   );
 }
@@ -120,60 +153,164 @@ function UserBubble(props: { children: ReactNode }): ReactNode {
 function inputParts(input: readonly InputBlock[]): ReactNode[] {
   return input.map((b, i) =>
     b.type === 'text' ? (
-      <span key={i}>{b.text}</span>
+      <UserText key={i} text={b.text} />
     ) : b.type === 'file' ? (
-      <span key={i} className="font-mono text-xs">
-        @{b.path}{' '}
-      </span>
+      <div key={i} className="font-mono text-xs">
+        @{b.path}
+      </div>
     ) : (
-      <span key={i} className="text-xs text-muted">
-        [image]{' '}
-      </span>
+      <UserImage key={i} mediaType={b.mediaType} dataBase64={b.dataBase64} />
     ),
   );
 }
 
+/** A user text block; long ones (usually pastes) start collapsed to a few lines. */
+function UserText(props: { text: string }): ReactNode {
+  const { text } = props;
+  const reveal = useFindReveal();
+  const [state, setOpen] = useState(false);
+  const open = state || reveal;
+  if (!shouldCollapse(text)) return <div>{text}</div>;
+  const lines = lineCount(text);
+  return (
+    <div>
+      <div className={cx('relative', !open && 'max-h-[7.5rem] overflow-hidden')}>
+        {open ? text : text.split('\n').slice(0, 8).join('\n')}
+        {!open ? <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-accent-soft to-transparent" /> : null}
+      </div>
+      <button type="button" className="mt-1 text-xs text-muted hover:text-fg" onClick={() => setOpen(!open)} aria-expanded={open}>
+        {open ? 'Show less' : `Show all ${lines === 1 ? `${text.length} chars` : `${lines} lines`}`}
+      </button>
+    </div>
+  );
+}
+
+function UserImage(props: { mediaType: string; dataBase64: string }): ReactNode {
+  const [big, setBig] = useState(false);
+  const src = dataUrl(props.mediaType, props.dataBase64);
+  return (
+    <>
+      <button type="button" className="block overflow-hidden rounded-lg border border-border" onClick={() => setBig(true)} title="View image">
+        <img src={src} alt="Attached image" className="max-h-48 max-w-full object-contain" />
+      </button>
+      {big ? (
+        <Modal title="Image" onClose={() => setBig(false)} wide>
+          <img src={src} alt="Attached image" className="mx-auto max-h-[75vh] max-w-full object-contain" />
+        </Modal>
+      ) : null}
+    </>
+  );
+}
+
 function TurnRow(props: { item: TurnItem }): ReactNode {
+  if (props.item.agent) {
+    return (
+      <div className="flex items-center gap-1.5 text-xs text-muted">
+        <Icon name="refresh" size={11} /> continued on its own
+      </div>
+    );
+  }
   const parts = inputParts(props.item.input);
   if (parts.length === 0) return null;
   return <UserBubble>{parts}</UserBubble>;
 }
 
-/** Input steered into the running turn: a user bubble marked as such. */
-function SteerRow(props: { item: SteerItem }): ReactNode {
-  const parts = inputParts(props.item.input);
+/** Clock time of an event, e.g. "3:42 PM". */
+export function clockTime(iso: string): string {
+  const t = new Date(iso);
+  return Number.isNaN(t.getTime()) ? '' : t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+/**
+ * Input steered into the running turn: a user bubble marked as such, with when it was sent and
+ * whether the agent has read it yet (agents with `steerReceipts`).
+ */
+function SteerRow(props: { sessionId: string; item: SteerItem }): ReactNode {
+  const { item, sessionId } = props;
+  const receipts = useBizzi((s) => s.capabilities[sessionId]?.steerReceipts ?? false);
+  const state = useBizzi((s) => {
+    const tl = s.timelines[sessionId];
+    return tl ? steerState(item, tl, receipts) : 'sent';
+  });
+  const agent = useBizzi((s) => s.sessions[sessionId]?.agent);
+  const who = agent ? AGENT_LABEL[agent] : 'the agent';
+  const parts = inputParts(item.input);
   if (parts.length === 0) return null;
+  const sent = clockTime(item.ts);
   return (
     <div className="flex flex-col items-end gap-0.5">
       <span className="flex items-center gap-1 pr-1 text-[11px] text-muted">
         <Icon name="send" size={11} /> steered mid-turn
+        {sent ? <span title={new Date(item.ts).toLocaleString()}>· {sent}</span> : null}
       </span>
-      <div className="max-w-[85%] rounded-2xl rounded-br-md border border-dashed border-accent/50 bg-accent-soft/60 px-3.5 py-2 whitespace-pre-wrap text-fg">{parts}</div>
+      <div
+        className={cx(
+          'flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md border border-dashed bg-accent-soft/60 px-3.5 py-2 break-words whitespace-pre-wrap text-fg',
+          state === 'waiting' ? 'border-warn/70' : 'border-accent/50',
+        )}
+      >
+        {parts}
+      </div>
+      {state === 'waiting' ? (
+        <span className="flex items-center gap-1 pr-1 text-[11px] text-warn" role="status">
+          <Spinner size={10} /> Waiting for {who} to read it (at its next step)
+        </span>
+      ) : state === 'read' && item.deliveredAt ? (
+        <span className="flex items-center gap-1 pr-1 text-[11px] text-ok" title={new Date(item.deliveredAt).toLocaleString()}>
+          <Icon name="check" size={11} /> Read by {who} · {clockTime(item.deliveredAt)}
+        </span>
+      ) : state === 'unread' ? (
+        <span className="flex items-center gap-1 pr-1 text-[11px] text-warn">
+          <Icon name="alert" size={11} /> Not read: the turn ended before {who} got to it
+        </span>
+      ) : null}
     </div>
   );
 }
 
 function MessageRow(props: { item: MessageItem }): ReactNode {
   const m = props.item;
-  if (m.role === 'user') return <UserBubble>{m.text}</UserBubble>;
-  if (m.role === 'system') return <div className="text-xs whitespace-pre-wrap text-muted">{m.text}</div>;
-  if (m.streaming) {
-    // While streaming: plain pre-wrapped text (no markdown parse per delta).
-    return (
-      <div className="leading-relaxed whitespace-pre-wrap">
-        {m.text}
-        <span className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 animate-pulse bg-accent" />
-      </div>
-    );
-  }
-  return <Markdown text={m.text} className="leading-relaxed" />;
+  if (m.parentToolId && m.role === 'user') return <SubagentPromptRow item={m} />;
+  if (m.role === 'user') return <UserBubble><UserText text={m.text} /></UserBubble>;
+  if (m.role === 'system') return <div className={cx('text-xs whitespace-pre-wrap text-muted', m.parentToolId && 'ml-5')}>{m.text}</div>;
+  // Same element tree streaming or not, so the rendered markdown carries over when the stream ends.
+  // A subagent's text sits indented under its Agent call, like its tool calls, so it doesn't read as the main reply.
+  return (
+    <div className={cx(m.parentToolId && 'ml-5 border-l-2 border-border pl-3 text-sm text-muted')}>
+      <Markdown text={m.text} className="leading-relaxed" streaming={m.streaming} />
+      {m.streaming ? <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-accent" /> : null}
+    </div>
+  );
+}
+
+/** The prompt an agent gave one of its subagents: collapsed under the Agent call, never in your own bubble. */
+function SubagentPromptRow(props: { item: MessageItem }): ReactNode {
+  const m = props.item;
+  const reveal = useFindReveal();
+  return (
+    <Disclosure
+      forceOpen={reveal}
+      className="ml-5 text-sm text-muted"
+      header={
+        <span className="flex min-w-0 items-center gap-1.5">
+          <Icon name="send" size={13} className="shrink-0" />
+          <span className="shrink-0">Prompt to subagent</span>
+          <span className="min-w-0 truncate opacity-70">{m.text.split('\n')[0]}</span>
+        </span>
+      }
+    >
+      {() => <div className="mt-1 ml-5 border-l-2 border-border pl-3 text-[13px] whitespace-pre-wrap">{m.text}</div>}
+    </Disclosure>
+  );
 }
 
 function ReasoningRow(props: { item: ReasoningItem }): ReactNode {
   const r = props.item;
+  const reveal = useFindReveal();
   return (
     <Disclosure
-      className="text-sm text-muted"
+      forceOpen={reveal}
+      className={cx('text-sm text-muted', r.parentToolId && 'ml-5')}
       header={
         <span className="flex min-w-0 items-center gap-1.5">
           {r.streaming ? <Spinner size={12} /> : <Icon name="brain" size={14} />}
@@ -205,12 +342,16 @@ const OUTPUT_LIMIT = 20_000;
 
 export function ToolCard(props: { item: ToolItem }): ReactNode {
   const t = props.item;
-  const [open, setOpen] = useState(false);
-  const [full, setFull] = useState(false);
+  const reveal = useFindReveal();
+  const [state, setOpen] = useState(false);
+  const [fullState, setFull] = useState(false);
+  // Holding the current find match: shown open and whole, so the match is on screen.
+  const open = state || reveal;
+  const full = fullState || reveal;
   const out = full ? { text: t.output, truncated: 0 } : tail(t.output, OUTPUT_LIMIT);
   return (
     <div className={cx('rounded-lg border border-border bg-panel', t.parentToolId && 'ml-5')}>
-      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left">
         <Icon name={TOOL_ICON[t.toolKind]} size={15} className="shrink-0 text-muted" />
         <span className="shrink-0 text-xs font-medium text-muted">{t.name}</span>
         <span className="min-w-0 flex-1 truncate font-mono text-[13px]">{t.title}</span>
@@ -246,6 +387,48 @@ export function ToolCard(props: { item: ToolItem }): ReactNode {
     </div>
   );
 }
+
+/**
+ * Condensed mode: a run of tool calls, file changes and thinking as one line ("Ran 5 commands, wrote a file"),
+ * with the call in progress while it runs. Opens to the usual rows.
+ */
+export const ActivityGroup = memo(function ActivityGroup(props: {
+  sessionId: string;
+  ids: readonly string[];
+  open: boolean;
+  onToggle: () => void;
+  /** Item holding the current find match, revealed if it is in this group. */
+  revealId?: string | null;
+}): ReactNode {
+  const { sessionId, ids, open } = props;
+  const sum = useBizzi((s) => {
+    const items = s.timelines[sessionId]?.items;
+    return summarizeActivity(ids.map((id) => items?.[id]));
+  }, sameSummary);
+  return (
+    <div>
+      <button type="button" onClick={props.onToggle} aria-expanded={open} className="flex w-full min-w-0 items-center gap-1.5 py-0.5 text-left text-sm text-muted hover:text-fg">
+        <Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} className="shrink-0" />
+        {sum.running ? <Spinner size={12} className="shrink-0 text-accent-text" /> : <Icon name="tool" size={13} className="shrink-0" />}
+        <span className="shrink-0">{sum.text}</span>
+        {sum.running && sum.current ? <span className="min-w-0 truncate font-mono text-xs opacity-70">{sum.current}</span> : <span className="flex-1" />}
+        {sum.approval ? <Badge tone="warn">needs approval</Badge> : null}
+        {sum.errors > 0 ? <Badge tone="err">{sum.errors === 1 ? '1 failed' : `${sum.errors} failed`}</Badge> : null}
+      </button>
+      {open ? (
+        <div className="mt-1.5 ml-[7px] space-y-1.5 border-l-2 border-border pl-3">
+          {ids.map((id) => (
+            <div key={id} data-find-item={id}>
+              <RevealProvider value={props.revealId === id}>
+                <TimelineRow sessionId={sessionId} itemId={id} />
+              </RevealProvider>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+});
 
 const DECISION_LABEL: Record<ApprovalResolution, string> = { allow: 'Allow', allow_always: 'Allow always', deny: 'Deny', cancelled: 'Cancelled' };
 
@@ -377,6 +560,9 @@ export function QuestionCard(props: { sessionId: string; item: QuestionItem }): 
     setDraft(next);
     if (quick) void respond.run({ answers: buildAnswers(specs, next) });
   };
+  const submit = (): void => {
+    if (!locked && missing.length === 0) void respond.run({ answers: buildAnswers(specs, draft) });
+  };
 
   return (
     <div className={cx('rounded-lg border bg-panel', pending ? 'border-info/50 shadow-sm' : 'border-border')}>
@@ -396,7 +582,8 @@ export function QuestionCard(props: { sessionId: string; item: QuestionItem }): 
             answer={q.answers?.[spec.id]}
             showText={pending && (!!spec.allowText || !spec.options?.length)}
             onPick={(label) => pick(spec, label)}
-            onText={(text) => setDraft((d) => setText(d, spec.id, text))}
+            onText={(text) => setDraft((d) => setText(d, spec, text))}
+            onSubmit={submit}
           />
         ))}
       </div>
@@ -410,7 +597,7 @@ export function QuestionCard(props: { sessionId: string; item: QuestionItem }): 
                 icon="send"
                 busy={respond.busy && sent === 'answer'}
                 disabled={locked || missing.length > 0}
-                onClick={() => void respond.run({ answers: buildAnswers(specs, draft) })}
+                onClick={submit}
               >
                 Send answer{specs.length > 1 ? 's' : ''}
               </Button>
@@ -439,6 +626,8 @@ function QuestionField(props: {
   showText: boolean;
   onPick: (label: string) => void;
   onText: (text: string) => void;
+  /** Enter in the text field: send the answers (when every required one is filled in). */
+  onSubmit: () => void;
 }): ReactNode {
   const { spec, draft } = props;
   const selected = draft.selected[spec.id] ?? [];
@@ -494,6 +683,11 @@ function QuestionField(props: {
           className="mt-1.5"
           value={draft.text[spec.id] ?? ''}
           onChange={(e) => props.onText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            props.onSubmit();
+          }}
           disabled={props.locked}
           placeholder={spec.options?.length ? 'Other (type your own answer)…' : 'Your answer…'}
         />
@@ -507,6 +701,7 @@ function QuestionField(props: {
 
 function FileChangeRow(props: { item: FileChangeItem }): ReactNode {
   const f = props.item;
+  const reveal = useFindReveal();
   const stats = useMemo(() => (f.diff ? diffStats(parseUnifiedDiff(f.diff, f.path)) : null), [f.diff, f.path]);
   const verb = f.change === 'created' ? 'Created' : f.change === 'deleted' ? 'Deleted' : 'Edited';
   const header = (
@@ -524,7 +719,7 @@ function FileChangeRow(props: { item: FileChangeItem }): ReactNode {
   if (!f.diff) return <div className="flex items-center gap-1.5 pl-5">{header}</div>;
   const diff = f.diff;
   return (
-    <Disclosure header={header} defaultOpen={(stats?.additions ?? 0) + (stats?.deletions ?? 0) <= 12}>
+    <Disclosure header={header} forceOpen={reveal} defaultOpen={(stats?.additions ?? 0) + (stats?.deletions ?? 0) <= 12}>
       {() => (
         <div className="mt-1.5">
           <DiffBlock diff={diff} path={f.path} maxLines={200} />

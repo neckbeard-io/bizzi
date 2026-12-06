@@ -58,6 +58,14 @@ export function parseUserPrefsPatch(params: unknown): Partial<UserPrefs> {
     if (!DENSITIES.includes(r.density as DensityPref)) throw new BizziError('bad_request', `prefs.density must be one of ${DENSITIES.join(', ')}`);
     out.density = r.density as DensityPref;
   }
+  for (const key of ['uiFont', 'codeFont'] as const) {
+    const v = r[key];
+    if (v === undefined) continue;
+    if (typeof v !== 'string' || v.length > MAX_FONT_NAME || !FONT_NAME_RE.test(v)) {
+      throw new BizziError('bad_request', `prefs.${key} must be a font family name of at most ${MAX_FONT_NAME} letters, digits, spaces and _ . - + &`);
+    }
+    out[key] = v.trim();
+  }
   if (r.agentProfiles !== undefined) out.agentProfiles = parseAgentProfiles(r.agentProfiles);
   if (r.preferredProfiles !== undefined) {
     const pp = r.preferredProfiles;
@@ -70,8 +78,16 @@ export function parseUserPrefsPatch(params: unknown): Partial<UserPrefs> {
     }
     out.preferredProfiles = next;
   }
+  if (r.sessionExtras !== undefined) {
+    if (typeof r.sessionExtras !== 'boolean') throw new BizziError('bad_request', 'prefs.sessionExtras must be a boolean');
+    out.sessionExtras = r.sessionExtras;
+  }
   return out;
 }
+
+const MAX_FONT_NAME = 80;
+/** A CSS family name without quotes or anything that could end the declaration ('' = the default). */
+const FONT_NAME_RE = /^[\p{L}\p{N} _.\-+&]*$/u;
 
 const PROFILE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const MAX_PROFILE_NAME = 80;
@@ -114,8 +130,11 @@ export function mergeUserPrefs(current: UserPrefs, patch: Partial<UserPrefs>): U
   const next: UserPrefs = { ...current };
   if (patch.themeId !== undefined) next.themeId = patch.themeId;
   if (patch.density !== undefined) next.density = patch.density;
+  if (patch.uiFont !== undefined) next.uiFont = patch.uiFont;
+  if (patch.codeFont !== undefined) next.codeFont = patch.codeFont;
   if (patch.agentProfiles !== undefined) next.agentProfiles = patch.agentProfiles.map((p) => ({ ...p }));
   if (patch.preferredProfiles !== undefined) next.preferredProfiles = { ...patch.preferredProfiles };
+  if (patch.sessionExtras !== undefined) next.sessionExtras = patch.sessionExtras;
   return next;
 }
 
@@ -235,7 +254,7 @@ export class PrefsTable {
 }
 
 /** The core's built-in `themes.*` and `prefs.*` handlers (local mode); a separate connection to `dbPath`. */
-export function themesExtension(dbPath: string): NodeExtension {
+export function themesExtension(dbPath: string): NodeExtension & { prefs(): UserPrefs } {
   let db: DatabaseSync | undefined;
   let table: ThemeTable | undefined;
   let prefs: PrefsTable | undefined;
@@ -248,6 +267,8 @@ export function themesExtension(dbPath: string): NodeExtension {
     return prefs;
   };
   return {
+    /** The stored prefs ({} before start or after stop). */
+    prefs: () => prefs?.get() ?? {},
     methods: {
       'themes.list': () => ({ themes: t().list() }),
       'theme.save': (p: unknown) => ({ theme: t().save(p) }),

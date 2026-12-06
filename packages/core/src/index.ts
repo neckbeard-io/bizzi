@@ -7,6 +7,29 @@ export {
   type NodeOptions,
   type Subscription,
 } from './node.ts';
+export {
+  DEFAULT_KEEP_AWAKE,
+  KeepAwake,
+  macosPowerBackend,
+  parseKeepAwakeSettings,
+  parsePmsetPs,
+  platformPowerBackend,
+  readKeepAwakeSettings,
+  type KeepAwakeOptions,
+  type KeepAwakeWork,
+  type PowerBackend,
+  type PowerHold,
+} from './power.ts';
+export {
+  automationStatus,
+  buildPermissions,
+  macosPermissionsBackend,
+  parsePermissionId,
+  platformPermissionsBackend,
+  unsupportedPermissions,
+  type PermissionFacts,
+  type PermissionsBackend,
+} from './permissions.ts';
 export { startServer, CLOSE_UNAUTHORIZED, type BizziServer, type ServerOptions } from './server.ts';
 export { createJsonLogger, isLogLevel, nullLogger, type JsonLoggerOptions } from './logger.ts';
 export { EventBus, type EventBody, type EventListener } from './bus.ts';
@@ -15,6 +38,7 @@ export {
   Sessions,
   TERMINAL_SNAPSHOT_MAX_BYTES,
   composePrepareStart,
+  type ExtrasOff,
   type AgentEnvProvider,
   type CreateExtras,
   type HelperOptions,
@@ -23,10 +47,12 @@ export {
   type PrepareStart,
   type AgentProcessInfo,
   type PrepareStartResult,
+  type StartHints,
   type RestartOutcome,
 } from './sessions.ts';
 export { Restarts, installKey, precheckProblem, staleReason, type RestartsDeps } from './restart.ts';
 export { Workspaces, sanitizeBranch } from './workspaces.ts';
+export { AUTO_TITLE_MAX, autoTitle, cleanSuggestedTitle, isPlaceholderTitle, messageText, type TitleSuggester } from './titles.ts';
 export {
   DEFAULT_PERMISSION_MODE,
   DEFAULT_READ_TOKENS,
@@ -57,7 +83,7 @@ export {
   type WaitUntil,
 } from './orchestration.ts';
 export { addTurn, budgetReached, parseBudget, type Spent } from './budget.ts';
-export { buildMachineInfo, detectHeadful } from './machine.ts';
+export { buildMachineInfo, detectContainer, detectHeadful, detectInstall } from './machine.ts';
 export { normalizeRemoteUrl, parseBranchLine, parsePorcelainZ } from './git.ts';
 // ---- cross-machine work (spec §5.4, §12.4, topology.md §6)
 export { HUB_REQUEST_TIMEOUT_MS, HubPort, type HubPortState, type HubTransport } from './hub-port.ts';
@@ -91,3 +117,22 @@ export {
   renderTemplate,
   type PipelinesDeps,
 } from './pipelines.ts';
+export {
+  History,
+  HISTORY_DEFAULT_LIMIT,
+  HISTORY_MAX_LIMIT,
+  briefText,
+  type HistoryScope,
+  type HistorySearchParams,
+  OVERVIEW_DEFAULT_LIMIT,
+  OVERVIEW_MAX_LIMIT,
+  inputText,
+  isBizziPrompt,
+  parseSince,
+  trailingQuestion,
+  type OverviewEntry,
+  type OverviewFilter,
+  type OverviewResult,
+  type OverviewWaiting,
+  type PeekResult,
+} from './history.ts';

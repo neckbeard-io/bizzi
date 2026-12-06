@@ -1,15 +1,17 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import type { ReactNode } from 'react';
-import { accountConstraint, accountTone, formatAge, formatResetIn, primaryWindow, selectAccounts, selectWidgets, windowShortLabel, windowTone } from '@bizzi/client';
+import { accountConstraint, accountTone, formatAge, formatResetIn, meterStacks, primaryWindow, selectAccounts, selectAccountsInOrder, selectWidgets, windowShortLabel, windowTone } from '@bizzi/client';
 import type { AccountUsage } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { useAction, useMediaQuery, useNow } from '../../app/hooks.ts';
+import { useToast } from '../../app/contextMenu.ts';
+import { BarToast } from '../../components/ContextMenu.tsx';
 import { Icon } from '../../components/icons.tsx';
 import { Meter } from '../../components/marks.tsx';
 import { Badge, IconButton, Modal, cx } from '../../components/ui.tsx';
 import { WidgetChip, widgetsEqual } from '../../components/Widget.tsx';
 import { formatCost } from '../../lib/format.ts';
-import { AGENT_GLYPH, BILLING_HINT, BILLING_LABEL, TONE_TEXT } from '../../lib/states.ts';
+import { AGENT_GLYPH, AGENT_TILE, BAR_MARK, BAR_TEXT, BILLING_HINT, BILLING_LABEL } from '../../lib/states.ts';
 
 function accountsEqual(a: AccountUsage[], b: AccountUsage[]): boolean {
   return a.length === b.length && a.every((x, i) => x === b[i]);
@@ -22,71 +24,86 @@ function planWord(a: AccountUsage): string {
 }
 
 /**
- * Desktop bottom bar (usage.md §3.4): one compact meter per login, most constrained first, plus `bar`
- * widgets. Narrow windows show the most constrained login and `+n`. Click opens the usage panel.
+ * Desktop bottom bar (usage.md §3.4): one compact meter per login in a fixed order, plus `bar` widgets.
+ * Narrow windows show the most constrained login and `+n`. Click opens the usage panel.
  */
 export function UsageBar(): ReactNode {
-  const accounts = useBizzi(selectAccounts, accountsEqual);
+  const accounts = useBizzi(selectAccountsInOrder, accountsEqual);
+  const top = useBizzi((s) => selectAccounts(s)[0] ?? null);
   const widgets = useBizzi((s) => selectWidgets(s, 'bar'), widgetsEqual);
+  const toast = useToast();
   const roomy = useMediaQuery('(min-width: 1280px)');
   const now = useNow(30_000, accounts.length + widgets.length > 0);
   const [open, setOpen] = useState(false);
-  if (accounts.length === 0 && widgets.length === 0) return null;
-  const shown = roomy ? accounts : accounts.slice(0, 1);
+  if (accounts.length === 0 && widgets.length === 0 && !toast) return null;
+  const shown = roomy ? accounts : top ? [top] : [];
   const more = accounts.length - shown.length + (roomy ? 0 : widgets.length);
   return (
-    <>
+    <div className="flex h-11 w-full shrink-0 items-center border-t border-border bg-panel">
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex h-7 w-full shrink-0 items-center gap-5 overflow-hidden border-t border-border bg-panel px-3 text-left hover:bg-panel-2"
+        className="flex h-full min-w-0 flex-1 items-center gap-4 overflow-hidden px-3 text-left hover:bg-panel-2"
         title="Usage per login and widgets"
       >
-        {shown.map((a) => (
-          <AccountMeter key={`${a.agent}:${a.accountId}`} account={a} now={now} />
+        {shown.map((a, i) => (
+          <Fragment key={`${a.agent}:${a.accountId}`}>
+            {i > 0 ? <span aria-hidden className="h-7 w-px shrink-0 bg-fg/25" /> : null}
+            <AccountMeter account={a} now={now} />
+          </Fragment>
         ))}
         {roomy ? widgets.map((w) => <WidgetChip key={`${w.machineId}:${w.id}`} widget={w} now={now} />) : null}
-        {more > 0 ? <span className="text-xs text-muted">+{more}</span> : null}
+        {more > 0 ? <span className="text-sm text-muted">+{more}</span> : null}
         <span className="flex-1" />
-        <Icon name="gauge" size={14} className="shrink-0 text-muted" />
+        <Icon name="gauge" size={16} className="shrink-0 text-muted" />
       </button>
+      <BarToast />
       {open ? <UsagePanel onClose={() => setOpen(false)} /> : null}
-    </>
+    </div>
   );
 }
 
-/** `[C] max 5h ▓▓▓░ 62% ↻1h20  7d 31%` or `[L] api key $12.40`. */
+/**
+ * `[C] max ┌5h ▓░░░ 12% ↻2h19` — one stack per quota pool, shortest window on top and longest below,
+ *              └7d ▓▓░░ 34% ↻6d21h   always in that order, or `[L] api key $12.40`.
+ */
 function AccountMeter(props: { account: AccountUsage; now: number }): ReactNode {
   const a = props.account;
   const tone = accountTone(a);
-  const main = primaryWindow(a);
-  const others = (a.windows ?? []).filter((w) => w !== main).slice(0, 1);
+  const stacks = meterStacks(a);
   const age = formatAge(a.observedAt, props.now);
   return (
-    <span className="inline-flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap" title={`${a.label}${age ? ` · ${age}` : ''}`}>
-      <span className="flex h-4 w-4 items-center justify-center rounded bg-panel-2 font-mono text-[10px] font-semibold text-muted">{AGENT_GLYPH[a.agent]}</span>
-      <span className="text-muted">{planWord(a)}</span>
-      {main ? (
-        <>
-          <span className="text-muted">{windowShortLabel(main)}</span>
-          <Meter value={main.usedPercent / 100} tone={windowTone(main)} className="w-14" />
-          <span className={cx('tabular-nums', TONE_TEXT[tone])}>{Math.round(main.usedPercent)}%</span>
-          {main.resetsAt ? <span className="text-muted">↻{formatResetIn(main.resetsAt, props.now)}</span> : null}
-          {others.map((w) => (
-            <span key={w.id} className={cx('tabular-nums', TONE_TEXT[windowTone(w)] === 'text-fg' ? 'text-muted' : TONE_TEXT[windowTone(w)])}>
-              {windowShortLabel(w)} {Math.round(w.usedPercent)}%
+    <span className="inline-flex shrink-0 items-center gap-2 text-sm whitespace-nowrap" title={`${a.label}${age ? ` · ${age}` : ''}`}>
+      <span className={cx('flex h-6 min-w-6 items-center justify-center rounded px-1 font-mono text-xs font-bold ring-1', AGENT_TILE[a.agent])}>{AGENT_GLYPH[a.agent]}</span>
+      <span className="font-medium text-fg">{planWord(a)}</span>
+      {stacks.length > 0 ? (
+        stacks.map((st, i) => (
+          <span key={st.group ?? ''} className={cx('inline-flex items-center gap-2', i > 0 && 'ml-2')}>
+            {st.group ? <span className="font-medium text-fg">{st.group}</span> : null}
+            <span className="grid grid-cols-[auto_4rem_auto_auto] items-center gap-x-2 gap-y-0.5 text-xs leading-4">
+              {st.rows.map((w) => (
+                <Fragment key={w.id}>
+                  <span className="text-muted">{windowShortLabel(w)}</span>
+                  <Meter value={w.usedPercent / 100} tone={windowTone(w)} vivid className="h-2 w-full" />
+                  <span className={cx('text-right font-semibold tabular-nums', BAR_TEXT[windowTone(w)])}>
+                    {BAR_MARK[windowTone(w)]}
+                    {Math.round(w.usedPercent)}%
+                  </span>
+                  <span className="text-muted tabular-nums">{w.resetsAt ? `↻${formatResetIn(w.resetsAt, props.now)}` : ''}</span>
+                </Fragment>
+              ))}
             </span>
-          ))}
-        </>
+          </span>
+        ))
       ) : a.spend ? (
-        <span className={cx('tabular-nums', TONE_TEXT[tone])}>
+        <span className={cx('font-semibold tabular-nums', BAR_TEXT[tone])}>
           {formatCost(a.spend.usd)}
           {a.spend.capUsd ? ` / ${formatCost(a.spend.capUsd)}` : ''}
         </span>
       ) : (
         <span className="text-muted">no data</span>
       )}
-      {a.status === 'limited' ? <span className="text-err">limited</span> : null}
+      {a.status === 'limited' ? <span className="font-semibold text-err">✕ limited</span> : null}
     </span>
   );
 }
@@ -106,7 +123,7 @@ export function UsageChip(): ReactNode {
         {top ? (
           <>
             <span className="font-mono text-[10px] font-semibold text-muted">{AGENT_GLYPH[top.agent]}</span>
-            <span className={cx('tabular-nums', TONE_TEXT[tone])}>{main ? `${Math.round(main.usedPercent)}%` : top.spend ? formatCost(top.spend.usd) : '–'}</span>
+            <span className={cx('font-semibold tabular-nums', BAR_TEXT[tone])}>{BAR_MARK[tone]}{main ? `${Math.round(main.usedPercent)}%` : top.spend ? formatCost(top.spend.usd) : '–'}</span>
           </>
         ) : (
           <span className="text-muted">usage</span>
@@ -119,7 +136,7 @@ export function UsageChip(): ReactNode {
 
 /** Every login with each window, reset times and machines; then every widget with a refresh button. */
 export function UsagePanel(props: { onClose: () => void }): ReactNode {
-  const accounts = useBizzi(selectAccounts, accountsEqual);
+  const accounts = useBizzi(selectAccountsInOrder, accountsEqual);
   const widgets = useBizzi((s) => Object.values(s.widgets), widgetsEqual);
   const machines = useBizzi((s) => s.machines);
   const usageState = useBizzi((s) => s.usageState);
@@ -131,23 +148,35 @@ export function UsagePanel(props: { onClose: () => void }): ReactNode {
         {accounts.map((a) => (
           <section key={`${a.agent}:${a.accountId}`} className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center gap-2">
+              <span className={cx('flex h-6 min-w-6 items-center justify-center rounded px-1 font-mono text-xs font-bold ring-1', AGENT_TILE[a.agent])}>{AGENT_GLYPH[a.agent]}</span>
               <span className="font-medium">{a.label}</span>
-              <Badge title={BILLING_HINT[a.billing]}>{BILLING_LABEL[a.billing]}</Badge>
-              {a.status === 'limited' ? <Badge tone="err">limited</Badge> : a.status === 'warning' || accountConstraint(a) >= 80 ? <Badge tone="warn">near limit</Badge> : null}
+              <Badge tone="info" title={BILLING_HINT[a.billing]}>
+                {BILLING_LABEL[a.billing]}
+              </Badge>
+              {a.status === 'limited' ? <Badge tone="err">✕ limited</Badge> : a.status === 'warning' || accountConstraint(a) >= 80 ? <Badge tone="warn">⚠ near limit</Badge> : null}
               <span className="ml-auto text-xs text-muted">{formatAge(a.observedAt, now)}</span>
             </div>
             {(a.windows ?? []).map((w) => (
-              <div key={w.id} className="grid grid-cols-[7rem_1fr_3rem] items-center gap-2 text-sm sm:grid-cols-[8rem_1fr_3rem_9rem]">
+              <div key={w.id} className="grid grid-cols-[7rem_1fr_3.5rem] items-center gap-2 text-sm sm:grid-cols-[8rem_1fr_3.5rem_9rem]">
                 <span className="truncate text-muted">{w.label}</span>
-                <Meter value={w.usedPercent / 100} tone={windowTone(w)} className="w-full" />
-                <span className={cx('text-right tabular-nums', TONE_TEXT[windowTone(w)])}>{Math.round(w.usedPercent)}%</span>
-                <span className="col-span-3 text-xs text-muted sm:col-span-1">{w.resetsAt ? `resets in ${formatResetIn(w.resetsAt, now) || 'now'}` : ''}</span>
+                <Meter value={w.usedPercent / 100} tone={windowTone(w)} vivid className="h-2 w-full" />
+                <span className={cx('text-right font-semibold tabular-nums', BAR_TEXT[windowTone(w)])}>
+                  {BAR_MARK[windowTone(w)]}
+                  {Math.round(w.usedPercent)}%
+                </span>
+                <span className="col-span-3 text-xs text-muted sm:col-span-1">
+                  {w.resetsAt ? (
+                    <>
+                      ↻ resets in <span className="font-medium text-info">{formatResetIn(w.resetsAt, now) || 'now'}</span>
+                    </>
+                  ) : null}
+                </span>
               </div>
             ))}
             {a.spend ? (
               <div className="text-sm">
                 <span className="text-muted">Spend{a.spend.period ? ` (${a.spend.period})` : ''}: </span>
-                <span className="tabular-nums">{formatCost(a.spend.usd)}</span>
+                <span className={cx('font-semibold tabular-nums', BAR_TEXT[accountTone(a)])}>{formatCost(a.spend.usd)}</span>
                 {a.spend.capUsd ? <span className="text-muted"> of {formatCost(a.spend.capUsd)}</span> : null}
               </div>
             ) : null}

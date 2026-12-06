@@ -1,27 +1,57 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { cachedMarkdown, renderMarkdownAsync } from '../../lib/markdownClient.ts';
 
-/** Completed assistant text rendered as markdown. Parsing runs in a worker; results are cached. */
-export const Markdown = memo(function Markdown(props: { text: string; className?: string }): ReactNode {
+/**
+ * Assistant text rendered as markdown. Parsing runs in a worker; finished text is cached.
+ *
+ * While `streaming`, the text grows with every delta. At most one render is in flight: when it
+ * lands, the newest text is rendered next, so fast deltas coalesce instead of queueing. Until the
+ * newer HTML arrives the previous render stays on screen (it is a prefix of the current text), so
+ * the message never flashes back to plain text, including when the stream ends.
+ */
+export const Markdown = memo(function Markdown(props: { text: string; className?: string; streaming?: boolean }): ReactNode {
   const { text } = props;
-  const [state, setState] = useState<{ text: string; html: string | null }>(() => ({ text, html: cachedMarkdown(text) ?? null }));
-  const html = state.text === text ? state.html : (cachedMarkdown(text) ?? null);
+  const streaming = props.streaming ?? false;
+  const [shown, setShown] = useState<{ text: string; html: string } | null>(() => {
+    const html = cachedMarkdown(text);
+    return html === undefined ? null : { text, html };
+  });
+  const want = useRef({ text, streaming });
+  const busy = useRef(false);
+  const alive = useRef(true);
 
   useEffect(() => {
-    if (cachedMarkdown(text) !== undefined) {
-      setState({ text, html: cachedMarkdown(text) ?? null });
-      return;
-    }
-    let alive = true;
-    void renderMarkdownAsync(text).then((h) => {
-      if (alive) setState({ text, html: h });
-    });
+    alive.current = true;
     return () => {
-      alive = false;
+      alive.current = false;
     };
-  }, [text]);
+  }, []);
 
+  useEffect(() => {
+    want.current = { text, streaming };
+    const pump = (): void => {
+      if (busy.current) return; // the in-flight render picks up want.current when it lands
+      const next = want.current;
+      const hit = cachedMarkdown(next.text);
+      if (hit !== undefined) {
+        setShown({ text: next.text, html: hit });
+        return;
+      }
+      busy.current = true;
+      void renderMarkdownAsync(next.text, { cache: !next.streaming }).then((html) => {
+        busy.current = false;
+        if (!alive.current) return;
+        setShown({ text: next.text, html });
+        const latest = want.current;
+        if (latest.text !== next.text || latest.streaming !== next.streaming) pump();
+      });
+    };
+    pump();
+  }, [text, streaming]);
+
+  // A render of an earlier prefix of this text is still the right thing to show while catching up.
+  const html = shown && (shown.text === text || text.startsWith(shown.text)) ? shown.html : (cachedMarkdown(text) ?? null);
   if (html === null) return <div className={`whitespace-pre-wrap ${props.className ?? ''}`}>{text}</div>;
   return <div className={`md ${props.className ?? ''}`} dangerouslySetInnerHTML={{ __html: html }} />;
 });

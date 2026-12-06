@@ -5,6 +5,7 @@ import { openAddWorkspace } from '../app/addWorkspace.ts';
 import { copyText, openDialog, showToast } from '../app/contextMenu.ts';
 import type { MenuItem } from '../app/contextMenu.ts';
 import { navigate } from '../app/hooks.ts';
+import { deleteSessionFlow, endSessionFlow, reopenSessionFlow } from '../app/sessionActions.ts';
 import { requestNewSession } from '../app/workspaceIntents.ts';
 import { removeWorkspaceFlow } from './workspaces/WorkspaceDialogs.tsx';
 
@@ -100,10 +101,9 @@ function resumeCommand(s: SessionInfo): string | null {
 export function sessionMenu(store: BizziStore, s: SessionInfo, online: boolean): MenuItem[] {
   const st = store.getState();
   const offline = online ? {} : { hint: OFFLINE };
-  const ended = s.status === 'ended' || s.status === 'failed';
+  const ended = s.status === 'ended';
   const canFork = (st.capabilities[s.id] ?? st.agents[s.machineId]?.find((a) => a.agent === s.agent)?.capabilities)?.fork ?? false;
-  const unread = s.lastSeq > (s.seenThrough ?? 0);
-  const label = s.title ? `"${s.title}"` : 'this session';
+  const unread = (s.doneSeq ?? s.lastSeq) > (s.seenThrough ?? 0);
   const items: MenuItem[] = [
     { label: 'Open', icon: s.mode === 'terminal' ? 'terminal' : 'chat', onSelect: () => navigate({ name: 'session', sessionId: s.id, tab: 'chat' }) },
     { label: 'Rename…', icon: 'edit', disabled: !online, ...offline, onSelect: () => openDialog({ kind: 'renameSession', sessionId: s.id }) },
@@ -121,18 +121,29 @@ export function sessionMenu(store: BizziStore, s: SessionInfo, online: boolean):
     });
   }
   if (unread) items.push({ label: 'Mark as read', icon: 'check', onSelect: () => store.markSeen(s.id, s.lastSeq) });
+  if (s.asks && s.status === 'idle') {
+    items.push({ label: 'Dismiss question', icon: 'check', disabled: !online, hint: online ? s.asks : OFFLINE, onSelect: () => store.dismissAsks(s.id) });
+  }
   items.push('separator', { label: 'Copy session ID', icon: 'copy', onSelect: () => copyText(s.id, 'session ID') });
   const resume = resumeCommand(s);
   if (resume) items.push({ label: 'Copy resume command', icon: 'terminal', hint: resume, onSelect: () => copyText(resume, 'resume command') });
   items.push('separator');
-  if (!ended) {
+  if (ended) {
+    items.push({
+      label: 'Reopen session',
+      icon: 'refresh',
+      disabled: !online,
+      hint: online ? 'Take messages again; the history is kept' : OFFLINE,
+      onSelect: () => reopenSessionFlow(store, s, { open: true }),
+    });
+  } else {
     items.push({
       label: 'End session',
       icon: 'stop',
       disabled: !online,
-      ...offline,
+      hint: online ? 'Stop the agent and keep the history to reopen later' : OFFLINE,
       onSelect: async () => {
-        if (window.confirm(`End ${label}? The agent process will be stopped.`)) await store.stop(s.id);
+        await endSessionFlow(store, s);
       },
     });
   }
@@ -143,9 +154,7 @@ export function sessionMenu(store: BizziStore, s: SessionInfo, online: boolean):
     disabled: !online,
     ...offline,
     onSelect: async () => {
-      if (!window.confirm(`Delete ${label}? The agent is stopped and the session and its history are removed. This cannot be undone.`)) return;
-      await store.deleteSession(s.id);
-      if (window.location.hash.includes(s.id)) navigate({ name: 'workspace', workspaceId: s.workspaceId }, { replace: true });
+      await deleteSessionFlow(store, s);
     },
   });
   return items;

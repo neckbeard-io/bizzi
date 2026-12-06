@@ -155,3 +155,54 @@ test('close() stops reconnecting and rejects pending requests', async (t) => {
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(ctx.server.helloCount, 1);
 });
+
+test('retarget moves to a server restarted elsewhere, keeping subscriptions and cursors', async (t) => {
+  const ctx = await setup(t);
+  // The same server's log, now behind a new port and token (the desktop's core restarted).
+  const next = await FakeServer.start();
+  next.token = 'fresh';
+  t.after(() => next.stop());
+  const ch = sessionChannel('s_1');
+  const states: ConnectionState[] = [];
+  const got: number[] = [];
+  ctx.client.onConnection((c) => states.push(c.state));
+  ctx.client.onEvent((ev) => got.push(ev.seq));
+  await ctx.client.connect(ctx.server.url, 'secret');
+  await ctx.client.subscribe(ch);
+  for (let i = 0; i < 2; i++) {
+    const ev = ctx.server.push(ch, { type: 'usage.updated', data: { inputTokens: i } });
+    next.push(ch, ev);
+  }
+  await waitFor(() => got.length === 2);
+  next.push(ch, { type: 'usage.updated', data: { inputTokens: 2 } });
+
+  ctx.client.retarget(next.url, 'fresh');
+  await waitFor(() => ctx.client.getConnection().state === 'open' && got.length === 3);
+  assert.deepEqual(got, [1, 2, 3], 'only what the client missed is replayed');
+  assert.equal(ctx.client.getConnection().url, next.url);
+  assert.ok(!states.includes('closed'), 'never reported closed on the way');
+  assert.deepEqual(states.slice(-2), ['reconnecting', 'open']);
+  const sub = next.requests.find((r) => r.method === 'subscribe' && (r.params as { ch: string }).ch === ch);
+  assert.equal((sub?.params as { since: number }).since, 2);
+
+  // The same address again is a no-op; after close() it stays closed.
+  ctx.client.retarget(next.url, 'fresh');
+  assert.equal(ctx.client.getConnection().state, 'open');
+  ctx.client.close();
+  ctx.client.retarget(ctx.server.url, 'secret');
+  assert.equal(ctx.client.getConnection().state, 'closed');
+});
+
+test('retarget recovers a connection that was waiting to reconnect to a server that is gone', async (t) => {
+  const ctx = await setup(t);
+  const next = await FakeServer.start();
+  t.after(() => next.stop());
+  await ctx.client.connect(ctx.server.url, 'secret');
+  ctx.server.dropAll();
+  await waitFor(() => ctx.client.getConnection().state === 'reconnecting');
+  const pending = ctx.client.request('workspaces.list', {});
+  ctx.client.retarget(next.url, 'secret');
+  const res = await pending;
+  assert.deepEqual(res.workspaces, []);
+  assert.equal(ctx.client.getConnection().state, 'open');
+});

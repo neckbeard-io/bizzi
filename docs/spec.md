@@ -65,6 +65,8 @@ Non-goals (for now)
 
 ### 3.2 One install, three roles
 
+User-facing names (machine, device, and the machine kinds desktop / host / container) are in [topology.md](topology.md) §0; "node" below is the internal role.
+
 Every bizzi install contains the same core; roles are switched on by configuration.
 
 | Role | What it does | Where it's on |
@@ -91,7 +93,8 @@ Deployment shapes:
 - **Local mode:** the desktop app's UI talks to its own node in-process (or over a local socket). No hub, no network needed. This is the airplane case.
 - **Connected mode:** the node also dials the hub. The hub relays clients to it, keeps an event-log replica so clients can catch up, and sends push notifications. The desktop app's UI also reaches other machines through the hub.
 - **GUI-capable remote** (e.g. a Mac mini for Xcode, simulators, headed browsers, visual inspection): `bizzi serve` as a LaunchAgent in the logged-in GUI session; no desktop app needed. Agents can open and screenshot windows; screenshots land in the session timeline. Details: [topology.md](topology.md) §2.1.
-- **Headless remote on Linux:** a docker-compose stack. A `node` service (agents run inside it, ADE installs and logins on a persistent volume, workspaces bind-mounted from the host) and, on the server that hosts it, a `hub` service on the reverse proxy's network. Headed browsers via Xvfb inside the node image. See [topology.md](topology.md) §2.2.
+- **Host install on Linux:** `install.sh --node` runs the node directly on the server as your user (systemd user service), for agents whose job is the machine itself.
+- **Container on Linux:** a docker-compose stack. A `node` service (agents run inside it, ADE installs and logins on a persistent volume, workspaces bind-mounted from the host) and, on the server that hosts it, a `hub` service on the reverse proxy's network. Headed browsers via Xvfb inside the node image. See [topology.md](topology.md) §2.2.
 - **Headless Mac** (e.g. a Mac mini without GUI work): `bizzi serve` as a launchd agent (Docker on macOS is a Linux VM, so it can't run macOS tooling).
 
 Rules:
@@ -106,10 +109,10 @@ Rules:
 
 ```
 Org ─< Member(User, role: owner|admin|member|viewer)    # day 1: one org, one user
-User ─< Device                     # client-only installs: phone, browser
+User ─< Device                     # controls only: phone, browser, a desktop app's window
 
 Org ─< Machine                     # an install with the node role (pairs with the hub)
-  facts: os, arch, headful, tags[gpu,docker,…], always_on, online, power
+  facts: os, arch, install (desktop | host | container), headful, tags[gpu,docker,…], always_on, online, power
   roles: node (+ hub on one machine)
   ─< AgentInstall                  # what's on this machine (see §7)
        agent: claude | codex | opencode | agy
@@ -144,6 +147,21 @@ Per user and session, the hub keeps a `seen_through` cursor (last seq viewed on 
 
 Navigation follows the model: **machine → workspace → session**. The project link lets the UI show "acme on laptop / acme on server-a" and lets project-scope rules and memory apply in both.
 
+### 4.1 Session lifecycle
+
+**A session ends only when someone closes it.** Someone starts a session, and someone closes it: you (End session, removing its workspace), or the parent that started a helper (`session_stop`, or the parent being closed). Everything else resumes:
+
+- **bizzi stops or restarts the agent process** (bizzi quits, updates or restarts; an agent update, [updates.md](updates.md)): the session stays open and resumes on its next message. If a turn was running, or the agent had left background work running between turns (which dies with the process), bizzi continues it on its own once it's back and tells the agent what was stopped ([updates.md](updates.md) §8).
+- **The agent process exits or crashes on its own:** the open turn closes with an error, the timeline says so, and the next message starts the agent again, resuming the conversation (`resumeRef`). A clean exit leaves the session `idle`; a crash leaves it `failed` until then, so it stands out. A terminal session starts its process again on the next keystroke.
+- **The agent can't resume** (no conversation yet, or an adapter without `resumeAfterNodeRestart` after a node restart): the session stays open, and the next message starts a new conversation in it.
+- **The agent fails to start:** the session is `failed`, and the next message tries again.
+
+`ended` is therefore final and always means closed, and only `ended` cascades to `child` helpers. A helper whose parent crashed keeps running, because the parent resumes. Adapters still report `session.status ended/failed` when their process goes away; the core turns that into the above and never ends the session for it. Sessions that older versions ended without anyone closing them reopen on the next node start.
+
+Closing is not deleting: an ended session keeps its history, and `session.reopen` makes it `idle` again, so its next message starts the agent and resumes the conversation when the agent can (a terminal session starts again on its next keystroke). Helpers that ended with it stay ended. `session.delete` removes a session and its events for good.
+
+**Resuming the agent's own conversations.** `sessions.native { workspaceId, agent? }` lists the conversations an agent recorded in a workspace's folder, newest first, including ones started outside bizzi: Claude Code transcripts (`<config>/projects/<dir>/<id>.jsonl`, read directly) and Codex threads (`thread/list` filtered by `cwd`). Each one has the agent's ref, its title, its first prompt and the bizzi session that already resumes it, if any. `session.create { resumeRef }` opens one. Before the agent starts, the core reads the conversation's earlier history (`readNativeHistory`: prompts, replies, one line per tool call, the last 500 entries) and appends it as one `history.imported` event. It is for display only: it adds no turns, status or usage. Container workspaces have none, because their agents keep their records inside the container. Agents use the same thing through `native_sessions_list` and `session_start { resume }`.
+
 ## 5. Protocols
 
 Two protocols (client↔hub/node, node↔hub), one shared schema package, JSON envelopes over WebSocket (or in-process), versioned `bizzi/1`. Transport rationale: tech-choices D1.
@@ -169,7 +187,7 @@ Two protocols (client↔hub/node, node↔hub), one shared schema package, JSON e
 | Machines | `machines.list`, `machine.get`, `machine.pair`, `machine.rename`, `machine.set` (tags, description) |
 | Provisioning | `agents.list { machineId }`, `agent.install`, `agent.update`, `agent.uninstall`, `agent.login` (opens a login PTY, §7), `agent.logout`, `agent.probe` |
 | Workspaces | `workspaces.list { machineId }`, `workspace.create` (clone / new dir / adopt existing path), `workspace.linkProject`, `fs.list/read/write`, `git.status/diff/commit/push`, `worktree.*`; workspace picker: `fs.browse { machineId, path?, showHidden? }` (directories only), `fs.complete { machineId, prefix }` (shell-like directory completion, `~` expanded), `fs.suggest { machineId }` (home, source roots, recent parents, repos not yet added) |
-| Sessions | `session.create { workspaceId, agent, mode }`, `send`, `steer`, `interrupt`, `stop`, `fork`, `resume`, `set` (model/effort/mode) |
+| Sessions | `session.create { workspaceId, agent, mode, resumeRef? }`, `sessions.native`, `send`, `steer`, `interrupt`, `stop`, `fork`, `resume`, `set` (model/effort/mode) |
 | Approvals | `approval.respond { approvalId, decision: allow\|allow_always\|deny, message?, editedInput? }` |
 | Terminal | `term.open`, `input`, `resize`, `close` |
 | Knowledge | `knowledge.list/search/add/update/forget`, `knowledge.suggestions` + `accept/reject`, `knowledge.policy.get/set`, `knowledge.sync` |
@@ -204,7 +222,7 @@ Each adapter maps an agent's native interface to the session model and publishes
 interface AgentCapabilities {
   modes: ("structured" | "terminal")[];
   streaming: "token" | "message" | "none";
-  steer: boolean; interrupt: boolean;
+  steer: boolean; steerReceipts?: boolean; interrupt: boolean;
   fork: boolean; resume: boolean; resumeAfterNodeRestart: boolean;
   approvals: "per-tool" | "per-command" | "mode-only" | "none";
   editableApprovals: boolean;
@@ -224,7 +242,18 @@ interface AgentCapabilities {
 | **Claude Code** | Claude Agent SDK (spawns the installed `claude`) or `claude -p --input-format stream-json --output-format stream-json` directly | streaming input, per-tool approvals with editable input, hooks, interrupt, set model/permission mode, resume/fork, MCP injection, subagents, todos, cost. Reads `AGENTS.md` when there's no `CLAUDE.md` (≥ 2.1.277). |
 | **Codex** | `codex app-server` (stdio JSON-RPC; what the Codex IDE client uses) | thread/turn/item model, `turn/steer`, `turn/interrupt`, fork/resume, server→client approvals, token usage. Generate types per pinned version; buffer notifications that arrive before the `turn/start` response. |
 | **OpenCode** | v2 `opencode serve` (HTTP + SSE); v1 only through terminal mode (tech-choices D12). Later: attach to OpenCode's shared background service. Or `opencode acp` | also the multi-provider harness for raw APIs (§6.5) |
-| **agy** | none yet → **terminal mode** | `--print` reportedly silent without a TTY; interactive Google sign-in; Google's FAQ reportedly treats third-party access tools as a ToS violation, so drive only the official binary in a PTY. Structured mode once Google ships a protocol, or in Gemini API-key mode. |
+| **agy** | `agy acp`: the Agent Client Protocol server Google ships in agy ≥ 1.5.0 for editors (Zed, JetBrains AI Chat), driven by `@bizzi/adapter-acp` with the official ACP SDK. Terminal mode runs the TUI. | Streaming, per-tool approvals, forms, steer (a second prompt mid-turn), cancel, resume/load, model + thinking level + mode via config options, MCP (stdio and HTTP), plan, slash commands, context usage. Needs agy ≥ 1.5.15 (§7). Details below. |
+
+**agy over ACP (built 2026-11-30, `@bizzi/adapter-acp`).** One `agy acp` process per bizzi session, spoken to over stdio with `@agentclientprotocol/sdk` (its `unstable` entry point, for per-turn `usage`). Checked live against agy 1.5.20:
+
+- **Start:** `initialize` (bizzi offers forms through `elicitation`; no file system or terminal methods), then `session/new`, or `session/resume` with `resumeRef` (`session/load` when an agent can't resume; its history replay is dropped). The ACP session id is the `agentSessionRef`.
+- **Settings:** model, effort and permission mode are the session's config options (`model`, `thought_level`, `mode`), set with `session/set_config_option` at start and on `session.set`. agy's modes: `default` (asks per your agy permission settings), `accept-edits`, `auto` (asks only before irreversible commands), `plan`. Model ids are agy's (`gemini-4-neon`, `claude-opus-5-5`, …); `agents.models` lists them with the thinking levels.
+- **Instructions:** agy ignores ACP's `systemPrompt` field but advertises and reads `_meta.antigravity.systemPrompt.append` on `session/new` / `session/resume`; bizzi's rules and memory digest go there.
+- **MCP:** bizzi's servers go in `mcpServers`, stdio and HTTP. agy doesn't advertise `mcpCapabilities.http` but takes HTTP servers with headers (checked live), so bizzi-agents works.
+- **Turns:** `session/prompt` per turn; its answer ends the turn (`end_turn`, `cancelled` → interrupted, `refusal`, `max_turn_requests` → max_turns). Steering sends another `session/prompt`: agy answers the earlier one at once and carries on with the new input, and the newest prompt's answer ends the bizzi turn. Interrupt sends `session/cancel` and answers open permission requests and forms as cancelled. Updates that arrive with no prompt in flight (a background task or subagent waking the agent, agy ≥ 1.5.10) open an agent turn (`turn.started.agent`) that ends after 3 s with nothing open.
+- **Events:** message and thought chunks → `message.*` / `reasoning.*`; `tool_call` / `tool_call_update` → `tool.*` (file tools titled by their path, diffs → `file.changed` with a unified diff, shell tools carry `input.command`); `session/request_permission` → `approval.requested` (allow, always allow, deny mapped to the options offered); `elicitation/create` forms → `question.asked`; `plan` → `plan.updated`; `available_commands_update` → `session.info.commands`; `session_info_update` → title; `usage_update` → `context.updated`; `PromptResponse.usage` → turn usage (input excludes cache reads; thought tokens are part of output). Anything else → `agent.raw`.
+- **Listing and history:** `sessions.native` uses `session/list`, which ignores its `cwd` filter and lists every conversation, so bizzi filters by folder (and runs the lister from an empty scratch folder, because conversations with no recorded folder report the process's own). History comes from a short-lived `session/load` replay.
+- **Not mapped:** ACP's subagent and session-message updates, URL elicitations (declined), MCP server status (ACP doesn't report it), plan-window quota (still `agy -p /usage`, [usage.md](usage.md) §3.2).
 
 ### 6.5 Plain model APIs
 1. **Chat/utility (no tools):** provider abstraction on the node or hub: quick questions, session titles, handoff briefs, memory extraction, review passes. Anthropic, OpenAI, Gemini, OpenRouter, OpenAI-compatible base URLs.
@@ -253,27 +282,47 @@ interface AgentCapabilities {
 - **Billing (§12.3):** each session emits `account.usage` for its provider (`billing` from the config, presets `metered`; account id = provider plus a 12-hex SHA-256 fingerprint of the key), which sets the session's billing class. `maxConcurrent` is a per-provider queue shared by all sessions and utility calls on the node. Cost (`tokens+cost`) only where the config gives a price; there is no built-in price table.
 - **Context windows:** from the config, else discovered once per model from the provider (`GET /models/{id}` → `max_input_tokens` on Anthropic; `GET /models` → `max_model_len` (vLLM), `context_length` (OpenRouter) or `context_window`). Unknown windows report no context, per [usage.md](usage.md) §1.2. The Anthropic output cap defaults to the discovered `max_tokens` (capped at 32k), else 16k; OpenAI-compatible requests send no cap unless configured.
 - **Reliability:** retries (2) on 408/409/425/429/5xx/529 and network errors before any output, honoring `retry-after`; 120 s to response headers; a stream with no data for 300 s fails the turn.
-- **Utility completions:** `createUtilityCompleter({ dataDir, key })` → `complete({ system, prompt | messages, model?, maxTokens?, signal?, timeoutMs? })` → `{ text, model, billing, stopReason, usage }`, using `utilityModel` (then `defaultModel`). For titles, handoff briefs, memory extraction and review passes; no consumer is wired to it yet. `key` is typically the node's secrets for agent `api` (`@bizzi/services` `secretLookup`, `api:NAME`) with the environment as fallback.
+- **Utility completions:** `createUtilityCompleter({ dataDir, key })` → `complete({ system, prompt | messages, model?, maxTokens?, signal?, timeoutMs? })` → `{ text, model, billing, stopReason, usage }`, using `utilityModel` (then `defaultModel`). For titles, handoff briefs, memory extraction and review passes; session titles use it when `utilityModel` is set (below), the others aren't wired yet. `key` is typically the node's secrets for agent `api` (`@bizzi/services` `secretLookup`, `api:NAME`) with the environment as fallback.
 - **Decisions:** fetch + a small SSE parser rather than vendor SDKs (two wire formats, one code path, no dependencies; the OpenCode adapter already parses SSE the same way). The adapter doesn't set `temperature` or thinking parameters (newer Claude models reject some of them); extra fields go in `body`. API chat helpers (`session_start agent: "api"`) are allowed under a read-only parent: no tools means nothing to escalate. `stop_reason` `max_tokens` ends the turn as `other` with an `error` event (`code: max_tokens`); `refusal` maps to `refusal`.
 - **Relation to item 2:** OpenCode stays the agentic path for the same providers (it has tools and its own provider config). API chat is the cheap, toolless path; the same `api-providers.json` isn't read by OpenCode.
-- **Left:** a provider/model picker that lists providers by name in the new-session dialog (the UI shows `models: dynamic` as free text unless every provider lists its models); wiring utility completions into titles, briefs and harvest; deleting transcripts when a session is deleted (the adapter isn't told); a notional rate for budgetless providers; Anthropic prompt caching (`cache_control`) for long chats.
+- **Session titles (2026-11-26):** a session nobody named takes a title from its first message when the turn starts: the gist of the first line with words in it (`titleFromText` in `packages/protocol/src/titles.ts`): markdown markers stripped, whitespace collapsed, request preambles dropped ("I'd like", "can you", "please", "let's", …), only the first sentence kept, cut before an aside ("instead of", "because", "so that", "; ", " — ", "(", a comma after three words), at most 8 words and 50 characters, cut at a word boundary ("Attached spec.md" for a file-only message; image-only messages wait for the next one). The first message (up to 4000 characters) is then sent to a title model, and its 3–7 word answer replaces the first-line title. The title model is `BIZZI_AUTO_TITLE_MODEL` (`provider/model`, `off` disables titles from a model), else `utilityModel` in `api-providers.json` (never the `defaultModel` fallback), else Claude Code's `haiku` through the user's own Claude login (`claudeComplete` in `packages/adapter-claude/src/complete.ts`: one turn in the home directory, no tools, settings, MCP servers or saved transcript; `BIZZI_AUTO_TITLE_CLAUDE=0` skips it). So titles are summarized with nothing set up wherever Claude Code is logged in; that spends a little of that login's usage. When Claude Code fails (not installed, not logged in, over its limit) it rests for 10 minutes and sessions keep the first-line title. At most two title requests run at once. The one-pane composer leaves naming to this too; helper sessions started without a `title` get the same short title from their prompt when they're created (not refined by the title model). Precedence: a title given at `session.create` or set with `session.set` (including clearing it) always wins; a title the agent reports (Codex thread names, OpenCode's generated titles) replaces an automatic one, and a model answer that arrives after either is dropped. OpenCode's placeholder ("New session - <date>") doesn't count as a title. Terminal sessions typed into directly stay untitled. Messages bizzi sends itself never title a session: the continue-after-restart turn carries `turn.started.auto` (and anything starting with `[bizzi]` is skipped, for history from older nodes). After `/clear` (`context.cleared`) the next message titles the session again, as if it were the first. **Drift:** an automatic title is revisited after the 3rd, 8th, 20th and 50th message since it was made: the model gets the first message (kept as the session's intent, 2000 characters) and the latest three, and names what the conversation is about now. When no title model answers, the first-message title stays. **Repair at load:** sessions titled from bizzi's own message by older nodes, and sessions never titled, take the title from the first user message in their history (no `updatedAt` bump). (`packages/core/src/titles.ts`, `apps/cli/src/titles.ts`).
+- **Left:** a provider/model picker that lists providers by name in the new-session dialog (the UI shows `models: dynamic` as free text unless every provider lists its models); wiring utility completions into briefs and harvest; deleting transcripts when a session is deleted (the adapter isn't told); a notional rate for budgetless providers; Anthropic prompt caching (`cache_control`) for long chats.
 
 ### 6.6 Terminal mode
 Any agent or shell in a PTY under a small detached per-session supervisor (survives node restarts/upgrades); xterm.js in the UI; scrollback chunked to blobs. Also the vehicle for interactive logins (§7).
 
 ### 6.7 Expected capability matrix (verify in spikes)
 
-| | Claude | Codex | OpenCode | agy (pty) | API chat |
+| | Claude | Codex | OpenCode | agy (ACP) | API chat |
 |---|---|---|---|---|---|
-| token streaming | ✓ | ✓ | ✓ | terminal | ✓ |
-| steer mid-turn | ✓ | ✓ | ? | type into TUI | – |
-| interrupt | ✓ | ✓ | ✓ | Ctrl-C | ✓ |
-| per-tool approvals | ✓ editable | ✓ cmd + file | ✓ | TUI | – |
-| fork / resume | ✓ / ✓ | ✓ / ✓ | ? / ✓ | ? / `--conversation` | n/a |
-| model / effort | ✓ / ✓ | ✓ / ✓ | ✓ / ? | TUI / `--effort` | ✓ |
-| plan mode | ✓ | ? | ✓ | `--mode plan` | – |
-| MCP injection | launch | config override | config | `agy mcp add` | – |
+| token streaming | ✓ | ✓ | ✓ | ✓ | ✓ |
+| steer mid-turn | ✓ | ✓ | ? | ✓ (new prompt) | – |
+| interrupt | ✓ | ✓ | ✓ | ✓ `session/cancel` | ✓ |
+| per-tool approvals | ✓ editable | ✓ cmd + file | ✓ | ✓ | – |
+| fork / resume | ✓ / ✓ | ✓ / ✓ | ? / ✓ | – / ✓ | n/a |
+| model / effort | ✓ / ✓ | ✓ / ✓ | ✓ / ? | ✓ / ✓ | ✓ |
+| plan mode | ✓ | ? | ✓ | ✓ `plan` mode | – |
+| MCP injection | launch | config override | config | launch (stdio + HTTP) | – |
 | AGENTS.md / `.agents/skills` | ✓ / via `.claude/skills` | ✓ / ✓ | ✓ / ✓ | ✓ / ✓ | injected |
+
+agy in terminal mode (its TUI) takes `--conversation`, `--model`, `--effort` and `--mode` at launch (checked against `agy --help` 1.5.20); everything else happens in the TUI.
+
+### 6.8 MCP servers: shown, not yet configured
+
+**Built (display).** Structured sessions report the MCP servers their agent has loaded in `session.info.mcpServers` (`McpServerState[]`, REPLACE semantics: the full list each time). Each entry has a name, a status (`connected`, `pending`, `needs-auth`, `failed`, `disabled`), where the agent's config defines it (`source`), `bizzi: true` for the servers bizzi injects (bizzi-memory, bizzi-agents), the tool names when connected, and the error. The session header shows an `MCP n` chip that leads with the worst state (✗ failed, ⚠ needs login, ◐ starting); clicking it lists every server with its tools.
+
+- **Claude:** `mcpServerStatus()` once the session starts, again whenever a turn's `init` message shows different states, and every 3 s (up to a minute) while a server is still starting.
+- **Codex:** `mcpServerStatus/list` at start, updated by `mcpServer/startupStatus/updated` notifications, and listed again (debounced) when a server comes up so its tools show.
+- **Not yet:** OpenCode (its server has an MCP status endpoint; not wired), agy (ACP doesn't report MCP status) and terminal sessions (nothing to read), API chat (no MCP). These never send the field, so no chip shows.
+- The list is what the agent last reported. After the agent process exits it stays as it was until the session resumes and reports again.
+
+**Not built: configuring MCP servers.** bizzi can't yet add, remove, enable, disable or log in to an MCP server. Servers come from each agent's own config (`claude mcp`, `~/.claude.json`, `.mcp.json`; Codex `config.toml`; OpenCode `opencode.json`) plus what bizzi injects at launch (§6 `mcpInjection`, §12.5). Open design questions for when it's built:
+
+1. **Where a server is defined.** Either bizzi keeps one list per scope (machine, project, workspace, like knowledge scopes) and injects it into every agent at launch, or bizzi writes each agent's own config files. Injection works the same across agents and leaves their files alone, but servers bizzi adds wouldn't exist outside bizzi. Writing config files is the opposite.
+2. **Secrets.** Env vars and headers (API tokens) belong in bizzi's secret store, never in the wire protocol or the event log.
+3. **OAuth logins** (`needs-auth`): Claude and Codex each run their own MCP OAuth flow (Codex: `mcpServer/oauthLogin`). A "Log in" button per server would start the agent's flow and show its URL like `login.prompt`.
+4. **Applying changes to a live session**: Claude can swap servers mid-session (`setMcpServers`); Codex and OpenCode need a restart or a runtime registration. The UI has to say which applies.
+5. **Per-session toggles** (switching a server off for one session to save context) versus persistent config.
 
 ## 7. ADE provisioning
 
@@ -294,7 +343,7 @@ Exact commands get verified per release in CI; recipes are data, so fixing one d
 
 **Ownership.** bizzi installs an ADE where none exists, using the recipe's preferred method (per-user, no sudo). An install that's already there is adopted as-is and never silently replaced.
 
-**Supported versions.** Each recipe declares the versions bizzi supports (OpenCode `>=2.0.0`; the others, the adapter's tested range). The probe reports `support: ok | untested | unsupported`, with a reason and a remedy.
+**Supported versions.** Each recipe declares the versions bizzi supports (OpenCode `>=2.0.0`; agy `>=1.5.15`, for `agy acp`; the others, the adapter's tested range). The probe reports `support: ok | untested | unsupported`, with a reason and a remedy.
 
 - `unsupported` raises an alert: a banner on the machine, an inbox item, and a warning on the machine header in the sidebar (§11.1).
 - Structured sessions refuse to start on an unsupported install (`BizziError`); terminal mode is offered instead.
@@ -314,7 +363,7 @@ Exact commands get verified per release in CI; recipes are data, so fixing one d
 - bizzi detects URLs and one-time codes in the output and shows them as **Open link** / **Copy code** buttons, so you can complete the OAuth on your phone or laptop browser even though the CLI runs on a headless box.
 - Flows that need a `localhost` redirect on the remote machine need a forwarded port: the node exposes the callback port through the hub tunnel for the duration of the login.
 - Headless-friendly alternatives where they exist: long-lived tokens (e.g. Claude's `setup-token`), device-code login, API keys (stored in the node's keychain/secret store, never in the hub).
-- agy: Google sign-in is interactive in its TUI; on headless boxes it needs a Gemini API key.
+- agy: Google sign-in is interactive in its TUI (structured sessions reuse that login); `agy acp --login` signs in from a terminal without a browser; on headless boxes it needs a Gemini API key.
 
 **Dependency packs (later):** git, gh, Node, Python, Playwright browsers, Xcode CLT, per machine, using the same recipe mechanism.
 
@@ -325,10 +374,31 @@ Exact commands get verified per release in CI; recipes are data, so fixing one d
 - Offline: the desktop app keeps working against its own node. On reconnect the outbox uploads events, and knowledge replicates.
 - Missed events replay from the last `seq`; push notifications cover the gap (approvals, questions, turn done).
 
+### 8.1 Keeping the machine awake
+
+The node holds its own machine awake while its agents work, so a laptop doesn't fall asleep mid-turn and drop off the hub. It runs in the core (`packages/core/src/power.ts`), not the desktop shell, so headless `bizzi serve` does it too.
+
+- **Setting, per machine, stored on the node** (`machine.set { keepAwake }`, shown on the machine page): *when*: `off`, `turns` (a session is running a turn or a terminal session is busy; the default), or `turns_and_background` (also while a session has background work the agent watches, `background.updated`); and *power*: only on a power adapter (the default) or also on battery.
+- **Linger:** after the last work ends the hold stays for 90 s, since a follow-up from the phone often comes a minute later. Turning the setting off or narrowing it releases at once; so does switching to battery when it's adapter-only.
+- **Power source:** read when the work changes (a reading up to 10 s old is reused) and polled every 60 s while it matters, so unplugging releases the hold and plugging back in takes it again.
+- **Status:** `MachineInfo.keepAwake` (`active`, `since`, counts of the turns and background sessions that count, `lingerUntil`, `power`, `pausedOnBattery`), republished with `machine.updated`. The machine page and its sidebar header show it, and `bizzi status` prints it.
+- **Only idle system sleep is held, never the display.** On macOS a closed lid on battery still sleeps the Mac (unless an external display is attached); overriding that needs root (`pmset disablesleep`), which bizzi doesn't do.
+- **Backends are child processes tied to the core's pid,** with no native add-ons, so a crashed core never leaves the machine held. macOS: `caffeinate -i -w <pid>` (visible in `pmset -g assertions` as "caffeinate command-line tool") and `pmset -g ps`. **Linux and Windows are not done yet** ([landscape.md](landscape.md) §4.8); there `supported` is false and the setting shows as unavailable.
+
+### 8.2 macOS permissions ahead of time
+
+Agents on a Mac hit macOS privacy prompts (TCC) mid-run: Accessibility for UI automation, Screen Recording for screenshots, Automation for AppleScript, folder access, the local network. Settings › Permissions (every Mac) and each Mac's machine page list them with their state and a button to grant each one before a run. It lives in the core (`packages/core/src/permissions.ts`), so it works for a remote Mac through the hub too.
+
+- **Who gets the grant:** macOS grants to the *responsible* process, the app that started the node: `bizzi.app` for the desktop app, the node binary itself under launchd. Every agent the node starts inherits it. The page names it (`MachinePermissions.grantee`, from `responsibility_get_pid_responsible_for_pid`).
+- **Checking never prompts** (`machine.permissions`): one `osascript -l JavaScript` call for `AXIsProcessTrusted`, `CGPreflightScreenCaptureAccess` and `AEDeterminePermissionToAutomateTarget` (System Events, Finder; System Events is started in the background first), plus whether the system TCC database is readable (Full Disk Access). With Full Disk Access the TCC rows fill in App Management and the folders. Folders otherwise read as unknown until asked (macOS has no check that doesn't prompt); the local network can never be checked.
+- **Asking** (`machine.permission.request { id, action }`): `ask` shows the macOS prompt (the prompting variants of the calls above, listing the folder, one mDNS query for the local network) and waits for the answer, up to 3 minutes; the hub relays it with a matching timeout. Accessibility and Screen Recording prompt only once per app, so asking also opens their System Settings pane when they're still off. Full Disk Access and App Management have no prompt: `ask` and `settings` open the pane and show the app in Finder to drag in.
+- Prompts need a logged-in GUI session (`gui`); without one the page says so and asking fails `unsupported`. Linux and Windows report `supported: false`.
+
 ## 9. Knowledge & memory (summary; details in [knowledge.md](knowledge.md))
 
 - **Rules** (always injected) and **memories** (ranked digest + search), one scope model: global > machine > project > workspace > session, optionally limited to certain agents.
 - **One pipeline for every agent:** MCP tool calls, harvested native memory, transcript extraction and UI edits all go through a configurable acceptance policy; reads come from one resolver keyed on (agent, machine, project, workspace).
+- **bizzi-memory MCP tools** (every agent session): `memory_search`, `memory_add`, `rule_add`, `knowledge_update`, `knowledge_forget` to search and write; `knowledge_list`, `rules_in_effect` and `knowledge_get` to see what applies to the session (with ids, history and its own pending suggestions); `knowledge_promote` to propose moving an item to a wider scope; `history_search` (full-text search over the project's past prompts and replies on this node, SQLite FTS5 in the event store) and `handoff_brief` (what a session was asked, did and left open) for earlier sessions, through the node's `history.*` methods. Writes go through the acceptance policy; approving suggestions stays with the user. Details in [knowledge.md](knowledge.md) §5.
 - **Launch mode** injects into sessions bizzi starts; opt-in **ambient mode** serves the same knowledge to agent sessions bizzi didn't start.
 
 ## 10. Security & auth
@@ -346,7 +416,7 @@ Exact commands get verified per release in CI; recipes are data, so fixing one d
 
 One UI codebase for every client: desktop app (macOS, Windows, Linux), phone (Android; iOS best-effort), browser client served by the hub. React, in Electron / Capacitor / the browser (tech-choices D0b).
 
-Screens: the **machine → workspace tree** (the desktop sidebar; the Machines tab on the phone) → **machine page** (opened from its tile: online, headful/headless, power, its workspaces with "Add workspace", ADE status with install/update/login buttons and update/restart policies, API keys, widgets, machine settings such as agent-to-agent limits) → **workspace** (sessions, project links) → **sessions** (timeline, composer, inline approvals, plan/todos, diff review, terminal tab, raw-events tab) · **inbox** (approvals, questions, finished turns, knowledge suggestions) · **knowledge browser** (by scope, provenance, policy) · **settings** (app-level only: appearance, knowledge, devices, connection).
+Screens: the **machine → workspace tree** (the desktop sidebar; the Machines tab on the phone) → **machine page** (opened from its tile: online, headful/headless, power, its workspaces with "Add workspace", ADE status with install/update/login buttons and update/restart policies, API keys, widgets, machine settings such as agent-to-agent limits) → **workspace** (sessions, project links) → **sessions** (timeline, composer, inline approvals, plan/todos, diff review, terminal tab, raw-events tab) · **inbox** (approvals, questions, finished turns, knowledge suggestions) · **knowledge browser** (by scope, provenance, policy) · **settings** (app-level only: appearance, hotkeys, knowledge, devices, connection).
 
 Mobile-first touches: approve/deny from the notification, voice input, file-by-file diff review, share sheet into a session.
 
@@ -354,29 +424,33 @@ Theming: themes are semantic UI tokens, a terminal palette and layout tokens, pe
 
 ### 11.1 Sidebar: machines, workspaces, agent indicators
 
-Machines first, workspaces (usually a repo) under each, as in Herdr. Two references to steer between: Herdr rolls every agent in a space into one dot, which can't tell one agent from six; a cmux workspace card shows the last message, every status line, every directory and branch, and a PR link, which is too busy to scan. Target: a quiet workspace is one line; a row grows only when it has something worth reading.
+A file tree: machines first, workspaces (usually a repo) under each, and under each workspace its open sessions (ended ones leave the tree and are listed under **Ended (n)** on the workspace's page, newest first: open one to read it, its ↻ button or right-click › Reopen session lets it take messages again; a search box above them filters by name as you type and, from three characters, by what was said (`history.search` over the repo and its worktrees), showing the matching text under each card; opening one found that way opens its find bar on the matched words), then, under a small **Worktrees** heading, the worktrees that have sessions you started there, with guide lines and a chevron to fold each level. A worktree only helpers work in gets no node (its branch shows on the helpers' rows), unused worktrees get no line at all (the workspace's page lists them, and each one's page removes it), and the tree shows no ahead/behind line under a workspace (that is on its page too). Two references to steer between: Herdr rolls every agent in a space into one dot, which can't tell one agent from six; a cmux workspace card shows the last message, every status line, every directory and branch, and a PR link, which is too busy to scan. Target: a quiet workspace is one line; a row grows only when it has something worth reading.
 
 ```
 ▾ This computer              6 · 1 waiting
-  W website    main*                ⚠ ◐ ◐ ●
-    ⚠ Claude: approve `bun run build`?
-  C core       master                     ◐
-  P plugins    main            ● ● ● ● +3
-    PR #27 open · CI ✓ · ↑2
-▾ mac-mini                   1
-  E extensions main                       ✓
-    ✓ Codex: removed five unused selectors
+│ ▾ W website    main*
+│ │   ⚠ Fix the build script   ▬▬── 41%
+│ │     approve `bun run build`?
+│ │   ◐ Review the header PR   ▬─── 18%
+│ │   ▾ ⎇ feat/nav
+│ │       ● Nav spacing         ▬▬▬─ 77%
+│ ▸ P plugins    main            ● ● ● ● +3
+│     PR #27 open · CI ✓ · ↑2
 ▸ vps (offline)              2 (cached)
 ```
 
-**Row 1 (always):** workspace icon, name, branch (`*` when dirty), then the agent marks, right-aligned.
+**Session rows (open workspace):** one per open session. Helpers sit directly under the session that started them, one indent per level (capped at three), wherever they run: a helper in another worktree carries a muted `⑂ branch` chip (with `*` when it has uncommitted changes) instead of being listed under that worktree. A helper only nests under a parent that is live and on the same machine; otherwise it is a top-level row of its own workspace. A parent with live helpers has a caret that folds them away (remembered per device; the open session unfolds its parents) and their count; an open nest ends with a muted "n helpers ended" line linking to the parent, since ended helpers aren't rows. Each row has the agent mark in its state, the name (a terminal icon for terminal sessions), and a context bar read like the session header's (fill = share of the usable window, amber from 80%, red near compaction; the number is the share of the whole window), from `SessionInfo.context`, which the node keeps from the latest `context.updated` so sessions nobody has open show it too. A waiting or failed session has its reason on a second line. The row opens the session and is highlighted while it's open; right-click gives the session menu. Session rows don't count toward the auto width.
 
-- One mark per live session, at most four, then `+n`. Order: waiting, failed, working, done-unseen, idle.
-- Mark = the agent-type icon with a ring in the state color; plain dots when the sidebar is narrow.
-- States: **⚠ waiting** (approval, question, login; amber, pulses) · **✗ failed** · **◐ working** (spins) · **✓ done, not yet seen** (clears when the session is opened) · **● idle** (gray, hollow).
+**By state (optional view):** a toggle above the tree (Workspaces / By state, also ⌘G and View › Toggle Sidebar by State; remembered per device) swaps the tree for one list of every live session on every machine under counted headers in urgency order: **Needs you** (waiting), **Failed**, **Working** (working and background), **Done** (not yet seen), **Idle**. Empty sections are hidden; each folds (remembered per device), Idle starts folded beyond five sessions, and a section holding the open session stays open. Rows are the tree's session rows with the workspace tile and name in front of the title (and the machine, with more than one). Helpers are rows of their own under their own state, showing `↳ parent title` instead of the workspace, so a helper waiting on you is under Needs you even when its parent is idle. Waiting sessions are longest-waiting first, the rest most recent first. Ended sessions and workspaces live in the tree view.
+
+**Row 1 (always):** chevron, workspace icon, name, branch (`*` when dirty); when folded, the agent marks right-aligned. On hover (desktop) a **+** starts a session there with the default profile, like ⌘T. Folded state is stored per device; everything starts open.
+
+- One mark per live session, at most four, then `+n`. Order: waiting, failed, working, background, done-unseen, idle.
+- Mark = the agent-type glyph on a tile in the agent's identity color (Claude orange, Codex violet, OpenCode green, agy blue, shell silver, API chat pink; theme-resolved `--agent-<kind>`), then the state symbol in the state color. Rows of several marks put the state symbol as a badge on the tile's corner; a narrow sidebar shows only the state symbols. State is told by shape as well as color, for colorblind users: working is a spinning arc, background a slowly turning dotted ring, waiting a pulsing warning triangle, done a check, failed a cross, idle a hollow dot. A waiting session's row also says **Needs you** in a solid waiting-colored pill.
+- States: **⚠ waiting** (approval, question, login, or a reply that ends by asking you something in plain text (`SessionInfo.asks`, a heuristic: one of the last two sentences of its final paragraph ends in "?"; it stays until your next message or **Dismiss question**, not just until you look, and the hub pushes it like a question); amber, pulses) · **✗ failed** · **◐ working** (spins) · **∿ background** (the turn is over but the agent left work running, such as a shell command it waits on or a subagent; working color, a dotted ring that turns slowly; the session row's second line names the work; when that work finishes and the agent picks things up on its own, that's a turn again (`turn.started.agent`, shown as "continued on its own") and the session is working) · **✓ done, not yet seen** (clears when the session is opened) · **○ idle** (gray, hollow).
 - Helper sessions (§12.1) count inside their parent's mark as a small number, not as marks of their own.
 
-**Row 2 (only when something needs you):** the single most urgent item in the workspace, one line, ellipsised: waiting (with the reason) > failed > done-unseen (first line of the final message). Clicking it opens that session directly.
+**Row 2 (folded workspaces, only when something needs you):** the single most urgent item in the workspace, one line, ellipsised: waiting (with the reason) > failed > done-unseen (first line of the final message). Clicking it opens that session directly.
 
 **Row 3 (only when not default):** repo state: PR and CI status, ahead/behind. Hidden when there's no PR and the branch is in sync. PR/CI needs a forge integration on the node (`gh` first); without one the row shows ahead/behind only.
 
@@ -384,7 +458,11 @@ Machines first, workspaces (usually a repo) under each, as in Herdr. Two referen
 
 **Desktop sidebar = the tree** (Herdr-style; no separate Machines/Workspaces pages, `#/machines` and `#/workspaces` open the selected machine's page). Header: logo and connection status, then icon buttons for Inbox (waiting badge), Knowledge (suggestion badge) and Settings. Footer: light/dark toggle and disconnect.
 
-**Width:** a drag handle on the right edge (keyboard: focus it, arrows resize, Home/End jump, Enter fits) sets a manual width in [200, min(480, 40% of the window)]. **Auto** (the default) fits the widest row 1 or machine header (rows 2 and 3 don't count), clamped to [220, 360], and shrinks on narrow windows so the main pane keeps 640 px. Double-click the handle, its context menu, or Settings → Appearance returns to auto. Stored per device; rows ellipsise at any width. Measured once per frame at most, from a hidden max-content copy, only when the tree changes.
+**Hotkeys** (Settings › Hotkeys, each switchable per device): **⌘N / Ctrl+N** opens Add workspace for the machine you're on (the open page's machine, else the selected one); **⌘T / Ctrl+T** starts a session in the open workspace (the workspace page, or a session's) with the default agent's ★ profile and opens it; **⌘W / Ctrl+W** ends the open session (`session.stop`; it asks only while a turn is running) and opens the next live session in its workspace, else the workspace page; a toast at the right end of the bottom bar offers Undo (`session.reopen`). On other pages of the desktop app it closes the window, which otherwise closes with ⇧⌘W / Ctrl+Shift+W. Deleting a session for good is the session page's red trash button or Delete… in its menu. The desktop File menu lists all three without registering them, so the keys reach the UI; clicking the item sends the same command (`bizzi:command`). In a terminal session on Windows and Linux, Ctrl+N, Ctrl+T and Ctrl+W go to the shell. Browsers may keep these keys for new window, new tab and close tab.
+
+**Search** has two hotkeys, switchable like the others. **⌘F / Ctrl+F** (Edit › Find in Session) opens a find bar above the open session's conversation: case-insensitive text over prompts, replies, thoughts, tool calls (name, input, output), approvals, questions and file diffs, with "n of m", Enter / ⇧Enter for next and previous, Esc to close. The timeline is virtualized, so matches come from the items, not the page: a jump scrolls the row in, a collapsed part holding the current match (tool card, thought, long prompt, diff) opens while it's current, and the rows in view paint every match and the current one with the CSS Custom Highlight API. A new query starts at the match nearest the view. In a terminal session it searches the scrollback (`@xterm/addon-search`). Off a session page ⌘F is left to the browser. **⌘K / Ctrl+K** (Go › Go to…, also the search button in the sidebar header and on the phone's Machines page) opens Go to…: sessions (live and ended), workspaces and machines by name on every machine, grouped and ranked (title start, word start, substring, then agent, model, workspace, branch or machine), live sessions and recent workspaces before you type; from three characters also **Mentioned in conversations**, `history.search` on every online machine, whose result opens the session with its find bar on the matched words. Both keys go to the shell inside a terminal on Windows and Linux.
+
+**Width:** a drag handle on the right edge (keyboard: focus it, arrows resize, Home/End jump, Enter fits) sets a manual width in [200, min(480, 40% of the window)]. **Auto** (the default) fits the widest row 1 or machine header (rows 2 and 3 don't count), clamped to [220, 400], and shrinks on narrow windows so the main pane keeps 640 px. Double-click the handle, its context menu, or Settings → Appearance returns to auto. Stored per device; rows ellipsise at any width. Measured once per frame at most, from a hidden max-content copy, only when the tree changes.
 
 **Settings split:** the gear opens app-level settings only (appearance, knowledge, devices, connection). Anything about one machine (agents, policies, API keys, widgets, agent-to-agent limits) lives on that machine's page, never in both places.
 
@@ -454,7 +532,7 @@ One composer, no navigation: you type what you want, and bizzi decides where it 
 - **Composer:** typing pauses for 500 ms → `route.suggest`; the line under the composer shows the target, the agent and why ("mock/keywords 94%", "rule: prod → prod-access", "as named"). Enter sends only when the suggestion is `confident` and its machine is online; it starts a structured session there (`session.create` + `session.send`, title from the prompt's first line) with the routing tokens removed from the text, and the view moves to `#/ask/<session>`. Not confident (or "change"): the candidates as buttons, the `note` (or "not sure: 55% laptop · acme-shop, 41% mac-mini · acme-shop"), and "other…" (a filterable list of every workspace on an online machine, plus "New workspace…", which opens the folder picker). A server without `route.suggest` still works: you pick from "other…".
 - **Agent:** `/agent` (or a rule's agent) if installed on the target machine, else the agent of the workspace's most recent session (the closest thing to a workspace default; there's no stored one), else a logged-in structured agent, else the first installed. A small select on the target line changes it; the shell is never offered.
 - **Autocomplete** (client-side from the store): `@` lists machines, online first, offline disabled ("offline"); names with spaces insert the hostname. `#` lists workspaces (no worktrees), only the named machine's when the prompt has a `@machine`; a name on several machines shows the machine and inserts `@machine #workspace`. `/` lists agents and disables the ones not installed on the target (the `@` machine, else the `#` workspace's machine, else any online machine). Arrows, Enter/Tab, Escape.
-- **Step 2, continuation (client):** in `#/ask/<session>` a follow-up goes to that session (send, or steer while it works) while it's live: not ended or failed, structured, machine online. Any real `@`/`#`/`/` token routes afresh, as does "New task". The `Noul` follow-up classifier isn't used.
+- **Step 2, continuation (client):** in `#/ask/<session>` a follow-up goes to that session (send, or steer while it works) while it's live: not closed (`ended`), structured, machine online. A `failed` session resumes on the follow-up. Any real `@`/`#`/`/` token routes afresh, as does "New task". The `Noul` follow-up classifier isn't used.
 - **Step 3, routing rules:** `RoutingRule { match, tag | machineId | workspaceId, agent? }`, stored where routing happens (hub: `hub.db`; node in local mode: `<data dir>/routing.db`), edited under "Routing rules and recorded routes" on the Ask page (`route.rules.get` / `route.rules.set`). A rule matches whole words or phrases, case-insensitive, `prod*` for a prefix, and is deterministic, so it runs before any classifier. The first matching rule narrows the targets: one left → `source: 'rule'`, confident; several → the classifier chooses among only those (with no classifier, the user picks); its machines offline → `none` with "rule "…": laptop is offline", never a silent reroute. `@`/`#` tokens skip rules. Decision: a rule leaving several targets does let the classifier see the prompt; point the rule at a machine or workspace when it must not reach a hosted one.
 - **Recorded routes** (`route.record`, `route.decisions`): every routed send is recorded where routing happens, with the prompt as typed, the candidates offered, source, confidence, classifier model and machine, rule, the chosen machine · workspace · agent, `via` (suggested / picked / other) and `overridden` (chosen ≠ top candidate). All sends, not just overrides: accepted ones are labels too, `overridden: true` filters the strong ones. At most 10,000 kept. The rules panel shows the count and downloads them as JSON. After an override a hint offers "Make a rule…" with the chosen workspace filled in.
 - **Mock:** `?mock=1` routes with a keyword "classifier" and a seeded `production, prod* → prod-access` rule; `#/ask?text=…` prefills the composer (also for launchers and share targets).
@@ -470,6 +548,24 @@ Reference: Browser Use's ultrafast mode uses Jev the same way: structured state 
 - Only online machines are offered; a sleeping laptop shows as "asleep" (§8), never as the silent choice.
 - Overrides are recorded, and repeated overrides suggest a routing preference ("you always move prod questions to the laptop: make it a rule?").
 - Where no workspace fits, offer "new workspace" (folder picker) or a scratch workspace on the chosen machine.
+
+### 11.3 Several windows (later)
+
+Desktop only. Like most editors, bizzi can open more than one window: **File › New Window** (⌘⇧N / Ctrl+Shift+N), **Open in New Window** on a session, workspace or machine (context menu, or ⌘-click a sidebar row), and **New Window** in the Dock menu and the menu bar bee. Examples: two sessions side by side on two screens, the Inbox on one screen and a session on the other, or one window on **All machines** and another on **This computer**.
+
+- **Each window is a full client.** It has its own route (open session, page), its own sidebar view and its own connection target (hub or this computer). Each opens its own connection to the same local core or hub, which already serves many clients (desktop plus phone), so the protocol doesn't change. The cost is one more subscription and replay per window, which is acceptable.
+- **Same session in two windows:** allowed. Both are live, as with desktop plus phone. Each window keeps its own composer draft, as it does today. Syncing drafts between windows would be new work, and nothing needs it.
+- **Shared vs per-window state:** user-wide prefs (theme, fonts, density), per-device prefs (mode, folded sidebar sections) and the store cache stay app-wide (localStorage is shared by every window). Per window: route, sidebar view (tree / by state), split and panel layout, find bar, connection target. These live under a window id, not in plain localStorage.
+- **Main process:** today it holds one `win`. That becomes a window registry, and each thing that targets "the window" gets a rule:
+  - **Menu commands and hotkeys** go to the focused window.
+  - **Update state and the new connection after a core restart** (`IPC_CONNECTION`) go to every window.
+  - **Deep links and notification clicks** go to a window already showing that session, else the last-focused window. They never open a new window unless asked.
+  - **`second-instance` / `activate`** shows the last-focused window, and opens one if none is left.
+  - **Window state:** `window.json` becomes a list of windows (bounds, display, route, connection target). The windows are restored on launch in their last stacking order.
+- **Seen and notifications:** a session counts as seen when it's open in a focused window (any one). A notification for a session that's in front of you in a focused window is skipped.
+- **Closing:** closing a window never stops anything. The last window closing keeps today's behavior: on macOS bizzi stays in the menu bar, elsewhere it quits.
+- **Unchanged:** test builds keep their separation, and smoke runs open exactly one window. The phone and the browser client stay single-window (a browser can open more tabs, and each tab already works as a client).
+- **Later still:** tearing a session tab out into its own window, and dragging it back.
 
 ## 12. Orchestration
 
@@ -492,16 +588,17 @@ Node-local MCP tools, injected next to the knowledge MCP server:
 - `session_wait { sessionId, until: "idle" | "waiting" | "done" | "ended", timeout }`
 - `session_read { sessionId, since? }`: structured summary of events since a cursor
 - `session_stop { sessionId }`, `sessions_list` (this session's helpers)
+- `sessions_overview { workspace?, status?, agent?, updatedSince?, waitingOnly?, machine?, offset?, limit? }` and `session_peek { sessionId, since?, detail? }`: read-only views over **every** session on the node, not only helpers (below)
 
 **Boundary: the machine.** Without `machine`, `workspace` must be on the parent's node, so the node serves these tools without the hub and they work offline. Helpers on other machines go through the hub (§12.4).
 
-The helper records `spawned_by`. A `child` helper stops when its parent stops or ends; a `detached` one outlives it. Helpers appear nested under their parent in the session list and count inside the parent's mark in the sidebar (§11.1).
+The helper records `spawned_by`. A `child` helper stops when its parent stops or ends; a `detached` one outlives it. Helpers appear nested under their parent in the session list and the sidebar, even when they work in another worktree, and count inside the parent's mark (§11.1).
 
 ### 12.2 Guardrails
 
 - **Depth limit:** default 2 (parent → helper → helper's helper), configurable per workspace. `session_start` beyond the limit fails with a `BizziError`.
 - **Concurrency:** max live helpers per parent and per machine; extra starts queue or fail, by setting.
-- **Permissions:** a helper's permission mode is never looser than its parent's.
+- **Permissions:** a helper's permission mode is never looser than its parent's. When `session_start` names no mode, a helper of the parent's own agent starts in the parent's mode; another agent starts at its default, capped at the parent's level.
 - **Approvals:** a helper's approvals go to you (inbox, push) by default. Letting the parent answer them is an explicit per-workspace opt-in.
 - **Budget:** an optional spend cap per session tree, counted on `metered` providers only (§12.3).
 
@@ -538,15 +635,21 @@ Budgetless doesn't mean unlimited: GPU capacity is the limit, so a provider can 
 - **Worktrees.** `worktree.create` adds a git worktree at `<repo>.worktrees/<branch>` next to the repository (slashes and unsafe characters in the branch become `-`; a numeric suffix avoids clashes) unless `path` is given, and registers a workspace of kind `worktree` under the repo workspace. A worktree of a worktree groups under the same repo workspace. If a registered worktree already has the branch, that workspace is returned. `worktree.remove` never deletes the branch. It refuses uncommitted or untracked changes unless `force`, refuses while any session that isn't ended or failed uses the worktree, and prunes a worktree whose directory is already gone. `workspace.remove` on a repo workspace that still has worktree workspaces is refused, so they are never orphaned.
 - **Transport and caller identity.** `@bizzi/orchestration` serves the tools as the `bizzi-agents` MCP server over stateless Streamable HTTP, on a loopback port of its own. It never uses the client listener, which may be bound to `0.0.0.0`. Each structured session bizzi starts gets an `http` server spec with a bearer token minted when its agent process starts. The token identifies the caller, is replaced on every agent start, and is revoked when the session ends, fails or is removed. Terminal sessions and sessions at the depth limit get no tools. The injection composes with the knowledge hook: `NodeExtension.prepareStart` runs after `NodeOptions.prepareStart` and the results are merged.
 - **Ownership.** A session can only send to, wait on, read or stop helpers it started itself.
-- **Cascade.** A `child` helper stops when its parent stops, ends, fails or is deleted, recursively. `detached` helpers keep running. On node start, children of sessions that have ended are stopped.
+- **Seeing other sessions** (built 2026-11-27). `sessions_overview` and `session_peek` are read-only and see every session on the node, with the same trust the agent already has as the node's OS user (a paired device sees the same). Neither lets a session drive one it didn't start: `session_send`, `session_answer`, `session_interrupt` and `session_stop` keep the ownership rule. Core: `History` in `packages/core/src/history.ts` (`node.history`). The same listener serves bizzi-memory's session history on `POST /history`, with a separate per-session token ([knowledge.md](knowledge.md) §5).
+  - **Overview entry.** id, title, agent, status, `updatedAt`, workspace (id, path, name, kind, branch: a worktree's own, a repo's from `git status`), `self` for the caller, `parentId` / `scope` / `helpers` for the helper relation, `turnOpen` (a turn in flight or about to start), `background` (work left running), the last user prompt (300 chars) and the last top-level assistant reply (500 chars). The last prompt skips turns bizzi sent itself (`auto`, `agent`, and text starting with `[bizzi]`, such as the continuation after a restart). Both come from a newest-first walk of the channel's key (`Store.latestOfTypes`), at most 400 events of those types back.
+  - **Waiting on the user.** `waiting` lists pending approvals, questions and a budget stop, or the status `waiting_input` / `waiting_approval` when nothing is pending here (a login). As a labelled heuristic, `waiting.asks { heuristic: true, question }` marks an idle session whose last reply came after the last prompt and ends by asking something: one of the last two sentences of its last paragraph ends with `?`, outside code blocks.
+  - **Filters.** `workspace` (id or path; a repo workspace includes its worktree workspaces), `status` (default: everything but `ended`), `agent`, `updatedSince` (ISO time or `90m` / `6h` / `2d` / `1w`), `waitingOnly`. Newest first, `limit` 20 by default and at most 50, `offset` / `nextOffset` for paging, and a page stops early past about 40 000 characters of JSON.
+  - **Other machines.** With `machine` (name or id) and a hub link, the overview comes from the hub's index (`sessions.list`, `workspaces.list` through node → hub requests): titles, states, workspaces and helper relations, but no prompts, replies or pending details, and `waiting` is the status only (`source: 'hub-index'`). `session_peek` is this node only.
+  - **`session_peek`** is `session_read`'s summary (`Orchestrator.summarize`) for any session on the node, plus its title, workspace, parent and last prompt. `waitingOn` lists what it waits on, never with answerable `items`.
+- **Cascade.** A `child` helper stops when its parent is closed or deleted, recursively (§4.1). A parent whose agent crashed resumes, so its helpers keep running. `detached` helpers keep running. On node start, children of sessions that were closed are stopped.
 - **Limits.** Live helpers (not ended, failed or queued) count toward `maxHelpersPerParent` (from the parent workspace's settings) and `maxHelpersPerMachine` (machine settings). With `onLimit: 'queue'` the helper is registered as `starting` with reason `queued: …` and starts when a slot frees up. Queued helpers end on a node restart.
 - **Permissions.** Modes are compared on one scale:
   - 0 read-only: Claude `plan`, Codex `read-only`, OpenCode `plan`
-  - 1 asks: Claude `default` and `dontAsk`, Codex `untrusted`
-  - 2 edits the workspace: Claude `acceptEdits`, Codex `auto`, OpenCode `build`
+  - 1 asks: Claude `default` and `dontAsk`, Codex `untrusted`, agy `default` and `plan` (agy's plan mode plans first but isn't read-only)
+  - 2 edits the workspace: Claude `acceptEdits`, Codex `auto`, OpenCode `build`, agy `accept-edits` and `auto`
   - 3 unrestricted: Claude `bypassPermissions`, Codex `full-access`
 
-  A helper gets its requested mode (or its agent's default), capped at the parent's level. An unknown parent mode counts as 1, and an unknown requested mode inherits the parent's. agy and shell run at their own defaults, which ask, and are refused under a read-only parent. `session.set` keeps the cap: a helper's mode can be tightened later but not loosened beyond its parent's (`conflict`).
+  A helper gets its requested mode (or its agent's default), capped at the parent's level. An unknown parent mode counts as 1, and an unknown requested mode inherits the parent's. agy has no read-only mode and shell has no modes, so both are refused under a read-only parent. `session.set` keeps the cap: a helper's mode can be tightened later but not loosened beyond its parent's (`conflict`).
 - **Approvals.** A helper's approvals and questions always go to you (inbox, push). By default the parent only sees them as the reason `session_wait` returns.
 - **Parent answers approvals** (built 2026-11-25). With `parentAnswersApprovals` on for the parent's workspace, `session_start` records `parentAnswersApprovals: true` on the helper's `SessionInfo`. The parent may answer only while that flag is set *and* the setting is still on, so turning the setting off takes effect at once.
   - **Seeing them.** `session_wait` and `session_read` (`waitingOn.items`) list the helper's pending approvals and questions with their ids, the approval input (truncated), and `parentMay`: what the parent may do (`allow`/`deny` for approvals, `answer`/`cancel` for questions), with a `note` saying why when it may only deny. `until: "done"` also returns for a new item the parent may allow or answer, once per item, so a parent can unblock its helper without polling. Deny-only items don't wake `done`, and they stay with you.
@@ -572,7 +675,7 @@ Budgetless doesn't mean unlimited: GPU capacity is the limit, so a provider can 
 | **M2 provisioning + breadth** | install/update/login recipes; supported-version alerts, method migration, update policy, restart-on-new-version (§7); OpenCode adapter; terminal mode + agy; desktop + phone shells; headful Mac install; context bar, per-login usage meters, `http`/`command` widgets ([usage.md](usage.md) §5) | install and log in Codex on a fresh Linux box entirely from the phone; all four agents usable | Built: recipes with supported versions, adopted-install detection, `agent.migrate`, update/restart policies and install watching; OpenCode adapter; terminal mode (`@bizzi/pty`: agy, shell, OSC 7501); Electron and Capacitor shells; context bar, `usage.list`, `http`/`command` widgets; themes; restart-and-resume on a new agent version (updates.md §5, §8), including shared OpenCode servers, fallback to the previous version, resume after node restarts and an inbox item for `ask`. Open: restarting an external OpenCode service (updates.md §8). |
 | **M3 knowledge** | rules + memory store, MCP server, injection, harvest, acceptance policy, inbox | a rule set in Claude applies to Codex in the same workspace, on another machine too | Built on each node: `@bizzi/knowledge` store, bizzi-memory MCP server, session-start injection, Claude/Codex harvest, acceptance policy and inbox (`knowledge.*`). Replication through the hub (`knowledge.sync.pull`/`push`, a hub copy, offline catch-up; [knowledge.md](knowledge.md) §9.4), the `tag` scope, `machine.set` and the machine card ([knowledge.md](knowledge.md) §9.1, §9.2), and the Claude-first iteration ([knowledge.md](knowledge.md) §8: harvest triggers, no double delivery, Add to AGENTS.md). |
 | **M4 orchestration (one machine)** | worktrees as workspaces; agent-to-agent MCP tools (§12.1); guardrails (§12.2); billing classes and budgetless providers (§12.3); fan-out + compare view; helper budgets, preflight and tree view ([usage.md](usage.md) §2) | Claude asks Codex to review its change in a worktree on the same machine, waits, reads the findings and fixes them, while you watch both from the phone; local-model helpers don't count toward the budget | Built: `worktree.*`, `seen_through`, the bizzi-agents MCP tools (`@bizzi/orchestration`), guardrails and `orchestration.settings.*`, billing classes, session and tree budgets, helpers nested in the sidebar, the helper tree view, fan-out with session groups, context baselines, the preflight, the compare view, and a parent answering its helpers' approvals and questions (`parentAnswersApprovals`). `npm run smoke:v12` covers the one-machine flow offline. |
-| **M5 later** | cross-machine agent-to-agent via the hub (§12.4), one-pane mode with routing (§11.2), pipelines/watchers, container workspaces, fork-to-machine, tool bridging, API chat, color/tags per machine and workspace (sidebar and headers), team (orgs, sharing, Postgres; deprioritized, decision 1) | | Built: cross-machine helpers through the hub and node → hub requests (§5.4, §12.4); fork to machine; one-pane mode (§11.2: the Ask composer with `@` `#` `/` autocomplete, explicit tokens, routing rules, recorded routes, the option-logit classifier, borrowed classifiers); pipelines ([pipelines.md](pipelines.md)); container workspaces (`container.*`, docker exec, the dind compose profile); API chat (`@bizzi/adapter-api`); identity color, icon and tags per machine and workspace (§11.1). Open: watchers ([pipelines.md](pipelines.md) §5) and tool bridging ([topology.md](topology.md) §6.2), both designed, not built; a UI to create a container workspace; team (deprioritized). |
+| **M5 later** | cross-machine agent-to-agent via the hub (§12.4), one-pane mode with routing (§11.2), pipelines/watchers, container workspaces, fork-to-machine, tool bridging, API chat, color/tags per machine and workspace (sidebar and headers), team (orgs, sharing, Postgres; deprioritized, decision 1) | | Built: cross-machine helpers through the hub and node → hub requests (§5.4, §12.4); fork to machine; one-pane mode (§11.2: the Ask composer with `@` `#` `/` autocomplete, explicit tokens, routing rules, recorded routes, the option-logit classifier, borrowed classifiers); pipelines ([pipelines.md](pipelines.md)); container workspaces (`container.*`, docker exec, the dind compose profile); API chat (`@bizzi/adapter-api`); identity color, icon and tags per machine and workspace (§11.1). Open: watchers ([pipelines.md](pipelines.md) §5) and tool bridging ([topology.md](topology.md) §6.2), both designed, not built; several desktop windows (§11.3), arranging the usage bar ([usage.md](usage.md) §3.5) and a workspace directory in the machine card ([knowledge.md](knowledge.md) §9.2a), all designed, not built; a UI to create a container workspace; team (deprioritized). |
 
 ## 14. Open questions
 

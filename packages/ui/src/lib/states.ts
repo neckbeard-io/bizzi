@@ -4,23 +4,45 @@ import type { AgentKind, BillingClass, RestartPolicy, UpdatePolicy } from '@bizz
 
 export const AGENT_LABEL: Record<AgentKind, string> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', agy: 'agy', shell: 'Shell', api: 'API chat' };
 
-/** One-letter glyph inside a mark (agent-type icon). */
-export const AGENT_GLYPH: Record<AgentKind, string> = { claude: 'C', codex: 'X', opencode: 'O', agy: 'A', shell: '$', api: '@' };
+/** Short glyph in a mark's agent tile (agent-type icon). Codex isn't `X`, which would read as the failed ✗. */
+export const AGENT_GLYPH: Record<AgentKind, string> = { claude: 'C', codex: 'Cx', opencode: 'O', agy: 'A', shell: '$', api: '@' };
 
-export const MARK_LABEL: Record<MarkState, string> = { waiting: 'waiting', failed: 'failed', working: 'working', done: 'done, not yet seen', idle: 'idle' };
+/** Agent identity color (theme-resolved `--agent-<kind>`) for a mark's glyph tile: text, tint and edge. */
+export const AGENT_TILE: Record<AgentKind, string> = {
+  claude: 'text-agent-claude bg-agent-claude/20 ring-agent-claude/60',
+  codex: 'text-agent-codex bg-agent-codex/20 ring-agent-codex/60',
+  opencode: 'text-agent-opencode bg-agent-opencode/20 ring-agent-opencode/60',
+  agy: 'text-agent-agy bg-agent-agy/20 ring-agent-agy/60',
+  shell: 'text-agent-shell bg-agent-shell/20 ring-agent-shell/60',
+  api: 'text-agent-api bg-agent-api/20 ring-agent-api/60',
+};
 
-/** Text glyphs for compact counts (`⚠1 ◐2 ●3`). */
-export const MARK_SYMBOL: Record<MarkState, string> = { waiting: '⚠', failed: '✗', working: '◐', done: '✓', idle: '●' };
+export const MARK_LABEL: Record<MarkState, string> = { waiting: 'waiting', failed: 'failed', working: 'working', background: 'running in the background', done: 'done, not yet seen', idle: 'idle' };
 
-/** Text color per state; color carries state only (theme state tokens, which themes can't camouflage). */
-export const MARK_TEXT: Record<MarkState, string> = { waiting: 'text-state-waiting', failed: 'text-state-failed', working: 'text-state-working', done: 'text-state-done', idle: 'text-state-idle' };
-/** Ring/border color per state. */
-export const MARK_RING: Record<MarkState, string> = { waiting: 'border-state-waiting', failed: 'border-state-failed', working: 'border-state-working', done: 'border-state-done', idle: 'border-state-idle' };
-/** Filled dot per state (idle is hollow). */
-export const MARK_DOT: Record<MarkState, string> = { waiting: 'bg-state-waiting', failed: 'bg-state-failed', working: 'bg-state-working', done: 'bg-state-done', idle: 'border border-state-idle bg-transparent' };
+/**
+ * Text form of each state's symbol (the drawn ones are StateSymbol in components/marks.tsx): a spinner for
+ * working, a dotted ring for background work, a warning for waiting, ✓ done, ✗ failed, a hollow dot for idle.
+ * Shapes, not only colors, so states read for colorblind users.
+ */
+export const MARK_SYMBOL: Record<MarkState, string> = { waiting: '⚠', failed: '✗', working: '◐', background: '∿', done: '✓', idle: '○' };
 
+/**
+ * Text color per state (theme state tokens, which themes can't camouflage); the symbol's shape carries the state too.
+ * Background work is still activity, so it shares the working color; its dotted ring tells them apart.
+ */
+export const MARK_TEXT: Record<MarkState, string> = {
+  waiting: 'text-state-waiting',
+  failed: 'text-state-failed',
+  working: 'text-state-working',
+  background: 'text-state-working',
+  done: 'text-state-done',
+  idle: 'text-state-idle',
+};
 export const TONE_TEXT: Record<MeterTone, string> = { neutral: 'text-fg', warn: 'text-warn', err: 'text-err' };
 export const TONE_FILL: Record<MeterTone, string> = { neutral: 'bg-muted/70', warn: 'bg-warn', err: 'bg-err' };
+/** Bright text for vivid meters (bottom bar, context bar), plus a symbol so near-limit and limited don't rest on hue alone. */
+export const BAR_TEXT: Record<MeterTone, string> = { neutral: 'text-ok', warn: 'text-warn', err: 'text-err' };
+export const BAR_MARK: Record<MeterTone, string> = { neutral: '', warn: '⚠', err: '✕' };
 
 export const BILLING_LABEL: Record<BillingClass, string> = { metered: 'metered', plan: 'plan', budgetless: 'budgetless' };
 export const BILLING_HINT: Record<BillingClass, string> = {

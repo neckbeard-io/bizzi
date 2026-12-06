@@ -52,3 +52,22 @@ test('machine.set validates tags, description and the target machine', async (t)
   await assert.rejects(node.call('machine.set', { machineId: 'm_other', tags: [] }), rejectsWith('not_found'));
   assert.deepEqual(node.machine.tags, []);
 });
+
+test('detectContainer: BIZZI_CONTAINER decides, else Linux looks for the Docker / Podman marker files', async () => {
+  const { detectContainer } = await import('../src/machine.ts');
+  const none = () => false;
+  assert.equal(detectContainer('linux', { BIZZI_CONTAINER: '1' }, none), true);
+  assert.equal(detectContainer('linux', { BIZZI_CONTAINER: '0' }, () => true), false);
+  assert.equal(detectContainer('linux', {}, (p) => p === '/.dockerenv'), true);
+  assert.equal(detectContainer('linux', {}, (p) => p === '/run/.containerenv'), true);
+  assert.equal(detectContainer('linux', {}, none), false);
+  assert.equal(detectContainer('darwin', {}, () => true), false);
+});
+
+test('detectInstall: BIZZI_INSTALL decides, else container or host', async () => {
+  const { detectInstall } = await import('../src/machine.ts');
+  assert.equal(detectInstall({ BIZZI_INSTALL: 'desktop' }, true), 'desktop');
+  assert.equal(detectInstall({ BIZZI_INSTALL: 'host' }, false), 'host');
+  assert.equal(detectInstall({ BIZZI_INSTALL: 'bogus' }, true), 'container');
+  assert.equal(detectInstall({}, false), 'host');
+});

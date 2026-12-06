@@ -2,7 +2,18 @@
 
 import type { AgentCapabilities } from './capabilities.ts';
 import type { SessionEventBody } from './events.ts';
-import type { AgentKind, AgentProbe, ApprovalDecision, InputBlock, ModelOption, QuestionAnswers, SessionMode } from './model.ts';
+import type {
+  AgentKind,
+  AgentProbe,
+  ApprovalDecision,
+  ContextUsage,
+  ImportedHistoryItem,
+  InputBlock,
+  ModelOption,
+  NativeSession,
+  QuestionAnswers,
+  SessionMode,
+} from './model.ts';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
@@ -98,11 +109,17 @@ export interface AdapterSession {
   /**
    * Start a turn. The core has already emitted `turn.started` with this turnId.
    * The adapter must eventually emit `turn.completed` with the same turnId (also on error/interrupt).
+   * The only `turn.started` an adapter emits itself is one with `agent: true`, for a turn the agent
+   * began on its own while none was in flight (its own `t_` turnId, empty input); it completes it the
+   * same way. The core drops it when a turn is already in flight.
    * Resolves once the input is accepted, not when the turn finishes.
    */
   send(turnId: string, input: InputBlock[]): Promise<void>;
-  /** Add input to the in-flight turn without canceling it (capability `steer`). */
-  steer?(input: InputBlock[]): Promise<void>;
+  /**
+   * Add input to the in-flight turn without canceling it (capability `steer`). With capability
+   * `steerReceipts`, the adapter emits `turn.steer.delivered` with this `steerId` once the model gets it.
+   */
+  steer?(input: InputBlock[], steerId?: string): Promise<void>;
   /** Cancel the in-flight turn; the adapter emits `turn.completed` with stopReason 'interrupted'. */
   interrupt(): Promise<void>;
   /** Answer an `approval.requested` event. The adapter emits `approval.resolved`. */
@@ -123,6 +140,8 @@ export interface AdapterSession {
    * (OpenCode: the shared server's `/api/info`). The core prefers it over the probe's version.
    */
   agentVersion?(): string | undefined;
+  /** The agent's context breakdown with per-row details (`session.context`); undefined when it can't say. */
+  contextDetails?(): Promise<ContextUsage | undefined>;
 }
 
 export interface AgentAdapter {
@@ -137,6 +156,20 @@ export interface AgentAdapter {
    * `env` is the agent's secrets (as sessions get them), for agents that need a key to ask.
    */
   listModels?(ctx?: { env?: Record<string, string> }): Promise<ModelOption[]>;
+  /**
+   * The agent's own conversations whose working directory is `cwd`, newest first, at most `limit`
+   * (`sessions.native`). Optional: agents without it have nothing to resume. Must not start a session.
+   */
+  listNativeSessions?(cwd: string, opts: { limit: number; env?: Record<string, string> }): Promise<Omit<NativeSession, 'sessionId'>[]>;
+  /**
+   * The history of the agent-native session `ref`, oldest first, keeping the last `maxItems` entries
+   * (`omitted`: how many earlier ones were dropped). The core shows it when a session resumes `ref`
+   * (`history.imported`). Optional; `undefined` when there's nothing to read. Must not start a session.
+   */
+  readNativeHistory?(
+    ref: string,
+    opts: { cwd: string; maxItems: number; env?: Record<string, string> },
+  ): Promise<{ items: ImportedHistoryItem[]; omitted: number } | undefined>;
   /** Release shared resources (e.g. a per-node agent server) when the node shuts down. */
   dispose?(): Promise<void>;
   // ---- restarts onto a new agent version (updates.md §3, §5)

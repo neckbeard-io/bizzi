@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { RefObject } from 'react';
 import { parseHash, routeHref } from '../lib/router.ts';
 import type { Route } from '../lib/router.ts';
 import type { ModePref } from '../lib/theme/types.ts';
@@ -43,6 +44,26 @@ export function useIsWide(): boolean {
   return useMediaQuery('(min-width: 768px)');
 }
 
+/**
+ * Puts the caret (at the end of any draft) in `ref` once, the first time `enabled` is true, so a freshly
+ * opened session is ready to type into. Wide screens only, since on phones focus pops up the keyboard. Leaves
+ * focus alone when you're already typing somewhere else or a dialog is open.
+ */
+export function useFocusOnOpen(ref: RefObject<HTMLTextAreaElement | HTMLInputElement | null>, enabled: boolean): void {
+  const wide = useIsWide();
+  const done = useRef(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (done.current || !enabled || !wide || !el || el.disabled) return;
+    done.current = true;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== el && (active.matches('input, textarea, select, [contenteditable]') || active.closest('[role="dialog"]'))) return;
+    el.focus({ preventScroll: true });
+    const end = el.value.length;
+    el.setSelectionRange(end, end);
+  }, [ref, enabled, wide]);
+}
+
 export type ThemePref = ModePref;
 
 /** Mode (system / light / dark) as [pref, set, isDark]; the theme itself is in ./theme.ts. */
@@ -69,6 +90,40 @@ export function useNow(intervalMs = 1000, enabled = true): number {
     return () => clearInterval(t);
   }, [intervalMs, enabled]);
   return now;
+}
+
+// One clock for every age label (sidebar rows): a single interval while any is mounted, and each label
+// re-renders only when its own text changes.
+const AGE_TICK_MS = 20_000;
+let ageNow = Date.now();
+let ageTimer: ReturnType<typeof setInterval> | null = null;
+const ageListeners = new Set<() => void>();
+
+function subscribeAge(cb: () => void): () => void {
+  ageListeners.add(cb);
+  if (!ageTimer) {
+    ageNow = Date.now();
+    ageTimer = setInterval(() => {
+      ageNow = Date.now();
+      for (const l of ageListeners) l();
+    }, AGE_TICK_MS);
+  }
+  return () => {
+    ageListeners.delete(cb);
+    if (ageListeners.size === 0 && ageTimer) {
+      clearInterval(ageTimer);
+      ageTimer = null;
+    }
+  };
+}
+
+/** `format(iso, now)` kept current by the shared clock ("4m", "2h"). */
+export function useAge(iso: string | undefined, format: (iso: string | undefined, now: number) => string): string {
+  return useSyncExternalStore(
+    subscribeAge,
+    () => format(iso, ageNow),
+    () => format(iso, Date.now()),
+  );
 }
 
 /** Run an async action with busy/error state. */

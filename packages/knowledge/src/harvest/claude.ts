@@ -3,11 +3,12 @@
 // and pushes each memory through the policy engine. Never writes into the native directory.
 //
 // Claude auto-memory is per repo per machine, so it maps to project scope by default, or to
-// workspace / machine scope when the memory references local absolute paths.
+// workspace scope when the memory references local absolute paths. It never goes wider than the
+// repo it came from: a memory shared across projects is promoted on purpose, not by a path in it.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, resolve, sep } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { addKnowledge } from '../pipeline.ts';
 import type { WriteOrigin, WriteOptions } from '../pipeline.ts';
 import { contentHash } from '../store.ts';
@@ -153,7 +154,7 @@ export interface ClaudeHarvestOptions extends WriteOptions {
   /** Workspace (and its absolute path) the memory dir belongs to. */
   workspaceId?: string;
   workspacePath?: string;
-  /** Map memories that mention local absolute paths to workspace/machine scope. Default true. */
+  /** Map memories that mention local absolute paths to workspace scope. Default true. */
   localPathScoping?: boolean;
 }
 
@@ -173,12 +174,21 @@ export interface HarvestResult {
 function scopeFor(entry: ClaudeMemoryEntry, opts: ClaudeHarvestOptions): SessionScopeLevel {
   const fallback: SessionScopeLevel = opts.projectId ? 'project' : opts.workspaceId ? 'workspace' : 'machine';
   if (opts.localPathScoping === false) return fallback;
-  const paths = localPaths(`${entry.title}\n${entry.body}`);
-  if (paths.length === 0) return fallback;
-  const ws = opts.workspacePath ? resolve(opts.workspacePath) : undefined;
-  const inWorkspace = ws !== undefined && paths.every((p) => p === ws || p.startsWith(ws + sep) || p.startsWith(ws + '/'));
-  if (inWorkspace && opts.workspaceId) return 'workspace';
-  return 'machine';
+  if (localPaths(`${entry.title}\n${entry.body}`).length === 0) return fallback;
+  // Local paths hold on this machine only, so: this workspace (machine only when there's none).
+  return opts.workspaceId ? 'workspace' : 'machine';
+}
+
+/**
+ * The live import of `ref` when it sits at another scope level than harvest would pick now (earlier
+ * versions widened memories with outside paths to machine scope). Not when it was edited or moved
+ * since: those are newer versions, and the record no longer points at a live import.
+ */
+function misScoped(store: KnowledgeStore, itemId: string, ref: string, level: SessionScopeLevel): KnowledgeItem | undefined {
+  const item = store.get(itemId);
+  if (!item || (item.status !== 'active' && item.status !== 'suggested')) return undefined;
+  if (item.source.via !== 'harvest' || item.source.ref !== ref) return undefined;
+  return item.scope.level === level ? undefined : item;
 }
 
 /**
@@ -191,11 +201,13 @@ export function harvestClaudeMemory(store: KnowledgeStore, opts: ClaudeHarvestOp
   for (const entry of readClaudeMemoryDir(opts.dir)) {
     const hash = contentHash('memory', entry.title, entry.body);
     const prev = store.getHarvestRecord(entry.ref);
-    if (prev && prev.contentHash === hash) {
+    const level = scopeFor(entry, opts);
+    const moved = prev && prev.contentHash === hash ? misScoped(store, prev.itemId, entry.ref, level) : undefined;
+    if (prev && prev.contentHash === hash && !moved) {
       result.skipped.push({ ref: entry.ref, reason: 'unchanged', itemId: prev.itemId });
       continue;
     }
-    const existing = store.findByContentHash(hash)[0];
+    const existing = moved ? undefined : store.findByContentHash(hash)[0];
     if (existing) {
       store.putHarvestRecord({ sourceKey: entry.ref, contentHash: hash, itemId: existing.id, harvestedAt: store.nowIso() });
       result.skipped.push({ ref: entry.ref, reason: 'duplicate', itemId: existing.id });
@@ -220,7 +232,7 @@ export function harvestClaudeMemory(store: KnowledgeStore, opts: ClaudeHarvestOp
         body: entry.body,
         kind: entry.kind,
         tags,
-        scope: scopeFor(entry, opts),
+        scope: level,
         ...(supersede ? { supersedes: [prevItem.id] } : {}),
       },
       origin,

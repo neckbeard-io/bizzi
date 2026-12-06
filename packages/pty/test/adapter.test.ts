@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { BizziError } from '@bizzi/protocol';
-import { TerminalAdapter, TerminalHost, claudeSpec, createAdapters, shellSpec } from '../src/index.ts';
+import { TerminalAdapter, TerminalHost, agySpec, claudeSpec, createAdapters, shellSpec } from '../src/index.ts';
 import { EventLog, ctx, sleep, startOpts } from './helpers.ts';
 
 const SCRIPT = 'echo hi; read x; echo got $x; stty size; exit 3';
@@ -221,5 +221,14 @@ describe('probe and capabilities', () => {
     const resumed = claudeSpec().buildLaunch(startOpts(), 'abc');
     assert.deepEqual(resumed.args, ['--resume', 'abc']);
     assert.equal(resumed.nativeRef, 'abc');
+  });
+
+  it('maps agy start options to verified CLI flags', () => {
+    const plan = agySpec().buildLaunch(startOpts({ model: 'gemini-4-neon', permissionMode: 'accept-edits', effort: 'low', systemPromptAppend: 'x' }), 'conv-1');
+    assert.deepEqual(plan.args, ['--conversation', 'conv-1', '--model', 'gemini-4-neon', '--effort', 'low', '--mode', 'accept-edits']);
+    assert.equal(plan.nativeRef, 'conv-1');
+    assert.deepEqual(plan.ignored, ['systemPromptAppend']);
+    assert.deepEqual(agySpec().buildLaunch(startOpts({ permissionMode: 'default' }), undefined).args, []);
+    assert.deepEqual(agySpec().buildLaunch(startOpts({ permissionMode: 'yolo' }), undefined).ignored, ['permissionMode']);
   });
 });

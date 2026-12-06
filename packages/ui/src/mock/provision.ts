@@ -96,7 +96,7 @@ export function mockPlan(agent: AgentKind, action: InstallAction, m: MachineInfo
             step('brew', 'Install with Homebrew', 'brew install antigravity-cli'),
             step('verify', 'Verify the binary', 'agy --version'),
           ],
-          ['agy runs in terminal mode only (no structured events yet).'],
+          ['Structured sessions run `agy acp`; terminal sessions run the agy TUI.'],
         );
       if (action === 'update') return plan('brew', [step('brew', 'Upgrade with Homebrew', 'brew upgrade antigravity-cli'), step('verify', 'Verify the binary', 'agy --version')]);
       return plan('brew', [step('brew', 'Uninstall with Homebrew', 'brew uninstall antigravity-cli')]);
@@ -369,7 +369,7 @@ export class MockProvision implements MockModule {
   private startLogin(machineId: string, agent: Exclude<AgentKind, 'shell' | 'api'>, fixedId: string | undefined, promptDelayMs: number): ReturnType<MockHost['createSession']> {
     const host = this.host;
     const ws = host.workspaces().find((w) => w.machineId === machineId);
-    const init: Parameters<MockHost['createSession']>[0] = { machineId, workspaceId: ws?.id ?? 'w_acme', agent, mode: 'terminal', title: `${agent} login`, status: 'running' };
+    const init: Parameters<MockHost['createSession']>[0] = { machineId, workspaceId: ws?.id ?? 'w_acme', agent, mode: 'terminal', title: `Log in to ${agent}`, status: 'running', purpose: 'login' };
     if (fixedId) init.id = fixedId;
     const session = host.createSession(init);
     const sid = session.id;

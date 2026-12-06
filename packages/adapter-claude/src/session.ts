@@ -1,8 +1,9 @@
 // One bizzi structured session = one SDK query in streaming-input mode.
 
 import { randomUUID } from 'node:crypto';
-import { BizziError, newId } from '@bizzi/protocol';
+import { BizziError, newId, sameMcpServers } from '@bizzi/protocol';
 import type {
+  ContextUsage,
   AccountUsage,
   AdapterSession,
   ApprovalDecision,
@@ -10,6 +11,7 @@ import type {
   EmitFn,
   InputBlock,
   Logger,
+  McpServerState,
   PlanItem,
   QuestionAnswers,
   QuestionItem,
@@ -20,6 +22,8 @@ import type {
 import type {
   CanUseTool,
   ElicitationResult,
+  HookCallbackMatcher,
+  HookEvent,
   OnElicitation,
   PermissionResult,
   PermissionUpdate,
@@ -31,6 +35,7 @@ import type {
 import {
   addUsage,
   approvalKind,
+  backgroundTasks,
   askUserQuestionAnswers,
   askUserQuestionItems,
   elicitationForm,
@@ -50,6 +55,7 @@ import {
   unifiedDiff,
 } from './mapping.ts';
 import type { PatchHunk } from './mapping.ts';
+import { mcpFromSdk } from './mcp.ts';
 import { PushQueue } from './queue.ts';
 import type { ClaudeQuery } from './types.ts';
 import { claudeAccount, contextFromSdk, PlanUsage, readPlanUsage } from './usage.ts';
@@ -61,6 +67,8 @@ interface ActiveTurn {
   uuids: Set<string>;
   consumed: Set<string>;
   interrupted: boolean;
+  /** Claude started this turn on its own (a background task finished), not bizzi's send(). */
+  agent?: true;
   usage?: Usage;
   graceTimer?: ReturnType<typeof setTimeout>;
 }
@@ -104,11 +112,18 @@ export interface SessionConfig {
   keyFingerprint?: string;
   /** Minimum interval between experimental plan-usage queries. Default 5 min. */
   planQueryIntervalMs?: number;
+  /** Minimum interval between mid-turn context refreshes. Default 1.5 s. */
+  contextRefreshMs?: number;
+  /** How often to re-read MCP server status while one is still starting. Default 3 s. */
+  mcpPollMs?: number;
 }
 
 type AnyMsg = SDKMessage & Record<string, unknown>;
 
 const DROP_SYSTEM = new Set(['thinking_tokens', 'hook_progress']);
+
+/** Follow-up MCP status reads while a server is starting (with the default 3 s: one minute). */
+const MCP_POLLS = 20;
 
 export class ClaudeSession implements AdapterSession {
   readonly #emit: EmitFn;
@@ -117,6 +132,8 @@ export class ClaudeSession implements AdapterSession {
   readonly #input = new PushQueue<SDKUserMessage>();
   #q: ClaudeQuery | undefined;
   #ref: string | undefined;
+  /** The last `background.updated` sent, so an unchanged set (an ambient task coming or going) isn't resent. */
+  #backgroundKey = '';
   #state: 'running' | 'stopping' | 'stopped' | 'dead' = 'running';
   #active: ActiveTurn | null = null;
   #waiting: { turnId: string; msg: SDKUserMessage }[] = [];
@@ -136,6 +153,8 @@ export class ClaudeSession implements AdapterSession {
   #costBaselineKnown = true;
   #stampsUuids = false;
   #sentUuids = new Set<string>();
+  /** SDK uuid -> bizzi steerId of steers the model hasn't picked up yet. */
+  #steers = new Map<string, string>();
   #stderr: string[] = [];
   #done: Promise<void> | undefined;
   /** undefined = not resolved yet · null = no usable identity (nothing is emitted). */
@@ -145,6 +164,16 @@ export class ClaudeSession implements AdapterSession {
   #lastPlanQuery = 0;
   #ctxBusy = false;
   #ctxAgain = false;
+  #ctxTimer: ReturnType<typeof setTimeout> | undefined;
+  #ctxLast = 0;
+  #ctxKey: string | undefined;
+  /** The main thread's latest API message id: a new one means the window grew. */
+  #ctxMsgId: string | undefined;
+  /** The last `session.info.mcpServers` sent. */
+  #mcp: McpServerState[] | undefined;
+  #mcpTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Follow-up reads while a server is still starting (`pending`), at most MCP_POLLS. */
+  #mcpPolls = 0;
 
   constructor(emit: EmitFn, log: Logger, cfg: SessionConfig, ref: string | undefined) {
     this.#emit = emit;
@@ -198,14 +227,34 @@ export class ClaudeSession implements AdapterSession {
     this.#begin(turnId, msg);
   }
 
-  async steer(input: InputBlock[]): Promise<void> {
+  async steer(input: InputBlock[], steerId?: string): Promise<void> {
     this.#assertRunning();
     const turn = this.#active;
     if (!turn) throw new BizziError('conflict', 'no turn in flight to steer');
     // 'next' folds the message into the running turn at the next tool boundary.
     const msg = this.#userMessage(input, 'next');
     turn.uuids.add(msg.uuid as string);
+    if (steerId) this.#steers.set(msg.uuid as string, steerId);
     this.#input.push(msg);
+  }
+
+  /** The model picked up a steer (its command 'started', or a result that lists it). */
+  #steerDelivered(uuid: string): void {
+    const steerId = this.#steers.get(uuid);
+    if (!steerId) return;
+    this.#steers.delete(uuid);
+    this.#emit({ type: 'turn.steer.delivered', data: { steerId } });
+  }
+
+  /**
+   * The context breakdown with per-row details, like `/context` (`session.context`). Counted with the
+   * token-count API ('full', no model turn); falls back to the cheaper estimate if that fails.
+   */
+  async contextDetails(): Promise<ContextUsage | undefined> {
+    const q = this.#q;
+    if (!q?.getContextUsage) return undefined;
+    const r = await q.getContextUsage({ detail: 'full' }).catch(() => q.getContextUsage!({ detail: 'summary' }));
+    return r ? contextFromSdk(r, this.#cfg.injection, { details: true }) : undefined;
   }
 
   async interrupt(): Promise<void> {
@@ -264,6 +313,8 @@ export class ClaudeSession implements AdapterSession {
       return;
     }
     this.#state = 'stopping';
+    this.#clearContextTimer();
+    this.#clearMcpTimer();
     this.#cancelPending('Session stopped.');
     this.#failAllTurns('interrupted');
     this.#input.end();
@@ -299,9 +350,22 @@ export class ClaudeSession implements AdapterSession {
     this.#input.push(msg);
   }
 
+  /**
+   * Main-loop output with no turn in flight: Claude picked work back up on its own, typically when a
+   * background task finished. Open a turn for it so the session shows as working and a restart closes
+   * it; its `result` completes it. Not while an interrupted turn is still draining (its late output).
+   */
+  #agentTurn(): void {
+    if (this.#active || this.#state !== 'running' || this.#orphaned.size > 0) return;
+    const turnId = newId('t');
+    this.#active = { turnId, uuids: new Set(), consumed: new Set(), interrupted: false, agent: true };
+    this.#emit({ type: 'turn.started', data: { turnId, input: [], agent: true } });
+  }
+
   #complete(turn: ActiveTurn, stopReason: StopReason, error?: string): void {
     if (turn.graceTimer) clearTimeout(turn.graceTimer);
     if (this.#active === turn) this.#active = null;
+    for (const u of turn.uuids) this.#steers.delete(u); // never picked up: the turn ended first
     const data: { turnId: string; stopReason: StopReason; usage?: Usage; error?: string } = {
       turnId: turn.turnId,
       stopReason,
@@ -320,6 +384,27 @@ export class ClaudeSession implements AdapterSession {
       this.#emit({ type: 'turn.completed', data: error ? { turnId: w.turnId, stopReason, error } : { turnId: w.turnId, stopReason } });
     }
   }
+
+  /**
+   * SDK hooks the session needs. Claude Code doesn't put the applied effort in its init message, but a
+   * main-thread Stop hook carries it, so a session with no effort picked learns the real level after a turn.
+   */
+  readonly hooks: Partial<Record<HookEvent, HookCallbackMatcher[]>> = {
+    Stop: [
+      {
+        hooks: [
+          (input) => {
+            const level = (input as { effort?: { level?: unknown } | null }).effort?.level;
+            if (!input.agent_id && typeof level === 'string' && level && level !== this.#info.effort) {
+              this.#info.effort = level;
+              this.#emit({ type: 'session.info', data: { effort: level } });
+            }
+            return Promise.resolve({});
+          },
+        ],
+      },
+    ],
+  };
 
   // ---------------------------------------------------------------- approvals
 
@@ -490,6 +575,8 @@ export class ClaudeSession implements AdapterSession {
 
   #die(reason: string): void {
     this.#state = 'dead';
+    this.#clearContextTimer();
+    this.#clearMcpTimer();
     const tail = this.#stderr.slice(-5).join('\n');
     const message = tail && !reason.includes(tail) ? `${reason}\n${tail}` : reason;
     this.#log.log('error', 'claude process died', { reason: message });
@@ -511,12 +598,14 @@ export class ClaudeSession implements AdapterSession {
         ? [m.user_message_uuid]
         : undefined;
     if (!list) return;
+    for (const u of list) this.#steerDelivered(u);
     this.#stampsUuids = true;
     if (this.#active) for (const u of list) if (this.#active.uuids.has(u)) this.#active.consumed.add(u);
   }
 
   #handle(m: AnyMsg): void {
     this.#noteConsumed(m);
+    if ((m.type === 'stream_event' || m.type === 'assistant') && !m.parent_tool_use_id) this.#agentTurn();
     switch (m.type) {
       case 'system':
         return this.#onSystem(m);
@@ -539,7 +628,11 @@ export class ClaudeSession implements AdapterSession {
         this.#emitAccount();
         return;
       case 'command_lifecycle' as string:
-        return; // per-message queued/started/completed; turn tracking uses result uuids instead
+        // Per-message queued/started/completed. 'started' = the model has it (a steer folds in at the
+        // next tool boundary); turn tracking uses result uuids instead.
+        if (m.state === 'started' && typeof m.command_uuid === 'string') this.#steerDelivered(m.command_uuid);
+        else if (typeof m.command_uuid === 'string' && m.state !== 'queued') this.#steers.delete(m.command_uuid);
+        return;
       default:
         return this.#raw(m);
     }
@@ -560,6 +653,15 @@ export class ClaudeSession implements AdapterSession {
         }
         if (typeof m.effort === 'string' && m.effort !== this.#info.effort) info.data.effort = this.#info.effort = m.effort;
         if (Object.keys(info.data).length) this.#emit(info);
+        // Each turn's init lists the servers with their states: re-read the details when that changed.
+        if (Array.isArray(m.mcp_servers)) {
+          const seen = mcpFromSdk(m.mcp_servers as { name: string; status: string; source?: string }[], this.#cfg.injection?.mcpServers);
+          const states = (l: McpServerState[] | undefined): string => (l ?? []).map((x) => `${x.name}=${x.status}`).sort().join(',');
+          if (this.#mcp === undefined || states(seen) !== states(this.#mcp)) {
+            this.#mcpPolls = 0;
+            void this.#refreshMcp(seen);
+          }
+        }
         return;
       }
       case 'status': {
@@ -620,7 +722,17 @@ export class ClaudeSession implements AdapterSession {
         if (typeof meta?.pre_tokens === 'number') data.before = meta.pre_tokens;
         if (typeof meta?.post_tokens === 'number') data.after = meta.post_tokens;
         this.#emit({ type: 'context.compacted', data });
+        this.#ctxKey = undefined; // the bar now shows `after`: always send the refreshed figure
         void this.#refreshContext();
+        return;
+      }
+      case 'background_tasks_changed': {
+        // A level signal (the whole set each time); the core keeps it on the session for lists.
+        const tasks = backgroundTasks(m.tasks);
+        const key = tasks.map((t) => `${t.id}\u0000${t.description}`).join('\u0001');
+        if (key === this.#backgroundKey) return;
+        this.#backgroundKey = key;
+        this.#emit({ type: 'background.updated', data: { tasks } });
         return;
       }
       case 'permission_denied': {
@@ -723,6 +835,12 @@ export class ClaudeSession implements AdapterSession {
       this.#emit({ type: 'error', data: { message: assistantText(msg) || String(m.error), code: String(m.error), fatal: false } });
     }
     if (unmapped.length) this.#raw(m);
+    // Each main-thread API response re-sends the whole conversation: refresh the bar mid-turn too.
+    // Subagents run in their own window.
+    if (!parent && apiId !== this.#ctxMsgId) {
+      this.#ctxMsgId = apiId;
+      this.#scheduleContext();
+    }
   }
 
   #ensureToolStarted(toolId: string, name: string, input: unknown, parentToolId: string | undefined): void {
@@ -795,6 +913,8 @@ export class ClaudeSession implements AdapterSession {
       });
       if (status === 'ok' && tool) this.#afterToolOk(tool.name, tool.input, m.tool_use_result);
     }
+    // A tool result (a file read, a long command output) lands in the window before the next response.
+    if (!parent) this.#scheduleContext();
   }
 
   #afterToolOk(name: string, input: unknown, result: unknown): void {
@@ -860,8 +980,8 @@ export class ClaudeSession implements AdapterSession {
       return; // late result of a turn we already force-completed
     }
     if (!turn) return this.#raw(r);
-    const mine = !this.#stampsUuids || ids.some((u) => turn.uuids.has(u)) || turn.interrupted;
-    if (!mine) return this.#raw(r); // e.g. a background-task turn the CLI ran on its own
+    const mine = turn.agent || !this.#stampsUuids || ids.some((u) => turn.uuids.has(u)) || turn.interrupted;
+    if (!mine) return this.#raw(r); // e.g. a background-task turn the CLI ran inside one of ours
     const tokens = resultTokens(r);
     if (turnCost !== undefined) tokens.costUsd = turnCost;
     if (cumulative.contextWindow) tokens.contextWindow = cumulative.contextWindow;
@@ -883,16 +1003,75 @@ export class ClaudeSession implements AdapterSession {
       this.#log.log('debug', 'initializationResult failed', { error: String(e) });
     }
     if (this.#state !== 'running') return;
+    void this.#refreshMcp();
     void this.#refreshContext();
     await this.#loadAccount(q);
   }
 
+  // ---------------------------------------------------------------- MCP servers
+
+  /**
+   * `mcpServerStatus()` → `session.info.mcpServers` (only when it changed). `fallback`: the init
+   * message's list, used when the CLI can't answer. Polls again while a server is still starting.
+   */
+  async #refreshMcp(fallback?: McpServerState[]): Promise<void> {
+    const q = this.#q;
+    if (!q || this.#state !== 'running') return;
+    this.#clearMcpTimer();
+    let next = fallback;
+    if (q.mcpServerStatus) {
+      try {
+        next = mcpFromSdk(await q.mcpServerStatus(), this.#cfg.injection?.mcpServers);
+      } catch (e) {
+        this.#log.log('debug', 'mcpServerStatus failed', { error: String(e) });
+      }
+    }
+    if (!next || this.#state !== 'running') return;
+    // An empty first list says nothing the UI doesn't already show (no servers), so it isn't sent.
+    const quietEmpty = this.#mcp === undefined && next.length === 0;
+    if (!sameMcpServers(this.#mcp, next)) {
+      this.#mcp = next;
+      if (!quietEmpty) this.#emit({ type: 'session.info', data: { mcpServers: next } });
+    }
+    if (next.some((m) => m.status === 'pending') && q.mcpServerStatus && this.#mcpPolls < MCP_POLLS) {
+      this.#mcpPolls++;
+      this.#mcpTimer = setTimeout(() => {
+        this.#mcpTimer = undefined;
+        void this.#refreshMcp();
+      }, this.#cfg.mcpPollMs ?? 3000);
+      this.#mcpTimer.unref?.();
+    }
+  }
+
+  #clearMcpTimer(): void {
+    if (this.#mcpTimer) clearTimeout(this.#mcpTimer);
+    this.#mcpTimer = undefined;
+  }
+
   // ---------------------------------------------------------------- context + account usage
+
+  /** Mid-turn refresh: at most one per `contextRefreshMs`, and the last request always runs. */
+  #scheduleContext(): void {
+    if (this.#ctxTimer || this.#state !== 'running' || !this.#q?.getContextUsage) return;
+    const wait = this.#ctxLast + (this.#cfg.contextRefreshMs ?? 1500) - Date.now();
+    if (wait <= 0) return void this.#refreshContext();
+    this.#ctxTimer = setTimeout(() => {
+      this.#ctxTimer = undefined;
+      void this.#refreshContext();
+    }, wait);
+    this.#ctxTimer.unref?.();
+  }
+
+  #clearContextTimer(): void {
+    if (this.#ctxTimer) clearTimeout(this.#ctxTimer);
+    this.#ctxTimer = undefined;
+  }
 
   /** `getContextUsage()` → `context.updated`; coalesces overlapping refreshes. */
   async #refreshContext(): Promise<void> {
     const q = this.#q;
     if (!q?.getContextUsage || this.#state !== 'running') return;
+    this.#clearContextTimer();
     if (this.#ctxBusy) {
       this.#ctxAgain = true;
       return;
@@ -901,11 +1080,16 @@ export class ClaudeSession implements AdapterSession {
     try {
       do {
         this.#ctxAgain = false;
+        this.#ctxLast = Date.now();
         // 'summary' answers from the last response and local estimates, without token-count API calls.
         const r = await q.getContextUsage({ detail: 'summary' });
         if (this.#state !== 'running') return;
         const ctx = r && contextFromSdk(r, this.#cfg.injection);
-        if (ctx) this.#emit({ type: 'context.updated', data: ctx });
+        const key = ctx && JSON.stringify(ctx);
+        if (ctx && key !== this.#ctxKey) {
+          this.#ctxKey = key;
+          this.#emit({ type: 'context.updated', data: ctx });
+        }
       } while (this.#ctxAgain);
     } catch (e) {
       this.#log.log('debug', 'getContextUsage failed', { error: String(e) });

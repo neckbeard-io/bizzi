@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { NO_CAPABILITIES as NO_SESSION, sessionChannel } from '@bizzi/protocol';
+import { BizziError, NO_CAPABILITIES as NO_SESSION, sessionChannel } from '@bizzi/protocol';
 import type { SessionInfo } from '@bizzi/protocol';
 import { BizziClient, BizziStore, createManualScheduler, selectInbox } from '../src/index.ts';
 import { FakeServer, waitFor } from './fake-server.ts';
@@ -118,4 +118,150 @@ test('inbox collects pending approvals, and sessions waiting for approval are wa
   assert.equal(inbox.length, 1);
   assert.equal(inbox[0]?.sessionId, 's_2');
   assert.equal(inbox[0]?.item.kind, 'approval');
+});
+
+test('install jobs that finished before the client connected are not brought back by the replay', async (t) => {
+  const server = await FakeServer.start();
+  const client = new BizziClient({ backoff: { baseMs: 10, maxMs: 20 }, requestTimeoutMs: 1000 });
+  const scheduler = createManualScheduler();
+  const store = new BizziStore(client, { scheduler });
+  t.after(async () => {
+    store.dispose();
+    client.close();
+    await server.stop();
+  });
+  // History from before this client: a finished update, a detected version change, and an install still running.
+  server.push('global', { type: 'install.progress', data: { agent: 'codex', jobId: 'job_old', stage: 'install', step: 1, total: 2 } });
+  server.push('global', { type: 'install.progress', data: { agent: 'codex', jobId: 'job_old', stage: 'done', step: 2, total: 2, done: true, ok: true } });
+  server.push('global', { type: 'install.progress', data: { agent: 'codex', jobId: 'watch_1', stage: 'detected', message: 'codex 0.1 → 0.2 installed', done: true, ok: true } });
+  server.push('global', { type: 'install.progress', data: { agent: 'opencode', jobId: 'job_run', stage: 'install', step: 1, total: 2 } });
+  await client.connect(server.url, 'secret');
+  await waitFor(() => client.lastSeq('global') === 4 && client.replayEnd('global') === 4);
+  scheduler.flush();
+  assert.deepEqual(Object.keys(store.getState().jobs), ['job_run']);
+
+  // Live events still show: the running job finishing, and a new detection.
+  server.push('global', { type: 'install.progress', data: { agent: 'opencode', jobId: 'job_run', stage: 'done', step: 2, total: 2, done: true, ok: true } });
+  server.push('global', { type: 'install.progress', data: { agent: 'codex', jobId: 'watch_2', stage: 'detected', message: 'codex 0.2 → 0.3 installed', done: true, ok: true } });
+  await waitFor(() => client.lastSeq('global') === 6);
+  scheduler.flush();
+  const jobs = store.getState().jobs;
+  assert.deepEqual(Object.keys(jobs).sort(), ['job_run', 'watch_2']);
+  assert.equal(jobs.job_run?.done, true);
+  assert.equal(jobs.job_run?.log.length, 2);
+});
+
+test('replayed session and workspace history does not override the loaded lists', async (t) => {
+  const server = await FakeServer.start();
+  server.handlers.set('sessions.list', () => ({ sessions: [SESSION] }));
+  server.handlers.set('session.get', () => ({ session: SESSION, capabilities: NO_SESSION }));
+  const client = new BizziClient({ backoff: { baseMs: 10, maxMs: 20 }, requestTimeoutMs: 1000 });
+  const scheduler = createManualScheduler();
+  const store = new BizziStore(client, { scheduler });
+  t.after(async () => {
+    store.dispose();
+    client.close();
+    await server.stop();
+  });
+  // History: s_1 once waited on an approval, s_gone was created and later deleted, s_old's last
+  // snapshot never made it into the current list.
+  const old = { ...SESSION, status: 'waiting_approval' as const };
+  server.push('global', { type: 'session.created', data: { session: { ...SESSION, id: 's_gone' } } });
+  server.push('global', { type: 'session.updated', data: { session: old } });
+  server.push('global', { type: 'session.created', data: { session: { ...SESSION, id: 's_old', status: 'running' } } });
+  server.push('global', { type: 'session.removed', data: { sessionId: 's_gone', workspaceId: 'w_1' } });
+  server.push('global', { type: 'workspace.created', data: { workspace: { id: 'w_old', machineId: 'm_1', path: '/tmp/old', name: 'old', createdAt: SESSION.createdAt } } as never });
+  await client.connect(server.url, 'secret');
+  await waitFor(() => client.lastSeq('global') === 5 && server.requests.some((r) => r.method === 'sessions.list'));
+  await new Promise((r) => setTimeout(r, 20));
+  scheduler.flush();
+  const s = store.getState();
+  assert.deepEqual(Object.keys(s.sessions), ['s_1']);
+  assert.equal(s.sessions.s_1?.status, 'idle');
+  assert.equal(s.workspaces?.w_old, undefined);
+  assert.ok(!server.requests.some((r) => r.method === 'session.get'), 'no session opened for a long-gone approval');
+
+  // Live updates still apply.
+  server.push('global', { type: 'session.updated', data: { session: { ...SESSION, status: 'running' } } });
+  await waitFor(() => client.lastSeq('global') === 6);
+  scheduler.flush();
+  assert.equal(store.getState().sessions.s_1?.status, 'running');
+});
+
+test('login sessions and hidden workspaces stay out of the lists', async (t) => {
+  const server = await FakeServer.start();
+  const login: SessionInfo = { ...SESSION, id: 's_login', workspaceId: 'w_home', mode: 'terminal', title: 'Log in to claude', purpose: 'login' };
+  const ws = { machineId: 'm_1', kind: 'dir' as const, createdAt: '2026-11-05T00:00:00Z' };
+  server.handlers.set('sessions.list', () => ({ sessions: [SESSION, login] }));
+  server.handlers.set('workspaces.list', () => ({
+    workspaces: [
+      { ...ws, id: 'w_1', name: 'repo', path: '/repo' },
+      { ...ws, id: 'w_home', name: 'Home', path: '/home', hidden: true },
+    ],
+  }));
+  server.handlers.set('session.get', () => ({ session: login, capabilities: NO_SESSION }));
+  const client = new BizziClient({ backoff: { baseMs: 10, maxMs: 20 }, requestTimeoutMs: 1000 });
+  const scheduler = createManualScheduler();
+  const store = new BizziStore(client, { scheduler });
+  t.after(async () => {
+    store.dispose();
+    client.close();
+    await server.stop();
+  });
+  await client.connect(server.url, 'secret');
+  await waitFor(() => server.requests.some((r) => r.method === 'sessions.list') && server.requests.some((r) => r.method === 'workspaces.list'));
+  await new Promise((r) => setTimeout(r, 20));
+  scheduler.flush();
+
+  let s = store.getState();
+  assert.deepEqual(Object.keys(s.sessions), ['s_1']);
+  assert.equal(s.loginSessions['s_login']?.title, 'Log in to claude');
+  assert.deepEqual(Object.keys(s.workspaces ?? {}), ['w_1']);
+
+  // The user adding the hidden directory turns it into a regular workspace.
+  server.push('global', { type: 'workspace.updated', data: { workspace: { ...ws, id: 'w_home', name: 'home', path: '/home' } } });
+  await waitFor(() => { scheduler.flush(); return 'w_home' in (store.getState().workspaces ?? {}); });
+  s = store.getState();
+  assert.deepEqual(Object.keys(s.workspaces ?? {}).sort(), ['w_1', 'w_home']);
+});
+
+test('a model list the machine could not give is asked for again once it is back', async (t) => {
+  const { server, client, store, scheduler } = await setup(t);
+  const MODELS = [{ id: 'claude-opus-5-5' }];
+  let reachable = false;
+  server.handlers.set('agents.models', () => {
+    if (!reachable) throw new BizziError('machine_offline', 'restarting');
+    return { models: MODELS };
+  });
+  await store.loadModels('m_1', 'claude');
+  scheduler.flush();
+  assert.deepEqual(store.getState().models['m_1:claude'], [], 'shown as free text while it fails');
+
+  // The machine comes back: the reconnect reloads it, and the failed list with it.
+  reachable = true;
+  const before = server.requests.filter((r) => r.method === 'agents.models').length;
+  server.dropAll();
+  await waitFor(() => server.requests.filter((r) => r.method === 'agents.models').length > before && client.isOpen());
+  await new Promise((r) => setTimeout(r, 20));
+  scheduler.flush();
+  assert.deepEqual(store.getState().models['m_1:claude'], MODELS);
+
+  // A list that loaded isn't asked for again on the next reconnect.
+  const after = server.requests.filter((r) => r.method === 'agents.models').length;
+  server.dropAll();
+  await waitFor(() => server.requests.filter((r) => r.method === 'sessions.list').length >= 3 && client.isOpen());
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(server.requests.filter((r) => r.method === 'agents.models').length, after);
+});
+
+test('an older node that cannot list models is not asked again', async (t) => {
+  const { server, store, scheduler } = await setup(t);
+  // The fake server answers `unsupported` for methods without a handler.
+  await store.loadModels('m_1', 'claude');
+  scheduler.flush();
+  const asked = server.requests.filter((r) => r.method === 'agents.models').length;
+  server.dropAll();
+  await waitFor(() => server.requests.filter((r) => r.method === 'sessions.list').length >= 2);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(server.requests.filter((r) => r.method === 'agents.models').length, asked);
 });

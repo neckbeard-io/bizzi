@@ -41,13 +41,13 @@ test('services share the knowledge store with the session-start hook', async () 
       return store(machineId);
     };
 
-    // Without the knowledge runtime: provisioning, login and updates only.
+    // Without the knowledge runtime: provisioning, login, updates and agy usage only.
     const bare = await loadServices({ dataDir: tmp.path, logger });
-    assert.equal((bare!.extensions as unknown[]).length, 3);
+    assert.equal((bare!.extensions as unknown[]).length, 4);
 
     const loaded = await loadServices({ dataDir: tmp.path, logger, knowledge: runtime });
     const extensions = loaded!.extensions as { methods: Record<string, (p: unknown, ctx: unknown) => unknown> }[];
-    assert.equal(extensions.length, 4);
+    assert.equal(extensions.length, 5);
     const knowledge = extensions.find((e) => 'knowledge.list' in e.methods)!;
     const ctx = { node: { machine: { id: 'm_TEST' } } };
     assert.deepEqual(await knowledge.methods['knowledge.list']!({}, ctx), { items: [] });
@@ -58,11 +58,16 @@ test('services share the knowledge store with the session-start hook', async () 
       ...ctx,
       emitGlobal: () => {},
     });
-    const start = await runtime.prepareStart(
-      { id: 's_1', machineId: 'm_TEST', workspaceId: 'w_1', agent: 'claude', mode: 'structured', status: 'starting', createdAt: '', updatedAt: '', lastSeq: 0 },
-      { id: 'w_1', machineId: 'm_TEST', name: 'w', path: tmp.path, kind: 'dir', createdAt: '' },
-    );
+    const session = { id: 's_1', machineId: 'm_TEST', workspaceId: 'w_1', agent: 'claude', mode: 'structured', status: 'starting', createdAt: '', updatedAt: '', lastSeq: 0 } as const;
+    const workspace = { id: 'w_1', machineId: 'm_TEST', name: 'w', path: tmp.path, kind: 'dir', createdAt: '' } as const;
+    const start = await runtime.prepareStart(session, workspace);
     assert.match(start.systemPromptAppend ?? '', /Seen by both/);
+    assert.ok(start.mcpServers?.['bizzi-memory']);
+
+    // Switched off on this machine: the node reads it through `enabled` and drops the additions.
+    assert.equal(runtime.enabled('m_TEST'), true);
+    await knowledge.methods['knowledge.settings.set']!({ settings: { enabled: false } }, ctx);
+    assert.equal(runtime.enabled('m_TEST'), false);
     assert.equal(store('m_TEST'), store('m_TEST'));
     runtime.close();
   } finally {

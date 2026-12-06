@@ -10,7 +10,10 @@ import type {
   AccountUsage,
   PipelineInfo,
   ContextUsage,
+  BackgroundTask,
+  ImportedHistoryItem,
   SessionInfo,
+  McpServerState,
   WidgetValue,
   SessionStatus,
   Usage,
@@ -65,13 +68,36 @@ export interface SessionEventMap {
     title?: string;
     /** Slash commands / skills the agent advertises. */
     commands?: { name: string; description?: string }[];
+    /**
+     * The MCP servers the agent has loaded, with their state (REPLACE semantics: the full list each time).
+     * Agents that can't report them never send it.
+     */
+    mcpServers?: McpServerState[];
   };
-  /** Emitted by the core when a turn starts; echoes the user input. */
-  'turn.started': { turnId: string; input: InputBlock[] };
-  /** Emitted by the core when input is steered into the in-flight turn. */
-  'turn.steered': { turnId: string; input: InputBlock[] };
-  /** Emitted by the adapter when the turn finishes, with the same turnId. */
-  'turn.completed': { turnId: string; stopReason: StopReason; usage?: Usage; error?: string };
+  /**
+   * Emitted by the core when a turn starts; echoes the user input.
+   * `auto`: bizzi sent this input itself (continuing a turn cut off by a restart), not the user; it
+   * doesn't title the session and isn't the user's request.
+   * `agent`: the agent started this turn on its own, with no input from bizzi (Claude picking work back
+   * up when a background task finishes). Emitted by the adapter; `input` is empty.
+   */
+  'turn.started': { turnId: string; input: InputBlock[]; auto?: true; agent?: true };
+  /**
+   * Emitted by the core when input is steered into the in-flight turn. `steerId` pairs it with the
+   * `turn.steer.delivered` that follows on agents with capability `steerReceipts`.
+   */
+  'turn.steered': { turnId: string; input: InputBlock[]; steerId?: string };
+  /**
+   * Emitted by the adapter when steered input reaches the agent's model (capability `steerReceipts`).
+   * The core holds it back until the matching `turn.steered` is in the stream, so it always follows it.
+   * A steer that never gets one before its turn ends was not read.
+   */
+  'turn.steer.delivered': { steerId: string };
+  /**
+   * Emitted by the adapter when the turn finishes, with the same turnId. `asks` is set by the core, never by
+   * adapters: the question the turn's final reply ends on (a heuristic), so the session waits on the user.
+   */
+  'turn.completed': { turnId: string; stopReason: StopReason; usage?: Usage; error?: string; asks?: string };
   /** `parentToolId` set when the text comes from a subagent started by that tool call. */
   'message.delta': { messageId: string; role: 'assistant'; text: string; parentToolId?: string };
   'message.completed': {
@@ -120,6 +146,19 @@ export interface SessionEventMap {
   /** Current context-window occupancy (usage.md §1.2). Agents without data never emit it. */
   'context.updated': ContextUsage;
   'context.compacted': { before?: number; after?: number };
+  /**
+   * The full set of background work the agent is running now (REPLACE semantics; `[]` when none is left).
+   * Only real activity: watchers and other ambient tasks are left out. Agents without the notion never emit it.
+   */
+  'background.updated': { tasks: BackgroundTask[] };
+  /** `session.clear` started a fresh conversation; `previousRef` is the agent session it left. */
+  'context.cleared': { previousRef?: string };
+  /**
+   * The conversation's history from before bizzi resumed it (`session.create` with `resumeRef`), read
+   * from the agent's own records. Display only: it doesn't affect status, turns or usage. `omitted`:
+   * how many earlier entries were left out to keep it small.
+   */
+  'history.imported': { agent: AgentKind; ref: string; items: ImportedHistoryItem[]; omitted?: number };
   /** Per-login usage observed during this session (rate-limit events etc.); the core republishes it globally. */
   'account.usage': AccountUsage;
   /** The agent process is being replaced at a safe point (updates.md §5). The bizzi session carries on. */

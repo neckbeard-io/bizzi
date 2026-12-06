@@ -25,17 +25,26 @@ test('question drafts: single select replaces, multi select toggles, free text, 
   d = toggleOption(d, SPECS[1] as QuestionItem, 'Web');
   d = toggleOption(d, SPECS[1] as QuestionItem, 'API');
   d = toggleOption(d, SPECS[1] as QuestionItem, 'Web');
-  d = setText(d, 'flows', ' Admin SSO ');
+  d = setText(d, SPECS[1] as QuestionItem, ' Admin SSO ');
   assert.deepEqual(missingAnswers(SPECS, d), []);
   assert.deepEqual(buildAnswers(SPECS, d), { provider: 'Keycloak', flows: ['API', 'Admin SSO'] });
-  d = setText(d, 'notes', 'log everyone out');
+  d = setText(d, SPECS[2] as QuestionItem, 'log everyone out');
   assert.equal(buildAnswers(SPECS, d).notes, 'log everyone out');
   // Clicking the selected single option again clears it.
   d = toggleOption(d, SPECS[0] as QuestionItem, 'Keycloak');
   assert.deepEqual(missingAnswers(SPECS, d), ['provider']);
   // Free text answers a single-select question when no option is picked.
-  d = setText(d, 'provider', 'Okta');
+  d = setText(d, SPECS[0] as QuestionItem, 'Okta');
   assert.equal(buildAnswers(SPECS, d).provider, 'Okta');
+  // Single select has one answer: picking an option clears the typed text, and typing clears the pick.
+  d = toggleOption(d, SPECS[0] as QuestionItem, 'Auth0');
+  assert.equal(d.text.provider, '');
+  assert.equal(buildAnswers(SPECS, d).provider, 'Auth0');
+  d = setText(d, SPECS[0] as QuestionItem, 'Okta');
+  assert.deepEqual(d.selected.provider, []);
+  assert.equal(buildAnswers(SPECS, d).provider, 'Okta');
+  // Multi select keeps both.
+  assert.deepEqual(setText(d, SPECS[1] as QuestionItem, 'x').selected.flows, ['API']);
   assert.equal(answerText(['a', 'b']), 'a, b');
   assert.equal(answerText(undefined), '');
 });

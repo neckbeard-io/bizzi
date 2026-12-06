@@ -16,7 +16,7 @@ Companion to [spec.md](spec.md), [topology.md](topology.md), [knowledge.md](know
 | Transport | settled | WebSocket (client↔hub, node↔hub); local socket between the desktop UI and its node |
 | Storage | settled | SQLite (`node:sqlite` / better-sqlite3) + Drizzle on every install; Postgres optional for a team hub |
 | Replication | settled | single-writer event logs, HLC last-writer-wins config, append-only knowledge |
-| Agents | settled | Claude Agent SDK in-process · `codex app-server` · OpenCode **v2** server API (D12; v1 only via PTY) · `node-pty` for agy and terminal mode · official ACP SDK for anything else |
+| Agents | settled | Claude Agent SDK in-process · `codex app-server` · OpenCode **v2** server API (D12; v1 only via PTY) · official ACP SDK for agy (`agy acp`) and any other ACP agent · `node-pty` for terminal mode |
 | Knowledge MCP server | settled | official MCP TypeScript SDK |
 | Linux deployment | settled | docker compose (`hub`, `node`, optional `dind`) |
 | Push | settled-ish | ntfy / UnifiedPush and FCM on Android, APNs on iOS, Web Push in browsers, local notifications on desktop |
@@ -36,7 +36,7 @@ The protocol separates them: the **core** (node, hub, adapters) is where bizzi's
 |---|---|---|
 | 1 | **Claude Agent SDK in-process.** Its features include: editing a tool's input before approving it (`canUseTool` → `updatedInput`); programmatic hooks (PreToolUse/PostToolUse/…); in-process MCP servers; switching model/permission mode mid-session; programmatic subagent definitions; fork/resume options; cost and usage | Claude is the deepest agent we drive. Without the SDK you only get what the ACP adapter exposes, at its release pace. ACP has no standard slot for some of these (edited approval input, hooks; effort to verify). The alternative, re-implementing Claude's internal stream-json control protocol, isn't a stable public contract |
 | 2 | **Official SDKs generally.** MCP (official TypeScript SDK; Dart's `dart_mcp` is marked experimental), ACP (official TS and Rust libraries; none for Dart), OpenCode (TS SDK), Codex app-server (generates TS types and JSON Schema) | every adapter and the knowledge MCP server become hand-written clients that we maintain against four upstreams that ship weekly |
-| 3 | **`node-pty`**, the PTY layer under VS Code's terminal, battle-tested on macOS, Linux and Windows (ConPTY) | terminal mode is the universal fallback and agy's *only* mode. Dart has no maintained PTY for non-Flutter binaries; we'd write and maintain a C/FFI shim |
+| 3 | **`node-pty`**, the PTY layer under VS Code's terminal, battle-tested on macOS, Linux and Windows (ConPTY) | terminal mode is the universal fallback and the way to run any agent's own TUI. Dart has no maintained PTY for non-Flutter binaries; we'd write and maintain a C/FFI shim |
 | 4 | **AI coding agents' strongest language.** Claude/Codex write TypeScript server code far more reliably than Dart server code, which is rare in training data (most Dart is Flutter UI) | most of bizzi will be agent-written; fewer subtle bugs and faster iteration in the core |
 | 5 | **Reference code to learn from.** Most ADE wrappers, ACP clients and Claude/Codex integrations in the wild are TS (or Rust/Python) | faster answers when an adapter misbehaves |
 | 6 | **Ecosystem for hub features:** OIDC and WebAuthn libraries, Web Push, git libraries | less to build yourself |
@@ -55,7 +55,7 @@ The comparison that led here is kept below. The UI choice affects **presentation
 
 | # | Left behind | Impact on bizzi |
 |---|---|---|
-| 1 | **xterm.js**: the standard terminal (VS Code, most web IDEs), with a GPU renderer, Unicode/emoji widths, ligatures, search, image protocols, very mature TUI compatibility. Flutter has `xterm.dart`: capable, smaller, last release Feb 2024 | **high**: terminal mode carries agy entirely and is the fallback for every agent; TUIs like Claude's stress terminal emulators hard |
+| 1 | **xterm.js**: the standard terminal (VS Code, most web IDEs), with a GPU renderer, Unicode/emoji widths, ligatures, search, image protocols, very mature TUI compatibility. Flutter has `xterm.dart`: capable, smaller, last release Feb 2024 | **high**: terminal mode is the fallback for every agent and runs their TUIs; TUIs like Claude's stress terminal emulators hard |
 | 2 | **CodeMirror / Monaco + Shiki**: code view, side-by-side and inline diffs, merge view, VS Code-grade highlighting (TextMate grammars). Flutter: `re_editor` + `re_highlight`, and a custom diff widget | **high**: diff review is one of the main things you do from a remote client |
 | 3 | **Native rich rendering of agent output**: markdown with tables, Mermaid diagrams, KaTeX, HTML artifacts and previews. Flutter needs a package per format, and Mermaid/HTML need an embedded webview (weakest on Linux desktop) | medium |
 | 4 | **A first-class browser client.** Flutter web renders to a canvas: larger first load, and browser find-in-page, text selection, copy of long logs and accessibility are weaker than in the DOM | medium: matters if you often use bizzi from a browser at the hub's URL |
@@ -133,10 +133,10 @@ Single-writer event logs shipped from the outbox by `(session, seq)`; HLC last-w
 | Claude Code | **Agent SDK in-process** | ACP (`claude-agent-acp`); `claude -p` stream-json; PTY |
 | Codex | `codex app-server` (JSON-RPC stdio; types from `generate-ts`) | `codex-acp`; PTY |
 | OpenCode | `opencode serve` (**v2** HTTP API, hand-written client; D12) | `opencode acp`; PTY (also the only path for v1) |
-| agy | PTY (`node-pty`) | revisit when Google ships a protocol |
-| any other ACP agent | official ACP TS SDK | PTY |
+| agy | **`agy acp`** (ACP over stdio; `@bizzi/adapter-acp`, official ACP TS SDK) | PTY (the TUI) |
+| any other ACP agent | official ACP TS SDK (`@bizzi/adapter-acp`, a preset per agent) | PTY |
 
-bizzi's session model is ACP-shaped so the generic ACP path stays cheap. Adapters declare supported version ranges; CI contract-tests pinned agent versions. PTY sessions run under a small detached supervisor so they survive core restarts (except Linux container restarts, which drain first).
+bizzi's session model is ACP-shaped so the generic ACP path stays cheap: `@bizzi/adapter-acp` is a generic ACP client, and an agent is a preset (binary, ACP arguments, capabilities, and the few things it needs beyond the protocol, such as agy's `_meta` path for system-prompt text). agy got it first, once Google shipped `agy acp` (agy 1.5.0) for editors; the earlier worry that third-party drivers break Google's terms doesn't apply to its own editor protocol. The ACP SDK's `unstable` entry point is used because the stable one drops `PromptResponse.usage`. Adapters declare supported version ranges; CI contract-tests pinned agent versions. PTY sessions run under a small detached supervisor so they survive core restarts (except Linux container restarts, which drain first).
 
 ## D6. Provisioning
 
@@ -176,7 +176,7 @@ Android: ntfy (self-hostable; UnifiedPush) and/or FCM. iOS: APNs (developer acco
 - **No dependency:** everything is `node:crypto` (ECDH, HKDF, AES-128-GCM, ES256 with `ieee-p1363` signatures), about 120 lines, and is checked against RFC 8291's test vector. `web-push` (npm) would add a package plus its transitive dependencies to replace code that's mostly constants.
 - **Protocol** (hub-only, paired devices; nodes answer `unsupported`): `push.config` (VAPID public key), `push.register { subscription, name? }` (upsert by endpoint, at most 20 per device), `push.unregister { endpoint }`, `push.test`. Endpoints must be https.
 - **Approve / Deny from the notification:** a service worker has no protocol connection or device key. So when a batch holds exactly one approval, the hub mints a random single-use token per subscription, bound to that device and approval, valid 24 h and stored hashed. It puts the token in the encrypted payload (`WebPushPayload` in `protocol/src/hub.ts`), and the worker POSTs `{ token, decision }` to `/api/push/action`. The hub answers it as `approval.respond` from that device. Using one token voids the others for that approval. If the action fails, the worker opens the session instead. Several approvals in one batch carry no buttons, only a click-through.
-- **UI:** `public/sw.js` (plain JS, no fetch handler) shows the notification, adds the buttons, and handles clicks. A click opens the session, or tells an open window to switch to it (`bizzi:open`). If you're already looking at that session in a focused window, the notification is skipped. Settings → Devices has a **Notifications** card for this device: turn on (permission, subscribe, `push.register`), send a test, turn off. When the card opens, it re-sends an existing subscription, so a hub that lost it (or moved URL) gets it back.
+- **UI:** `public/sw.js` (plain JS, no fetch handler) shows the notification, adds the buttons, and handles clicks. A click opens the session, or tells an open window to switch to it (`bizzi:open`). If you're already looking at that session in a focused window, the notification is skipped. Settings → Devices & machines has a **Notifications** card for this device: turn on (permission, subscribe, `push.register`), send a test, turn off. When the card opens, it re-sends an existing subscription, so a hub that lost it (or moved URL) gets it back.
 
 **Left:** Firefox and Safari ignore notification action buttons, so they only get click-through. iOS needs the site installed to the Home Screen, which needs a web app manifest that bizzi doesn't ship yet. A subscription isn't re-sent until the Notifications card is opened again. There are no per-device notification preferences (spec's `push.prefs`): every subscribed device gets everything. Desktop local notifications and native APNs/FCM (apps/mobile) are separate items.
 
@@ -196,7 +196,7 @@ Researched 2026-11-09. OpenCode 2.0 (Anomaly, formerly SST) shipped 2026-10-12. 
 
 **Decision: don't add a v1 structured adapter.** It would be a second adapter against an API its own authors call bad, for a line that's being upgraded away from, and v1 and v2 can't coexist on one machine anyway. v1 machines get:
 1. a probe note plus a one-click **upgrade to v2** (`opencode upgrade --major`, through provisioning);
-2. **terminal mode** (PTY) meanwhile, like agy.
+2. **terminal mode** (PTY) meanwhile.
 
 **What v2 opens up:** three interface types, of which bizzi uses one today.
 
@@ -236,6 +236,7 @@ bizzi/
     adapter-claude/    # Claude Agent SDK
     adapter-codex/     # codex app-server
     adapter-opencode/  # opencode serve
+    adapter-acp/       # ACP agents over stdio (agy acp)
     pty/               # node-pty terminal host + terminal-mode adapters (agy, shell, any TUI)
     knowledge/         # rules + memory store, resolver, policy engine, MCP server, projection
     provision/         # ADE detection, install/login recipes (recipes/ inside)

@@ -195,3 +195,55 @@ test('hub relays two linked nodes: routing, offline replay, reconnect without ga
   const hubSessionUpdates = global.filter((e) => e.type === 'session.updated' && e.data.session.machineId === nodeB.machine.id).length;
   assert.equal(hubSessionUpdates, bSessionUpdates);
 });
+
+test("the everywhere switch for bizzi's session additions reaches every linked node, and nodes that link later", async (t) => {
+  const hubDir = tempDir();
+  const dirA = tempDir();
+  const dirB = tempDir();
+  t.after(() => {
+    hubDir.cleanup();
+    dirA.cleanup();
+    dirB.cleanup();
+  });
+  const hub = await makeHub(hubDir.path, { requestTimeoutMs: 5000 });
+  const owner = await pairDevice(hub, setupCode(hub), 'phone');
+  const client = await TestClient.connect(hub.clientUrl, await tokenFor(hub, owner));
+  const nodeA = await startNode(dirA.path, 'alpha');
+  const nodeB = await startNode(dirB.path, 'beta');
+  const linkA = link(nodeA, await pairNode(hub, client, nodeA), hub.nodeUrl);
+  const credB = await pairNode(hub, client, nodeB);
+  let linkB: HubLink | undefined;
+  t.after(async () => {
+    await linkA.close();
+    await linkB?.close();
+    client.close();
+    await hub.close();
+    await nodeA.close();
+    await nodeB.close();
+  });
+  await linkA.waitConnected(5000);
+  const extras = async (node: BizziNode) => (await node.call('prefs.get', {})).prefs.sessionExtras;
+  const until = async (fn: () => Promise<boolean>) => {
+    const deadline = Date.now() + 5000;
+    while (!(await fn())) {
+      if (Date.now() > deadline) throw new Error('timed out');
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+  // Linking sends the hub's value (on, by default).
+  await until(async () => (await extras(nodeA)) === true);
+
+  await client.call('prefs.set', { prefs: { sessionExtras: false } });
+  await until(async () => (await extras(nodeA)) === false);
+
+  linkB = link(nodeB, credB, hub.nodeUrl);
+  await linkB.waitConnected(5000);
+  await until(async () => (await extras(nodeB)) === false);
+
+  // Other prefs changes don't resend it; switching back on does.
+  await client.call('prefs.set', { prefs: { sessionExtras: true } });
+  await until(async () => (await extras(nodeA)) === true && (await extras(nodeB)) === true);
+  // The hub's own theme stays the hub's: nodes only get the switch.
+  await client.call('prefs.set', { prefs: { themeId: 'nord' } });
+  assert.equal((await nodeA.call('prefs.get', {})).prefs.themeId, undefined);
+});

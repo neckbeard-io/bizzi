@@ -116,3 +116,88 @@ test('pending approvals are tracked until resolved', () => {
   const tool = tl.items['tool:tc_2'];
   assert.ok(tool?.kind === 'tool' && tool.approvalId === 'ap_1');
 });
+
+test('tools left running by work that ended unrecorded stop spinning; agent turns are marked', () => {
+  const tl = reduceTimeline(
+    emptyTimeline('s_1'),
+    script([
+      { type: 'turn.started', data: { turnId: 't_1', input: [{ type: 'text', text: 'run checks' }] } },
+      { type: 'turn.completed', data: { turnId: 't_1', stopReason: 'end_turn' } },
+      // An older node didn't record the turn Claude ran on its own, then the node was killed mid-tool.
+      { type: 'tool.started', data: { toolId: 'tc_orphan', kind: 'shell', name: 'Bash', title: 'gh pr checks --watch' } },
+      { type: 'subagent.started', data: { subagentId: 'sa_bg', description: 'background research' } },
+      { type: 'turn.started', data: { turnId: 't_2', input: [], agent: true } },
+      { type: 'tool.started', data: { toolId: 'tc_live', kind: 'shell', name: 'Bash', title: 'npm test' } },
+    ]),
+  );
+  const byId = (id: string) => timelineItems(tl).find((i) => i.id === id);
+  assert.equal((byId('tool:tc_orphan') as { status: string }).status, 'cancelled');
+  // A background subagent may outlive its turn; a new turn leaves it alone.
+  assert.equal((byId('sub:sa_bg') as { status: string }).status, 'running');
+  assert.equal((byId('tool:tc_live') as { status: string }).status, 'running');
+  assert.equal((byId('turn:t_2') as { agent?: true }).agent, true);
+
+  // Nothing survives the agent process being replaced.
+  const after = reduceTimeline(tl, script([{ type: 'session.restarting', data: { reason: 'bizzi restarted' } }]).map((e) => ({ ...e, seq: 100 })));
+  const items = timelineItems(after);
+  assert.ok(items.every((i) => !((i.kind === 'tool' || i.kind === 'subagent') && i.status === 'running')));
+});
+
+test('history.imported: earlier prompts, replies and tool calls between start and end markers, before new turns', () => {
+  const tl = reduceTimeline(
+    emptyTimeline('s_1'),
+    script([
+      {
+        type: 'history.imported',
+        data: {
+          agent: 'claude',
+          ref: 'abc',
+          omitted: 3,
+          items: [
+            { kind: 'user', text: 'find a food show', at: '2026-11-25T02:53:00.000Z' },
+            { kind: 'tool', name: 'Bash', toolKind: 'shell', text: 'ls' },
+            { kind: 'assistant', text: 'Try this.' },
+          ],
+        },
+      },
+      { type: 'turn.started', data: { turnId: 't_1', input: [{ type: 'text', text: 'anything newer?' }] } },
+    ]),
+  );
+  const items = timelineItems(tl);
+  assert.deepEqual(
+    items.map((i) => i.kind),
+    ['imported', 'turn', 'tool', 'message', 'imported', 'turn'],
+  );
+  const [start, prompt, tool, reply, end] = items;
+  assert.ok(start?.kind === 'imported' && start.edge === 'start' && start.omitted === 3 && start.agent === 'claude');
+  assert.ok(prompt?.kind === 'turn' && prompt.ts === '2026-11-25T02:53:00.000Z' && prompt.turnId === null);
+  assert.ok(tool?.kind === 'tool' && tool.status === 'ok' && tool.toolKind === 'shell' && tool.title === 'ls');
+  assert.ok(reply?.kind === 'message' && reply.role === 'assistant' && !reply.streaming);
+  assert.ok(end?.kind === 'imported' && end.edge === 'end');
+  // Imported prompts don't make a turn in flight.
+  assert.equal(items.filter((i) => i.kind === 'turn' && i.id.startsWith('hist:')).length, 1);
+});
+
+test('subagent messages keep the Agent call they belong to', () => {
+  const tl = reduceTimeline(
+    emptyTimeline('s_1'),
+    script([
+      { type: 'turn.started', data: { turnId: 't_1', input: [{ type: 'text', text: 'read the docs' }] } },
+      { type: 'tool.started', data: { toolId: 'tc_a', kind: 'task', name: 'Agent', title: 'Read docs' } },
+      { type: 'message.completed', data: { messageId: 'p1', role: 'user', text: 'Fetch these pages', parentToolId: 'tc_a' } },
+      { type: 'reasoning.delta', data: { messageId: 'r1', text: 'Hm', parentToolId: 'tc_a' } },
+      { type: 'reasoning.completed', data: { messageId: 'r1', text: 'Hmm', parentToolId: 'tc_a' } },
+      { type: 'message.delta', data: { messageId: 'm1', role: 'assistant', text: 'Fetch', parentToolId: 'tc_a' } },
+      { type: 'message.completed', data: { messageId: 'm1', role: 'assistant', text: 'Fetched.', parentToolId: 'tc_a' } },
+      { type: 'message.completed', data: { messageId: 'm2', role: 'assistant', text: 'Done.' } },
+    ]),
+  );
+  const prompt = tl.items['msg:p1'];
+  assert.ok(prompt?.kind === 'message' && prompt.role === 'user' && prompt.parentToolId === 'tc_a');
+  const sub = tl.items['msg:m1'];
+  assert.ok(sub?.kind === 'message' && sub.text === 'Fetched.' && sub.parentToolId === 'tc_a');
+  const r = tl.items['rsn:r1'];
+  assert.ok(r?.kind === 'reasoning' && r.parentToolId === 'tc_a');
+  const main = tl.items['msg:m2'];
+  assert.ok(main?.kind === 'message' && main.parentToolId === undefined);
+});

@@ -62,6 +62,28 @@ test('an agent edit of a rule waits for review; the old rule stays live until ac
   assert.equal(store.get(rule.id)?.status, 'superseded');
 });
 
+test('a suggested edit made outdated by a later edit cannot be accepted (no two live versions)', () => {
+  const { store } = memStore();
+  const rule = addKnowledge(store, { type: 'rule', title: 'Use pnpm', body: '', scope: 'project' }, { ...USER, projectId: P1 }).item;
+  // A session suggests an edit; before the user reviews it, the user edits the rule directly.
+  const stale = updateKnowledge(store, rule.id, { body: 'not npm' }, originFromContext(CTX), { context: CTX }).item;
+  assert.equal(stale.status, 'suggested');
+  const current = updateKnowledge(store, rule.id, { body: 'not npm or yarn' }, { ...USER, projectId: P1 }).item;
+  assert.equal(current.status, 'active');
+  assert.throws(() => acceptItem(store, stale.id), (err: Error & { data?: { current?: string[] } }) => {
+    assert.match(err.message, /outdated/);
+    assert.deepEqual(err.data?.current, [current.id]);
+    return true;
+  });
+  assert.equal(store.get(stale.id)?.status, 'suggested', 'still in the inbox, to reject');
+  assert.deepEqual(resolveRules(store, CTX).map((r) => r.body), ['not npm or yarn']);
+  // Also through a chain of later edits.
+  const later = updateKnowledge(store, current.id, { body: 'pnpm only' }, { ...USER, projectId: P1 }).item;
+  assert.throws(() => acceptItem(store, stale.id), new RegExp(later.id));
+  rejectItem(store, stale.id);
+  assert.deepEqual(resolveRules(store, CTX).map((r) => r.id), [later.id]);
+});
+
 test('forget: trusted writers tombstone; others create a forget request', () => {
   const { store } = memStore();
   const o = originFromContext(CTX);
@@ -154,4 +176,28 @@ test('rejecting a "live + notice" edit restores the version it replaced', () => 
   assert.equal(store.get(rule.id)?.status, 'active');
   assert.equal(store.get(edit.item.id)?.status, 'deleted');
   assert.equal(store.get(edit.item.id)?.source.sessionId, S1);
+});
+
+test('inbox: an edited "live + notice" rule shows once, as its newest version', () => {
+  const { store } = memStore();
+  const asked = { ...originFromContext(CTX), userRequested: true };
+  const v1 = addKnowledge(store, { type: 'rule', title: 'Run install after a change', body: '', scope: 'project' }, asked).item;
+  const v2 = updateKnowledge(store, v1.id, { title: 'Run install after each PR' }, asked, { context: CTX }).item;
+  const v3 = updateKnowledge(store, v2.id, { title: 'Run install after each merged PR' }, asked, { context: CTX }).item;
+  assert.equal(store.get(v1.id)?.noticePending, true);
+  assert.equal(store.get(v2.id)?.noticePending, true);
+
+  const [card] = listInbox(store);
+  assert.deepEqual(card!.notices.map((i) => i.id), [v3.id], 'replaced versions are folded into the newest');
+  assert.deepEqual(card!.counts, { memories: 0, rules: 1, forgets: 0 });
+
+  // Undo steps back one version, which is itself still an undoable notice.
+  rejectItem(store, v3.id);
+  assert.equal(store.get(v2.id)?.status, 'active');
+  assert.deepEqual(listInbox(store)[0]!.notices.map((i) => i.id), [v2.id]);
+
+  // Dismissing the newest version dismisses the whole chain.
+  acceptItem(store, v2.id);
+  assert.equal(store.get(v1.id)?.noticePending, undefined);
+  assert.deepEqual(listInbox(store), []);
 });

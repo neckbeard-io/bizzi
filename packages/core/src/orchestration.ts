@@ -27,6 +27,7 @@ import {
   type HelperWaitResult,
   type HelperWaitUntil,
   type InputBlock,
+  type NativeSession,
   type Logger,
   type MachineInfo,
   type NodeCaller,
@@ -38,6 +39,7 @@ import {
   type SessionMode,
   type SessionStatus,
   type WorkspaceInfo,
+  titleFromText,
 } from '@bizzi/protocol';
 import type { AdapterRegistry } from './agents.ts';
 import { parseBudget, type Spent } from './budget.ts';
@@ -169,10 +171,13 @@ export const PERMISSION_LEVELS: Partial<Record<AgentKind, Record<string, number>
   claude: { plan: 0, default: 1, dontAsk: 1, acceptEdits: 2, bypassPermissions: 3 },
   codex: { 'read-only': 0, untrusted: 1, auto: 2, 'full-access': 3 },
   opencode: { plan: 0, build: 2 },
+  // agy's plan mode plans before acting but isn't read-only, so it ranks with default (asks per the
+  // user's agy permission settings); auto still asks before irreversible commands.
+  agy: { default: 1, plan: 1, 'accept-edits': 2, auto: 2 },
 };
 
 /** The mode an agent runs in when none is given. */
-export const DEFAULT_PERMISSION_MODE: Partial<Record<AgentKind, string>> = { claude: 'default', codex: 'auto', opencode: 'build' };
+export const DEFAULT_PERMISSION_MODE: Partial<Record<AgentKind, string>> = { claude: 'default', codex: 'auto', opencode: 'build', agy: 'default' };
 
 /** Level of a mode, or undefined when the agent or mode isn't known. */
 export function permissionLevel(agent: AgentKind, mode: string | undefined): number | undefined {
@@ -188,9 +193,11 @@ export interface ClampResult {
 
 /**
  * A helper's permission mode is never looser than its parent's (spec §12.2). An unknown parent mode
- * counts as level 1 (asks). An unknown requested mode inherits the parent's. Agents without a known
- * permission model (agy, shell) run at their own defaults, which ask, so they are refused under a
- * read-only parent.
+ * counts as level 1 (asks). With no mode requested, a helper of the parent's own agent starts in the
+ * parent's mode (or the closest one at that level its adapter offers); another agent starts at its
+ * default, capped. An unknown requested mode inherits the parent's. Agents without a known
+ * permission model (shell) run at their own defaults, which ask, so they are refused under a
+ * read-only parent; so is agy, which has no read-only mode.
  */
 export function clampPermission(o: {
   parentAgent: AgentKind;
@@ -211,8 +218,11 @@ export function clampPermission(o: {
     return o.requested ? { note: `${o.agent} has no permission modes bizzi can set; ignored ${o.requested}` } : {};
   }
   const candidates = Object.entries(order).filter(([m]) => !o.available?.length || o.available.includes(m));
-  let wanted = o.requested ?? DEFAULT_PERMISSION_MODE[o.agent];
-  let wantedLevel = wanted === undefined ? undefined : order[wanted];
+  // No request, same agent: the parent's mode, or the closest one at its level the adapter offers.
+  const inherit = o.requested === undefined && o.agent === o.parentAgent && o.parentMode !== undefined && order[o.parentMode] !== undefined;
+  if (inherit && candidates.some(([m]) => m === o.parentMode)) return { permissionMode: o.parentMode! };
+  let wanted = inherit ? undefined : (o.requested ?? DEFAULT_PERMISSION_MODE[o.agent]);
+  let wantedLevel = inherit ? parentLevel : wanted === undefined ? undefined : order[wanted];
   let note: string | undefined;
   if (wanted !== undefined && wantedLevel === undefined) {
     // Unknown mode: inherit the parent's (same agent), else its level.
@@ -260,6 +270,8 @@ export interface StartHelperRequest {
   scope?: 'child' | 'detached';
   budget?: SessionBudget;
   title?: string;
+  /** Resume this agent-native conversation (a `sessions.native` ref) instead of starting fresh. */
+  resumeRef?: string;
 }
 
 export type StartHelperResult = HelperStartResult;
@@ -318,6 +330,10 @@ export interface HelperMachine {
   self: boolean;
   os: MachineInfo['os'];
   headful: boolean;
+  /** The node runs in a container: its agents use the container's home and tools, not the host's. */
+  container?: boolean;
+  /** How bizzi runs there: desktop app, host install or container (MachineInfo.install). */
+  install?: MachineInfo['install'];
   tags: string[];
   description?: string;
   lastSeenAt?: string;
@@ -405,7 +421,8 @@ export class Orchestrator {
       if (ev.type === 'session.removed') this.#reported.delete(ev.data.sessionId);
       else if (ev.type === 'session.updated' && TERMINAL.includes(ev.data.session.status)) this.#reported.delete(ev.data.session.id);
       if (this.#remote.size === 0) return;
-      if (ev.type === 'session.updated' && TERMINAL.includes(ev.data.session.status)) this.#parentGone(ev.data.session.id, false);
+      // Helpers stop when their parent is closed, not when its agent crashed (that session resumes).
+      if (ev.type === 'session.updated' && ev.data.session.status === 'ended') this.#parentGone(ev.data.session.id, false);
       else if (ev.type === 'session.removed') this.#parentGone(ev.data.sessionId, true);
     });
     this.#offHub = deps.hub?.onChange((state) => {
@@ -483,6 +500,16 @@ export class Orchestrator {
     );
   }
 
+  /**
+   * The agents' own conversations in a workspace on this machine (default: the caller's) that
+   * session_start can resume (`resume`), newest first (`sessions.native`).
+   */
+  async nativeSessions(callerId: string, opts: { workspace?: string; agent?: AgentKind; limit?: number } = {}): Promise<{ workspace: WorkspaceInfo; sessions: NativeSession[] }> {
+    const caller = this.#d.sessions.get(callerId).session;
+    const workspace = this.#resolveWorkspace(caller, opts.workspace);
+    return { workspace, sessions: await this.#d.sessions.native(workspace.id, opts.agent, opts.limit) };
+  }
+
   async send(parentId: string, helperId: string, input: InputBlock[]): Promise<{ turnId: string }> {
     const remote = this.#remoteFor(parentId, helperId);
     if (remote) return this.#hubCall<{ turnId: string }>(remote, 'helper.send', { input });
@@ -547,6 +574,8 @@ export class Orchestrator {
       self: isSelf,
       os: m.os,
       headful: m.headful,
+      ...(m.container ? { container: true } : {}),
+      ...(m.install ? { install: m.install } : {}),
       tags: [...(m.tags ?? [])],
       ...(m.description ? { description: m.description } : {}),
       ...(m.lastSeenAt && !isSelf ? { lastSeenAt: m.lastSeenAt } : {}),
@@ -661,24 +690,30 @@ export class Orchestrator {
     });
     if (clamp.note) notes.push(clamp.note);
 
-    let workspace = base;
-    if (req.worktree !== undefined) {
-      if (typeof req.worktree !== 'string' || !req.worktree.trim()) throw new BizziError('bad_request', 'worktree must be a branch name');
-      workspace = await this.#d.workspaces.createWorktree({ workspaceId: workspace.id, branch: req.worktree.trim() });
+    if (req.worktree !== undefined && (typeof req.worktree !== 'string' || !req.worktree.trim())) {
+      throw new BizziError('bad_request', 'worktree must be a branch name');
     }
 
-    // Concurrency (spec §12.2): live helpers per parent and per machine.
+    // Concurrency (spec §12.2): live helpers per parent and per machine. Checked before the worktree is
+    // made, so a refused start leaves no worktree or workspace behind.
     const limit = this.#limitReached(parent.id, settings);
     if (limit && settings.onLimit === 'fail') throw new BizziError('conflict', `${limit}; stop a helper first`);
     const queued = Boolean(limit);
     if (limit) notes.push(`queued: ${limit}`);
 
+    let workspace = base;
+    if (req.worktree !== undefined) {
+      workspace = await this.#d.workspaces.createWorktree({ workspaceId: workspace.id, branch: req.worktree.trim() });
+    }
+
     const params: Parameters<Sessions['create']>[0] = { workspaceId: workspace.id, agent: req.agent, mode };
     if (req.model) params.model = req.model;
     if (clamp.permissionMode) params.permissionMode = clamp.permissionMode;
     if (req.effort) params.effort = req.effort;
-    params.title = req.title?.trim() || titleFrom(req.prompt);
+    params.title = req.title?.trim() || titleFromText(req.prompt) || titleFrom(req.prompt);
     if (req.budget) params.budget = req.budget;
+    if (req.resumeRef) params.resumeRef = req.resumeRef;
+    params.promptHint = req.prompt;
     if (settings.parentAnswersApprovals) notes.push('you may answer some of its approvals and questions with session_answer; the user can still answer first');
     const session = await sessions.create(params, {
       spawnedBy: parent.id,
@@ -899,9 +934,9 @@ export class Orchestrator {
     if (!Array.isArray(list)) return;
     for (const r of list) {
       if (!r || typeof r.helperId !== 'string' || typeof r.parentId !== 'string' || typeof r.machineId !== 'string' || !r.info) continue;
-      // A child whose parent ended (or vanished) while this node was down stops on the next link.
+      // A child whose parent was closed (or vanished) while this node was down stops on the next link.
       const parent = this.#d.sessions.has(r.parentId) ? this.#d.sessions.get(r.parentId).session : undefined;
-      if (r.scope === 'child' && !TERMINAL.includes(r.info.status) && (!parent || TERMINAL.includes(parent.status))) r.stopPending = true;
+      if (r.scope === 'child' && !TERMINAL.includes(r.info.status) && (!parent || parent.status === 'ended')) r.stopPending = true;
       if (!parent && !r.stopPending) continue;
       this.#remote.set(r.helperId, r);
     }
@@ -1467,7 +1502,7 @@ function callerMachine(caller: NodeCaller | undefined): string {
 /** The fields of a start request that travel to another machine. */
 function pickStart(req: StartHelperRequest | HelperStartRequest): HelperStartRequest {
   const out: HelperStartRequest = { agent: req.agent, prompt: req.prompt };
-  for (const k of ['workspace', 'worktree', 'model', 'permissionMode', 'effort', 'title'] as const) {
+  for (const k of ['workspace', 'worktree', 'model', 'permissionMode', 'effort', 'title', 'resumeRef'] as const) {
     const v = req[k];
     if (v !== undefined && v !== null && v !== '') {
       if (typeof v !== 'string') throw new BizziError('bad_request', `${k} must be a string`);

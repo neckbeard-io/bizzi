@@ -12,6 +12,9 @@
 //   GET  /healthz                               → { ok: true, role: 'hub' }
 // Errors: HTTP 4xx/5xx with body { error: ErrorObject }.
 //
+// /ws takes tokens of kind 'device' only; a node's token works only on /ws/node (anything running on a
+// machine can read its credential, and must not get a device's reach over every other machine).
+//
 // The setup code: on first start (no devices paired yet) the hub prints a one-time setup code to its log
 // and writes it to <dataDir>/setup-code. The first device paired with it becomes the owner. Later codes
 // come from `pairing.create`, called by an already-paired device.
@@ -167,6 +170,12 @@ export interface NodeCaller {
 
 /** Hub-index reads a node may make (answered by the hub itself). */
 export const NODE_HUB_METHODS = ['machines.list', 'workspaces.list', 'sessions.list'] as const;
+
+/**
+ * A machine's own hub link (`hub.status`, `hub.join`): only its local connections may call them. The hub
+ * never relays them, and a node refuses them when they arrive over its hub link.
+ */
+export const NODE_LOCAL_METHODS = ['hub.status', 'hub.join'] as const;
 
 /** Node-to-node methods the hub forwards to `params.machineId` with `caller` stamped. */
 export const NODE_RELAYED_METHODS = [

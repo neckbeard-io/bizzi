@@ -2,9 +2,11 @@ import { Suspense, lazy, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { selectSessionPrompt } from '@bizzi/client';
 import type { SessionStatus } from '@bizzi/protocol';
+import { condensedStore, useCondensed } from '../../app/condensed.ts';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { navigate, useAction, useMediaQuery } from '../../app/hooks.ts';
 import { menuButtonHandler } from '../../app/contextMenu.ts';
+import { reopenSessionFlow } from '../../app/sessionActions.ts';
 import { useIsHub, useMachine, useMachineOnline, useShowMachine } from '../../app/machine.ts';
 import { Icon } from '../../components/icons.tsx';
 import { MachineChip, WorkspaceTile, stripeStyle } from '../../components/labels.tsx';
@@ -54,15 +56,18 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
   const planCount = useBizzi((s) => s.timelines[sessionId]?.plan?.filter((p) => p.status !== 'completed').length ?? 0);
   const fileCount = useBizzi((s) => Object.keys(s.timelines[sessionId]?.files ?? {}).length);
   const split = useMediaQuery('(min-width: 1100px)');
+  const condensed = useCondensed();
   const [openError, setOpenError] = useState<unknown>(null);
   const [showControls, setShowControls] = useState(false);
   const [showForkTo, setShowForkTo] = useState(false);
   const isHub = useIsHub();
   const [sideTab, setSideTab] = useState<SideTab>(props.tab === 'chat' ? 'plan' : props.tab);
-  const stop = useAction(() => store.stop(sessionId));
   const fork = useAction(async () => {
     const s = await store.forkSession(sessionId);
     navigate({ name: 'session', sessionId: s.id, tab: 'chat' });
+  });
+  const reopen = useAction(async () => {
+    if (session) await reopenSessionFlow(store, session);
   });
   const remove = useAction(async () => {
     const workspaceId = session?.workspaceId;
@@ -121,12 +126,12 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
 
   const main = terminal ? (
     <Suspense fallback={<Loading />}>
-      <TerminalView sessionId={sessionId} />
+      <TerminalView key={sessionId} sessionId={sessionId} />
     </Suspense>
   ) : (
     <div className="flex h-full flex-col">
       <div className="min-h-0 flex-1">
-        <Timeline sessionId={sessionId} />
+        <Timeline key={sessionId} sessionId={sessionId} />
       </div>
       <Composer sessionId={sessionId} />
     </div>
@@ -138,7 +143,6 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
     </Suspense>
   );
 
-  const ended = status === 'ended' || status === 'failed';
   return (
     <div className="flex h-full flex-col">
       <PageHeader
@@ -169,6 +173,14 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
         actions={
           <>
             <StatusBadge status={status} prompt={prompt} title={statusTitle(status, statusReason, statusSource)} />
+            {!terminal ? (
+              <IconButton
+                icon="condense"
+                label={condensed ? 'Show every tool call' : 'Condense tool calls to one line each'}
+                onClick={() => condensedStore.set(!condensed)}
+                className={cx(condensed && 'bg-panel-2 text-fg')}
+              />
+            ) : null}
             {!terminal ? <IconButton icon="settings" label="Session settings" onClick={() => setShowControls((v) => !v)} className={cx(showControls && 'bg-panel-2 text-fg')} /> : null}
             {canFork ? <IconButton icon="fork" label="Fork: new session continuing this conversation" disabled={!online || fork.busy} onClick={() => void fork.run()} /> : null}
             {isHub && !terminal ? (
@@ -177,26 +189,13 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
             <IconButton icon="more" label="More session actions" onClick={menuButtonHandler(() => sessionMenu(store, session, online), session.title || 'Untitled session')} />
             <IconButton
               icon="trash"
-              label="Delete session"
+              label="Delete session permanently"
               disabled={!online || remove.busy}
               onClick={() => {
                 if (window.confirm(`Delete "${session.title || 'this session'}"? The agent is stopped and the session and its history are removed. This cannot be undone.`)) void remove.run();
               }}
+              className="text-err! hover:bg-err/10!"
             />
-            {!ended && online ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                icon="stop"
-                busy={stop.busy}
-                onClick={() => {
-                  if (window.confirm('End this session? The agent process will be stopped.')) void stop.run();
-                }}
-                className="hidden sm:inline-flex"
-              >
-                End
-              </Button>
-            ) : null}
           </>
         }
       />
@@ -205,11 +204,6 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
       {showControls && !terminal ? (
         <div className="shrink-0 border-b border-border bg-panel px-3 py-2 md:px-5">
           <SessionControls sessionId={sessionId} />
-          {!ended ? (
-            <Button size="sm" variant="ghost" icon="stop" className="mt-2 sm:hidden" onClick={() => void stop.run()}>
-              End session
-            </Button>
-          ) : null}
         </div>
       ) : null}
       {showForkTo && isHub && !terminal ? (
@@ -226,12 +220,21 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
           </span>
         </div>
       ) : null}
+      {status === 'ended' ? (
+        <div className="flex shrink-0 items-center gap-2 border-b border-border bg-panel-2 px-3 py-1.5 text-xs text-muted md:px-5" role="status">
+          <Icon name="stop" size={14} className="shrink-0" />
+          <span className="min-w-0 flex-1">This session has ended. Its history is kept; reopen it to {terminal ? 'start its terminal again' : 'send it messages again'}.</span>
+          <Button size="sm" variant="ghost" icon="refresh" busy={reopen.busy} disabled={!online} onClick={() => void reopen.run()}>
+            Reopen
+          </Button>
+        </div>
+      ) : null}
       {isLogin ? (
         <a href={`#/login/${encodeURIComponent(sessionId)}`} className="flex shrink-0 items-center gap-2 border-b border-border bg-accent-soft px-3 py-1.5 text-xs text-accent-text md:px-5">
           <Icon name="key" size={14} /> This is a login session. Open the login helper for links and codes.
         </a>
       ) : null}
-      <ErrorText error={openError ?? stop.error ?? fork.error ?? remove.error} />
+      <ErrorText error={openError ?? fork.error ?? remove.error} />
       {split ? (
         <div className="flex min-h-0 flex-1">
           <section className="min-w-0 flex-1">{main}</section>

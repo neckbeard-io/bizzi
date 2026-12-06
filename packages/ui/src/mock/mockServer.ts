@@ -2,7 +2,7 @@
 // It speaks the real wire protocol through a WebSocket-like object, so the client code path is the same.
 // By default it plays a hub with two machines (this laptop online, server-a offline); `role: 'node'`
 // makes it a single node instead.
-import { BizziError, GLOBAL_CHANNEL, LABEL_COLORS, PROTOCOL_VERSION, isLabelColor, isLabelIcon, isMachineTag, normalizePairingCode, parseChannel, sessionChannel } from '@bizzi/protocol';
+import { BizziError, GLOBAL_CHANNEL, KEEP_AWAKE_MODES, LABEL_COLORS, PROTOCOL_VERSION, isLabelColor, isLabelIcon, isMachineTag, normalizePairingCode, parseChannel, sessionChannel, titleFromText } from '@bizzi/protocol';
 import type {
   AgentKind,
   ApprovalDecisionKind,
@@ -11,16 +11,22 @@ import type {
   DeviceKind,
   Ed25519PublicJwk,
   GlobalEventBody,
+  HistoryHit,
+  ImportedHistoryItem,
   InputBlock,
+  KeepAwakeSettings,
+  KeepAwakeState,
   MachineInfo,
   MachineRole,
   MethodName,
+  NativeSession,
   PlanItem,
   QuestionAnswers,
   RequestMsg,
   SessionEventBody,
   SessionInfo,
   SessionMode,
+  SessionPurpose,
   SessionStatus,
   Usage,
   WorkspaceInfo,
@@ -32,6 +38,8 @@ import {
   CAPS_BY_AGENT,
   CHECKOUT_DIFF,
   DEMO_CONTEXT,
+  DEMO_CONTEXT_DETAILED,
+  DEMO_INJECTION,
   FILES,
   GIT_STATUS,
   HUB_MACHINE,
@@ -39,6 +47,7 @@ import {
   LEAD_CONTEXT,
   MACHINE,
   MINI,
+  MOCK_KEEP_AWAKE_WORK,
   MOCK_SETUP_CODE,
   NOTES_DIFF,
   REVIEW_REPLY,
@@ -105,6 +114,8 @@ export class MockCore implements MockHost {
   private autoplayed = false;
   // hub: devices, pairing codes, tokens
   readonly devices = new Map<string, DeviceInfo & { publicKey?: Ed25519PublicJwk }>();
+  /** macOS permissions granted in the demo (machine.permission.request). */
+  readonly grantedPermissions = new Set<string>();
   private readonly pairingCodes = new Map<string, { kind: DeviceKind; name?: string; expiresAt: number }>();
   private readonly nonces = new Map<string, string>();
   private readonly tokens = new Map<string, string>();
@@ -164,7 +175,7 @@ export class MockCore implements MockHost {
     return m;
   }
 
-  createSession(init: { id?: string; machineId: string; workspaceId: string; agent: AgentKind; mode: SessionMode; title: string; status?: SessionStatus }): SessionInfo {
+  createSession(init: { id?: string; machineId: string; workspaceId: string; agent: AgentKind; mode: SessionMode; title: string; status?: SessionStatus; purpose?: SessionPurpose }): SessionInfo {
     const now = new Date().toISOString();
     const s: SessionInfo = {
       id: init.id ?? id('s'),
@@ -179,6 +190,7 @@ export class MockCore implements MockHost {
       lastSeq: 0,
       seenThrough: 0,
     };
+    if (init.purpose) s.purpose = init.purpose;
     this.sessionMap.set(s.id, s);
     this.emit(GLOBAL_CHANNEL, { type: 'session.created', data: { session: { ...s } } });
     return s;
@@ -217,7 +229,14 @@ export class MockCore implements MockHost {
     const p = parseChannel(ch);
     if (p?.kind === 'session') {
       const sess = this.sessionMap.get(p.sessionId);
-      if (sess) sess.lastSeq = ev.seq;
+      if (sess) {
+        sess.lastSeq = ev.seq;
+        // Like the node: the latest context occupancy rides on the session info (sidebar context bars).
+        if (body.type === 'context.updated' && body.data.window > 0) {
+          const { used, window, usable, compactAt } = body.data;
+          sess.context = { used, window, ...(usable !== undefined ? { usable } : {}), ...(compactAt !== undefined ? { compactAt } : {}) };
+        }
+      }
     }
   }
 
@@ -271,14 +290,34 @@ export class MockCore implements MockHost {
     const s = 's_demo';
     let m = -28;
     const at = (): string => iso((m += 0.2));
-    this.emitS(s, { type: 'session.info', data: { model: 'opus', permissionMode: 'default', effort: 'high', commands: [{ name: '/review' }, { name: '/compact' }] } }, at());
+    this.emitS(
+      s,
+      {
+        type: 'session.info',
+        data: {
+          model: 'opus',
+          permissionMode: 'default',
+          effort: 'high',
+          commands: [{ name: '/review' }, { name: '/compact' }],
+          mcpServers: [
+            { name: 'bizzi-memory', status: 'connected', bizzi: true, tools: ['memory_search', 'memory_add', 'rule_add', 'knowledge_update', 'knowledge_forget'] },
+            { name: 'bizzi-agents', status: 'connected', bizzi: true, tools: ['session_start', 'session_wait', 'session_read', 'session_stop'] },
+            { name: 'playwright', status: 'connected', source: 'user', tools: ['browser_navigate', 'browser_click', 'browser_snapshot'] },
+            { name: 'linear', status: 'needs-auth', source: 'claudeai' },
+            { name: 'postgres', status: 'failed', source: 'project', error: 'spawn uvx ENOENT' },
+          ],
+        },
+      },
+      at(),
+    );
     this.emitS(s, { type: 'turn.started', data: { turnId: 't_seed1', input: [{ type: 'text', text: 'The checkout spec fails about 1 in 20 runs on CI. Can you find out why?' }] } }, at());
     this.emitS(s, { type: 'reasoning.completed', data: { messageId: 'rs_seed1', text: 'Intermittent failures in a spec that touches payments usually mean a timing race with a mock. I should read the spec and the mock first.' } }, at());
     this.emitS(s, { type: 'plan.updated', data: { items: [{ text: 'Reproduce the flake locally', status: 'in_progress' }, { text: 'Find the race', status: 'pending' }, { text: 'Fix and verify 100×', status: 'pending' }] } }, at());
     this.emitS(s, { type: 'tool.started', data: { toolId: 'tc_seed1', kind: 'read', name: 'Read', title: 'src/checkout/checkout.spec.ts', input: { file_path: 'src/checkout/checkout.spec.ts' } } }, at());
     this.emitS(s, { type: 'tool.completed', data: { toolId: 'tc_seed1', status: 'ok', output: FILES['src/checkout/checkout.spec.ts'] ?? '' } }, at());
     this.emitS(s, { type: 'tool.started', data: { toolId: 'tc_seed2', kind: 'shell', name: 'Bash', title: 'for i in $(seq 50); do npx vitest run checkout || break; done', input: { command: 'for i in $(seq 50); do npx vitest run checkout || break; done' } } }, at());
-    this.emitS(s, { type: 'turn.steered', data: { turnId: 't_seed1', input: [{ type: 'text', text: 'Only run the checkout spec, not the whole suite.' }] } }, at());
+    this.emitS(s, { type: 'turn.steered', data: { turnId: 't_seed1', input: [{ type: 'text', text: 'Only run the checkout spec, not the whole suite.' }], steerId: 'st_seed1' } }, at());
+    this.emitS(s, { type: 'turn.steer.delivered', data: { steerId: 'st_seed1' } }, at());
     this.emitS(s, { type: 'tool.completed', data: { toolId: 'tc_seed2', status: 'error', output: ' ✓ checkout.spec.ts (1 test) 41ms\n ✓ checkout.spec.ts (1 test) 39ms\n ✗ checkout.spec.ts > marks the order paid\n   AssertionError: expected "pending" to be "paid"\n', error: 'exit code 1' } }, at());
     this.emitS(s, { type: 'message.completed', data: { messageId: 'msg_seed1', role: 'assistant', text: 'Reproduced on run 3: the assertion sees `pending`. The spec sleeps 50 ms instead of waiting for the payment mock to settle. Next I will look at how the mock resolves.' } }, at());
     this.emitS(s, { type: 'plan.updated', data: { items: [{ text: 'Reproduce the flake locally', status: 'completed' }, { text: 'Find the race', status: 'in_progress' }, { text: 'Fix and verify 100×', status: 'pending' }] } }, at());
@@ -356,6 +395,21 @@ export class MockCore implements MockHost {
     this.emitS(n, { type: 'approval.resolved', data: { approvalId: 'ap_n2', decision: 'cancelled' } }, at());
     this.emitS(n, { type: 'tool.completed', data: { toolId: 'tc_n2', status: 'cancelled' } }, at());
     this.emitS(n, { type: 'turn.completed', data: { turnId: 't_n2', stopReason: 'interrupted' } }, at());
+
+    // s_old (ended): a short finished conversation, so searching ended sessions finds something in it.
+    const o = 's_old';
+    m = -60 * 29;
+    this.emitS(o, { type: 'turn.started', data: { turnId: 't_o1', input: [{ type: 'text', text: 'Bump eslint to v10 and fix whatever the new rules flag.' }] } }, at());
+    this.emitS(
+      o,
+      {
+        type: 'message.completed',
+        data: { messageId: 'msg_o1', role: 'assistant', text: 'Done: eslint 10 needs the flat config, so `.eslintrc.json` became `eslint.config.js`. The new rules flagged 4 unused imports, all removed. Lint and tests pass.' },
+      },
+      at(),
+    );
+    this.emitS(o, { type: 'turn.completed', data: { turnId: 't_o1', stopReason: 'end_turn' } }, at());
+    this.emitS(o, { type: 'session.status', data: { status: 'ended', reason: 'stopped by user' } }, at());
 
     // s_infra (server-a, offline): history served from the hub replica.
     const f = 's_infra';
@@ -461,6 +515,27 @@ export class MockCore implements MockHost {
         return {};
       case 'machines.list':
         return { machines: this.machines().map((m) => ({ ...m })) };
+      // macOS permissions (spec §8.2): a demo Mac with a few missing; asking grants at once.
+      case 'machine.permissions':
+      case 'machine.permission.request': {
+        const m = this.requireOnline(p.machineId);
+        if (m.os !== 'darwin') return { permissions: { supported: false, reason: 'Linux has no per-app privacy permissions like macOS.', gui: false, items: [] } };
+        if (method === 'machine.permission.request' && typeof p.id === 'string') this.grantedPermissions.add(p.id);
+        const granted = (id: string, initially: boolean) => initially || this.grantedPermissions.has(id);
+        const items = [
+          { id: 'accessibility', status: granted('accessibility', false) ? 'granted' : 'missing', canPrompt: true },
+          { id: 'screen_recording', status: granted('screen_recording', true) ? 'granted' : 'missing', canPrompt: true },
+          { id: 'full_disk_access', status: granted('full_disk_access', false) ? 'granted' : 'missing', canPrompt: false },
+          { id: 'app_management', status: 'unknown', canPrompt: false },
+          { id: 'automation_system_events', status: 'granted', canPrompt: false },
+          { id: 'automation_finder', status: granted('automation_finder', false) ? 'granted' : 'missing', canPrompt: true },
+          ...(['folder_desktop', 'folder_documents', 'folder_downloads'] as const).map((id) =>
+            this.grantedPermissions.has('full_disk_access') ? { id, status: 'granted', canPrompt: false, via: 'full_disk_access' } : { id, status: this.grantedPermissions.has(id) ? 'granted' : 'unknown', canPrompt: true },
+          ),
+          { id: 'local_network', status: 'unknown', canPrompt: true },
+        ];
+        return { permissions: { supported: true, grantee: { name: 'bizzi', path: '/Applications/bizzi.app', bundleId: 'dev.bizzi.desktop' }, gui: m.headful, items } };
+      }
       case 'machine.set': {
         const m = this.requireOnline(p.machineId);
         const next: MachineInfo = { ...m };
@@ -480,6 +555,21 @@ export class MockCore implements MockHost {
           if (p.color === '') delete next.color;
           else if (isLabelColor(p.color)) next.color = p.color;
           else throw new BizziError('bad_request', `color must be one of ${LABEL_COLORS.join(', ')}`);
+        }
+        if (p.keepAwake !== undefined) {
+          const cur = m.keepAwake ?? { supported: true, settings: { mode: 'turns' as const, onBattery: false }, active: false, turns: 0, background: 0 };
+          const kp = p.keepAwake as Partial<KeepAwakeSettings>;
+          const mode = kp.mode ?? cur.settings.mode;
+          if (!KEEP_AWAKE_MODES.includes(mode)) throw new BizziError('bad_request', `keepAwake.mode must be one of ${KEEP_AWAKE_MODES.join(', ')}`);
+          const settings = { mode, onBattery: kp.onBattery ?? cur.settings.onBattery };
+          // The demo's fixed work per machine decides whether the new setting holds it.
+          const work = MOCK_KEEP_AWAKE_WORK[m.id] ?? { turns: 0, background: 0 };
+          const turns = mode === 'off' ? 0 : work.turns;
+          const background = mode === 'turns_and_background' ? work.background : 0;
+          const ka: KeepAwakeState = { ...cur, settings, turns, background, active: cur.supported && turns + background > 0 };
+          if (ka.active) ka.since = cur.since ?? new Date().toISOString();
+          else delete ka.since;
+          next.keepAwake = ka;
         }
         this.machineMap.set(m.id, next);
         this.emit(GLOBAL_CHANNEL, { type: 'machine.updated', data: { machine: { ...next } } });
@@ -577,6 +667,16 @@ export class MockCore implements MockHost {
         this.emit(GLOBAL_CHANNEL, { type: 'workspace.removed', data: { workspaceId: w.id } });
         return {};
       }
+      case 'sessions.native': {
+        const ws = this.workspaceMap.get(String(p.workspaceId));
+        if (!ws) throw new BizziError('not_found', 'no such workspace');
+        const byRef = new Map(this.sessions().filter((x) => x.agentSessionRef).map((x) => [`${x.agent}:${x.agentSessionRef}`, x.id]));
+        const list = MOCK_NATIVE.filter((n) => p.agent === undefined || n.agent === p.agent).map((n) => {
+          const known = byRef.get(`${n.agent}:${n.ref}`);
+          return known ? { ...n, sessionId: known } : { ...n };
+        });
+        return { sessions: list };
+      }
       case 'sessions.list': {
         const m = this.targetMachine(p.machineId);
         let all = this.sessions()
@@ -584,6 +684,44 @@ export class MockCore implements MockHost {
           .map((s) => ({ ...s }));
         if (typeof p.spawnedBy === 'string') all = all.filter((s) => s.spawnedBy === p.spawnedBy);
         return { sessions: p.workspaceId ? all.filter((s) => s.workspaceId === p.workspaceId) : all };
+      }
+      case 'history.search': {
+        // Substring match over prompts and top-level replies (the node uses FTS5); every word must appear.
+        const m = this.targetMachine(p.machineId);
+        const words = String(p.query ?? '')
+          .toLowerCase()
+          .split(/\s+/)
+          .map((w) => w.replace(/^"|"$/g, '').replace(/\*$/, ''))
+          .filter((w) => w && w !== 'or');
+        if (words.length === 0) throw new BizziError('bad_request', 'query is required');
+        const ws = typeof p.workspaceId === 'string' ? p.workspaceId : undefined;
+        const inScope = (wid: string): boolean => !ws || wid === ws || this.workspaceMap.get(wid)?.parentWorkspaceId === ws;
+        const limit = typeof p.limit === 'number' ? Math.min(50, Math.max(1, p.limit)) : 10;
+        const hits: HistoryHit[] = [];
+        for (const sess of this.sessions().filter((x) => x.machineId === m.id && inScope(x.workspaceId))) {
+          for (const ev of this.log(sessionChannel(sess.id))) {
+            let role: 'user' | 'assistant' | null = null;
+            let text = '';
+            if (ev.type === 'turn.started' && !ev.data.agent) {
+              role = 'user';
+              text = ev.data.input.map((b) => (b.type === 'text' ? b.text : '')).join(' ');
+            } else if (ev.type === 'message.completed' && ev.data.role === 'assistant' && !ev.data.parentToolId) {
+              role = 'assistant';
+              text = ev.data.text;
+            }
+            if (!role || (p.role !== undefined && p.role !== role)) continue;
+            const lower = text.toLowerCase();
+            if (!words.every((w) => lower.includes(w))) continue;
+            const first = words[0] ?? '';
+            const at = Math.max(0, lower.indexOf(first));
+            const from = Math.max(0, at - 40);
+            const end = at + first.length;
+            const snippet = `${from > 0 ? '…' : ''}${text.slice(from, at)}[${text.slice(at, end)}]${text.slice(end, end + 60)}${end + 60 < text.length ? '…' : ''}`.replace(/\s+/g, ' ');
+            hits.push({ sessionId: sess.id, ...(sess.title ? { title: sess.title } : {}), agent: sess.agent, workspaceId: sess.workspaceId, role, seq: ev.seq, ts: ev.ts, snippet });
+          }
+        }
+        hits.sort((a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0));
+        return { hits: hits.slice(0, limit), fullText: false };
       }
       case 'session.markSeen': {
         const s = this.session(p.sessionId);
@@ -593,6 +731,14 @@ export class MockCore implements MockHost {
           this.emit(GLOBAL_CHANNEL, { type: 'session.updated', data: { session: { ...s } } });
         }
         return { seenThrough: s.seenThrough ?? 0 };
+      }
+      case 'session.dismissAsks': {
+        const s = this.session(p.sessionId);
+        if (s.asks !== undefined) {
+          delete s.asks;
+          this.emit(GLOBAL_CHANNEL, { type: 'session.updated', data: { session: { ...s } } });
+        }
+        return {};
       }
       case 'session.restart': {
         const s = this.liveSession(p.sessionId);
@@ -605,6 +751,10 @@ export class MockCore implements MockHost {
         const s = this.session(p.sessionId);
         return { session: { ...s }, capabilities: CAPS_BY_AGENT[s.agent] };
       }
+      case 'session.context': {
+        const s = this.session(p.sessionId);
+        return s.agent === 'claude' ? { usage: DEMO_CONTEXT_DETAILED, injection: DEMO_INJECTION } : { injection: DEMO_INJECTION };
+      }
       case 'session.create': {
         const ws = this.workspaceMap.get(String(p.workspaceId));
         if (!ws) throw new BizziError('not_found', 'no such workspace');
@@ -616,9 +766,11 @@ export class MockCore implements MockHost {
         if (mode === 'structured' && listing.support === 'unsupported') {
           throw new BizziError('agent_unavailable', `${listing.supportReason ?? `${agent} ${listing.version ?? ''} is not supported.`} Start it in terminal mode instead.`);
         }
-        const title = typeof p.title === 'string' && p.title ? p.title : mode === 'terminal' ? `${agent} terminal` : 'New session';
+        // Like the core: an untitled structured session takes its title from its first message.
+        const title = typeof p.title === 'string' && p.title ? p.title : mode === 'terminal' ? `${agent} terminal` : undefined;
         const now = new Date().toISOString();
-        const s: SessionInfo = { id: id('s'), machineId: ws.machineId, workspaceId: ws.id, agent, mode, status: mode === 'terminal' ? 'running' : 'idle', title, createdAt: now, updatedAt: now, lastSeq: 0, seenThrough: 0, depth: 0 };
+        const s: SessionInfo = { id: id('s'), machineId: ws.machineId, workspaceId: ws.id, agent, mode, status: mode === 'terminal' ? 'running' : 'idle', createdAt: now, updatedAt: now, lastSeq: 0, seenThrough: 0, depth: 0 };
+        if (title) s.title = title;
         if (listing.version) s.agentVersion = listing.version;
         if (listing.billing) s.billing = listing.billing;
         if (p.budget && typeof p.budget === 'object') s.budget = { ...(p.budget as SessionInfo['budget']) };
@@ -626,7 +778,13 @@ export class MockCore implements MockHost {
         if (typeof p.permissionMode === 'string' && p.permissionMode) s.permissionMode = p.permissionMode;
         if (typeof p.effort === 'string' && p.effort) s.effort = p.effort;
         if (typeof p.group === 'string' && p.group) s.group = p.group;
+        if (typeof p.resumeRef === 'string' && p.resumeRef) s.agentSessionRef = p.resumeRef;
         this.sessionMap.set(s.id, s);
+        const resumed = s.agentSessionRef ? MOCK_NATIVE.find((n) => n.agent === agent && n.ref === s.agentSessionRef) : undefined;
+        if (resumed) {
+          // Like the core: the conversation's earlier history comes first (`history.imported`).
+          this.emitS(s.id, { type: 'history.imported', data: { agent, ref: resumed.ref, items: mockHistory(resumed.preview ?? ''), omitted: 12 } });
+        }
         this.emit(GLOBAL_CHANNEL, { type: 'session.created', data: { session: { ...s } } });
         if (mode === 'terminal') {
           this.emitS(s.id, { type: 'term.output', data: { dataBase64: stringToBase64(`bizzi mock terminal (${agent}) in ${ws.path}\r\n`) } });
@@ -665,7 +823,12 @@ export class MockCore implements MockHost {
       case 'session.send': {
         const s = this.liveSession(p.sessionId);
         if (s.mode === 'terminal') throw new BizziError('unsupported', 'terminal sessions take term.input');
+        if (s.status === 'ended') throw new BizziError('conflict', 'session has ended');
         if (this.runs.has(s.id)) throw new BizziError('conflict', 'a turn is already running; steer or interrupt');
+        if (!s.title) {
+          const title = titleFromText((p.input as InputBlock[]).flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n'));
+          if (title) s.title = title;
+        }
         const turnId = this.startTurn(s.id, p.input as InputBlock[]);
         return { turnId };
       }
@@ -674,7 +837,12 @@ export class MockCore implements MockHost {
         if (!CAPS_BY_AGENT[s.agent]?.steer) throw new BizziError('unsupported', 'steer not supported');
         const run = this.runs.get(s.id);
         if (!run) throw new BizziError('conflict', 'no turn is running');
-        this.emitS(s.id, { type: 'turn.steered', data: { turnId: run.turnId, input: p.input as InputBlock[] } });
+        const steerId = `st_${Date.now().toString(36)}`;
+        this.emitS(s.id, { type: 'turn.steered', data: { turnId: run.turnId, input: p.input as InputBlock[], steerId } });
+        // The agent takes it in at its next step, a little later.
+        setTimeout(() => {
+          if (this.runs.get(s.id) === run) this.emitS(s.id, { type: 'turn.steer.delivered', data: { steerId } });
+        }, 2500);
         return {};
       }
       case 'session.interrupt': {
@@ -692,6 +860,21 @@ export class MockCore implements MockHost {
         if (run) run.aborted = true;
         this.emitS(s.id, { type: 'session.status', data: { status: 'ended', reason: 'stopped by user' } });
         this.setStatus(s.id, 'ended');
+        return {};
+      }
+      case 'session.reopen': {
+        const s = this.liveSession(p.sessionId);
+        if (s.status === 'ended') {
+          this.emitS(s.id, { type: 'session.status', data: { status: 'idle', reason: 'reopened' } });
+          this.setStatus(s.id, 'idle');
+        }
+        return { session: { ...s } };
+      }
+      case 'session.clear': {
+        const s = this.liveSession(p.sessionId);
+        if (s.mode === 'terminal') throw new BizziError('unsupported', "terminal sessions can't be cleared from bizzi");
+        if (this.runs.has(s.id)) throw new BizziError('conflict', 'a turn is in progress: wait for it or stop it first');
+        this.emitS(s.id, { type: 'context.cleared', data: {} });
         return {};
       }
       case 'session.set': {
@@ -1204,4 +1387,44 @@ export function createMockHubFetch(core: MockCore): FetchLike {
       return reply(err.code === 'unauthorized' ? 401 : 400, { error: err });
     }
   };
+}
+
+/** Conversations the mock's agents "recorded" in every workspace (`sessions.native`). */
+const MOCK_NATIVE: NativeSession[] = [
+  {
+    agent: 'claude',
+    ref: '0b6d2c1e-7f4a-4c55-9d1e-2a9f3b6c8e01',
+    title: 'Flaky checkout test on CI',
+    preview: 'the checkout test fails about one run in five on CI but never locally, can you find out why?',
+    startedAt: new Date(Date.now() - 26 * 3600_000).toISOString(),
+    updatedAt: new Date(Date.now() - 3 * 3600_000).toISOString(),
+  },
+  {
+    agent: 'codex',
+    ref: '01a22f51-4ae0-7be0-b5a3-042ad4c75aea',
+    preview: 'Review the payment retry logic and list anything that could double-charge',
+    startedAt: new Date(Date.now() - 4 * 86400_000).toISOString(),
+    updatedAt: new Date(Date.now() - 4 * 86400_000).toISOString(),
+  },
+  {
+    agent: 'claude',
+    ref: '7c1e9a40-2b3d-4e5f-8a6b-9c0d1e2f3a4b',
+    title: 'Upgrade to React 20',
+    preview: 'upgrade the app to React 20 and fix whatever breaks',
+    startedAt: new Date(Date.now() - 9 * 86400_000).toISOString(),
+    updatedAt: new Date(Date.now() - 8 * 86400_000).toISOString(),
+  },
+];
+
+function mockHistory(prompt: string): ImportedHistoryItem[] {
+  return [
+    { kind: 'user', text: prompt },
+    { kind: 'assistant', text: "I'll look at the recent CI runs and the test itself." },
+    { kind: 'tool', name: 'Bash', toolKind: 'shell', text: 'gh run list --workflow ci --limit 20' },
+    { kind: 'tool', name: 'Read', toolKind: 'read', text: 'tests/checkout.spec.ts' },
+    { kind: 'assistant', text: 'The test waits a fixed 200 ms for the payment iframe. On a busy CI runner it sometimes takes longer, so the click lands before the iframe is ready.' },
+    { kind: 'user', text: 'makes sense, fix it' },
+    { kind: 'tool', name: 'Edit', toolKind: 'edit', text: 'tests/checkout.spec.ts' },
+    { kind: 'assistant', text: 'Done: the test now waits for the iframe to report ready instead of sleeping.' },
+  ];
 }

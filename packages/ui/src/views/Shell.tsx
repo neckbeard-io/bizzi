@@ -4,15 +4,18 @@ import { selectKnowledgeSuggestionCount, selectMachineList, selectWaitingCount }
 import { openAddWorkspace } from '../app/addWorkspace.ts';
 import { ContextMenuHost, GlobalDialogs, ToastHost } from '../components/ContextMenu.tsx';
 import { useBizzi, useBizziContext } from '../app/context.tsx';
+import { quickSwitchStore } from '../app/find.ts';
+import { isMac, useGlobalHotkeys } from '../app/hotkeys.ts';
 import { navigate, useIsWide, useRoute, useTheme } from '../app/hooks.ts';
 import type { ThemePref } from '../app/hooks.ts';
 import { useTargetMachineId } from '../app/machine.ts';
-import { sidebarStore, useSidebarPref } from '../app/sidebar.ts';
+import { sidebarGroupStore, sidebarStore, useSidebarGroupBy, useSidebarPref } from '../app/sidebar.ts';
 import { useServerThemes } from '../app/theme.ts';
 import { Icon } from '../components/icons.tsx';
 import type { IconName } from '../components/icons.tsx';
-import { TitleBarStrip } from '../components/layout.tsx';
-import { Button, Spinner, cx } from '../components/ui.tsx';
+import { TitleBarStrip, useInsetTitleBar } from '../components/layout.tsx';
+import { Button, Segmented, Spinner, cx } from '../components/ui.tsx';
+import { HOTKEYS, hotkeyLabel } from '../lib/hotkeys.ts';
 import { pickerRequestFromHash } from '../lib/picker.ts';
 import { desktopRedirect, routeHref } from '../lib/router.ts';
 import type { Route } from '../lib/router.ts';
@@ -20,13 +23,18 @@ import { SIDEBAR_MIN, keyWidth, manualMax, clampManual, sidebarWidth } from '../
 import { pillLabel, updateOffered, useUpdates } from '../lib/updates.ts';
 import { AddWorkspaceDialog } from './AddWorkspaceDialog.tsx';
 import { Logo } from '../components/Logo.tsx';
+import { ThisComputerOnHub } from '../components/ThisComputerOnHub.tsx';
+import { hasLocalNode } from '../lib/localNode.ts';
+import { savedHub, switchWindowTo } from '../lib/connection.ts';
 import { InboxView } from './InboxView.tsx';
 import { MachinesView } from './MachinesView.tsx';
 import { MachineView } from './MachineView.tsx';
 import { WorkspaceView } from './WorkspaceView.tsx';
 import { WorkspacesView } from './WorkspacesView.tsx';
 import { MachineTree } from './sidebar/MachineTree.tsx';
+import { StateList } from './sidebar/StateList.tsx';
 import { UsageBar } from './usage/Usage.tsx';
+import { QuickSwitchHost } from './QuickSwitch.tsx';
 
 const SessionView = lazy(() => import('./session/SessionView.tsx').then((m) => ({ default: m.SessionView })));
 const LoginView = lazy(() => import('./provision/LoginView.tsx').then((m) => ({ default: m.LoginView })));
@@ -69,6 +77,8 @@ export function Shell(props: { onFatal: (message: string) => void }): ReactNode 
     if (redirect) navigate(redirect, { replace: true });
   }, [redirectHref]);
   const shown = redirect ?? route;
+  useGlobalHotkeys(store, shown);
+  const inset = useInsetTitleBar();
 
   const fullScreen = shown.name === 'session' || shown.name === 'login';
 
@@ -102,7 +112,7 @@ export function Shell(props: { onFatal: (message: string) => void }): ReactNode 
         <div className="flex min-h-0 flex-1">
           <Sidebar route={shown} />
           <main className="flex min-w-0 flex-1 flex-col">
-            <TitleBarStrip className="bg-panel" />
+            {inset ? null : <TitleBarStrip className="bg-panel" />}
             <ConnectionBanner />
             <div className="min-h-0 flex-1">{main}</div>
           </main>
@@ -111,19 +121,20 @@ export function Shell(props: { onFatal: (message: string) => void }): ReactNode 
         <AddWorkspaceDialog />
         <ContextMenuHost />
         <GlobalDialogs />
-        <ToastHost />
+        <QuickSwitchHost />
       </div>
     );
   }
   return (
     <div className="flex h-full flex-col">
-      <TitleBarStrip className="bg-panel" />
+      {inset ? null : <TitleBarStrip className="bg-panel" />}
       <ConnectionBanner />
       <div className="min-h-0 flex-1">{main}</div>
       {fullScreen ? null : <BottomNav route={shown} />}
       <AddWorkspaceDialog />
       <ContextMenuHost />
       <GlobalDialogs />
+      <QuickSwitchHost />
       <ToastHost />
     </div>
   );
@@ -169,8 +180,30 @@ function useInboxCount(): number {
   return useBizzi(selectWaitingCount);
 }
 
+/**
+ * Desktop app: flip the window between the hub (every machine) and this computer alone. Only offered when
+ * both exist: the app's own core and a saved hub pairing.
+ */
+function WindowSwitch(): ReactNode {
+  const { target } = useBizziContext();
+  if (target.mock || !hasLocalNode()) return null;
+  if (target.hub)
+    return (
+      <Button variant="ghost" size="sm" icon="machine" title="Show only this computer, without the hub" onClick={() => switchWindowTo('local')}>
+        This computer
+      </Button>
+    );
+  if (target.source === 'electron' && savedHub())
+    return (
+      <Button variant="ghost" size="sm" icon="link" title="Show every machine on your hub" onClick={() => switchWindowTo('hub')}>
+        All machines
+      </Button>
+    );
+  return null;
+}
+
 function ConnectionBanner(): ReactNode {
-  const { client } = useBizziContext();
+  const { client, target } = useBizziContext();
   const conn = useBizzi((s) => s.connection);
   const [, tick] = useState(0);
   useEffect(() => {
@@ -184,12 +217,17 @@ function ConnectionBanner(): ReactNode {
     <div className="flex items-center gap-2 border-b border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-warn">
       <Spinner size={12} />
       <span className="min-w-0 flex-1 truncate">
-        {conn.sessions > 0 ? 'Connection lost' : 'Cannot reach the server'}
+        {conn.sessions > 0 ? 'Connection lost' : target.hub ? 'Cannot reach the hub' : "Cannot reach this computer's bizzi"}
         {conn.lastError ? ` (${conn.lastError.message})` : ''}. Retrying{secs > 0 ? ` in ${secs}s` : '…'}
       </span>
       <button type="button" className="font-medium underline-offset-2 hover:underline" onClick={() => client.reconnectNow()}>
         Retry now
       </button>
+      {target.hub && !target.mock && hasLocalNode() ? (
+        <button type="button" className="font-medium underline-offset-2 hover:underline" onClick={() => switchWindowTo('local')}>
+          Open this computer
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -284,6 +322,8 @@ function Sidebar(props: { route: Route }): ReactNode {
     props.route.name === 'workspace' ? props.route.workspaceId : props.route.name === 'session' ? (s.sessions[props.route.sessionId]?.workspaceId ?? null) : null,
   );
   const activeMachine = props.route.name === 'machine' ? (props.route.machineId ?? selected) : null;
+  const activeSession = props.route.name === 'session' ? props.route.sessionId : null;
+  const groupBy = useSidebarGroupBy();
   const status = conn === 'open' ? (target.source === 'mock' ? `mock ${role ?? ''}` : role === 'hub' ? `hub${hubName ? ` · ${hubName}` : ''}` : 'connected') : conn;
 
   const pref = useSidebarPref();
@@ -295,11 +335,20 @@ function Sidebar(props: { route: Route }): ReactNode {
   const header = useTreeWidth(headerRef, pref.mode === 'auto');
   const content = natural === null ? null : Math.max(natural + TREE_CHROME, header === null ? 0 : header + HEADER_CHROME);
   const width = sidebarWidth(pref, content, windowWidth);
+  const inset = useInsetTitleBar();
 
   return (
     <aside className="relative flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground" style={{ width }} data-sidebar>
-      <TitleBarStrip />
-      <div ref={headerRef} className="flex items-center gap-2 px-3 pt-3 pb-2">
+      {inset ? null : <TitleBarStrip />}
+      {/* macOS: this row is the window's title bar beside the page header, the same height: the traffic lights
+          sit at its left end, before the logo, and it drags the window. A spacer rather than padding, so the auto
+          width (measured on a restyled copy) counts it. */}
+      <div
+        ref={headerRef}
+        className={cx('flex items-center gap-2 px-3', inset ? 'app-drag shrink-0' : 'pt-3 pb-2')}
+        style={inset ? { height: inset.height } : undefined}
+      >
+        {inset?.leading ? <div aria-hidden className="shrink-0" style={{ width: inset.leading - 20 }} /> : null}
         <Logo size={28} />
         <div className="min-w-0 flex-1" data-fit-natural>
           <div className="truncate text-sm font-semibold">bizzi</div>
@@ -313,20 +362,47 @@ function Sidebar(props: { route: Route }): ReactNode {
         <HeaderNav route={props.route} />
       </div>
       <UpdatePill />
-      <div className="scrollbar-thin flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto border-t border-sidebar-border px-1 pt-2 pb-2">
+      <ThisComputerOnHub />
+      <GroupByToggle />
+      <div className="scrollbar-thin flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-1 pt-1 pb-2">
         <div ref={treeRef}>
-          <MachineTree variant="desktop" activeWorkspaceId={activeWs} activeMachineId={activeMachine} />
+          {groupBy === 'state' ? (
+            <StateList activeSessionId={activeSession} />
+          ) : (
+            <MachineTree variant="desktop" activeWorkspaceId={activeWs} activeMachineId={activeMachine} activeSessionId={activeSession} />
+          )}
         </div>
       </div>
       <div className="flex items-center gap-1 border-t border-sidebar-border px-2 py-2">
         <ThemeToggle />
         <div className="flex-1" />
+        <WindowSwitch />
         <Button variant="ghost" size="sm" icon="logout" onClick={disconnect}>
           {target.source === 'mock' ? 'Exit demo' : 'Disconnect'}
         </Button>
       </div>
       <ResizeHandle width={width} windowWidth={windowWidth} auto={pref.mode === 'auto'} />
     </aside>
+  );
+}
+
+/** Sessions by workspace (the machine › workspace tree) or by state (one list under counted headers). */
+function GroupByToggle(): ReactNode {
+  const groupBy = useSidebarGroupBy();
+  const hk = HOTKEYS.find((h) => h.id === 'groupByState')!;
+  return (
+    <div className="flex items-center gap-2 border-t border-sidebar-border px-2 pt-2 pb-1" title={`List sessions by workspace or by state (${hotkeyLabel(hk, isMac())})`}>
+      <Segmented
+        size="sm"
+        className="w-full [&>button]:flex-1"
+        value={groupBy}
+        onChange={(v) => sidebarGroupStore.set(v)}
+        items={[
+          { value: 'workspace', label: 'Workspaces' },
+          { value: 'state', label: 'By state' },
+        ]}
+      />
+    </div>
   );
 }
 
@@ -365,6 +441,15 @@ function HeaderNav(props: { route: Route }): ReactNode {
   const suggestions = useBizzi(selectKnowledgeSuggestionCount);
   return (
     <nav className="flex shrink-0 items-center gap-0.5" aria-label="Main">
+      <button
+        type="button"
+        onClick={quickSwitchStore.open}
+        title={`Go to… (${isMac() ? '⌘K' : 'Ctrl+K'})`}
+        aria-label="Go to a session, workspace or machine"
+        className="relative flex h-8 w-8 items-center justify-center rounded-md text-muted hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+      >
+        <Icon name="search" size={17} />
+      </button>
       {HEADER_NAV.map((n) => {
         const active = n.match.includes(props.route.name);
         const badge = n.label === 'Inbox' ? inbox : n.label === 'Knowledge' ? suggestions : 0;
@@ -488,6 +573,7 @@ function ResizeHandle(props: { width: number; windowWidth: number; auto: boolean
 
 function HandleMenu(props: { x: number; y: number; auto: boolean; width: number; onClose: () => void }): ReactNode {
   const { onClose } = props;
+  const groupBy = useSidebarGroupBy();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onDown = (e: MouseEvent): void => {
@@ -516,6 +602,16 @@ function HandleMenu(props: { x: number; y: number; auto: boolean; width: number;
       <button type="button" role="menuitemcheckbox" aria-checked={props.auto} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-panel-2" onClick={pick(() => sidebarStore.setAuto(!props.auto, props.width))}>
         <span className="flex w-4 justify-center">{props.auto ? <Icon name="check" size={14} /> : null}</span>
         Fit automatically
+      </button>
+      <button
+        type="button"
+        role="menuitemcheckbox"
+        aria-checked={groupBy === 'state'}
+        className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-panel-2"
+        onClick={pick(() => sidebarGroupStore.toggle())}
+      >
+        <span className="flex w-4 justify-center">{groupBy === 'state' ? <Icon name="check" size={14} /> : null}</span>
+        Group sessions by state
       </button>
     </div>
   );

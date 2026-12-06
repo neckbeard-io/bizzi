@@ -168,6 +168,27 @@ export function Select(props: SelectHTMLAttributes<HTMLSelectElement>): ReactNod
   return <select className={cx(inputCls, widthCls(className), 'pr-7', className)} {...rest} />;
 }
 
+/**
+ * A select that looks like a text chip (label + chevron) for toolbars; the transparent native select on
+ * top still opens the platform menu and handles the keyboard.
+ */
+export function ChipSelect(props: SelectHTMLAttributes<HTMLSelectElement> & { display: ReactNode }): ReactNode {
+  const { display, className, disabled, ...rest } = props;
+  return (
+    <span
+      className={cx(
+        'relative inline-flex h-7 min-w-0 items-center gap-0.5 rounded-md px-1.5 text-xs text-muted hover:bg-panel-2 hover:text-fg has-[select:focus-visible]:bg-panel-2 has-[select:focus-visible]:text-fg',
+        disabled && 'opacity-50',
+        className,
+      )}
+    >
+      <span className="truncate">{display}</span>
+      <Icon name="chevronDown" size={12} className="shrink-0" />
+      <select className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed" disabled={disabled} {...rest} />
+    </span>
+  );
+}
+
 export function Textarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>): ReactNode {
   const { className, ...rest } = props;
   return <textarea className={cx('w-full rounded-md border border-border bg-panel px-2.5 py-2 text-sm placeholder:text-muted/70 focus:border-accent focus:outline-none', className)} {...rest} />;
@@ -330,12 +351,13 @@ export function Tabs<T extends string>(props: { value: T; onChange: (v: T) => vo
   );
 }
 
-/** Collapsible section with a clickable header. */
-export function Disclosure(props: { header: ReactNode; children: () => ReactNode; defaultOpen?: boolean; className?: string }): ReactNode {
-  const [open, setOpen] = useState(props.defaultOpen ?? false);
+/** Collapsible section with a clickable header. `forceOpen` shows it open regardless (e.g. it holds the current find match). */
+export function Disclosure(props: { header: ReactNode; children: () => ReactNode; defaultOpen?: boolean; forceOpen?: boolean; className?: string }): ReactNode {
+  const [state, setOpen] = useState(props.defaultOpen ?? false);
+  const open = state || props.forceOpen === true;
   return (
     <div className={props.className}>
-      <button type="button" onClick={() => setOpen((o) => !o)} className="flex w-full min-w-0 items-center gap-1.5 text-left" aria-expanded={open}>
+      <button type="button" onClick={() => setOpen(!open)} className="flex w-full min-w-0 items-center gap-1.5 text-left" aria-expanded={open}>
         <Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} className="shrink-0 text-muted" />
         {props.header}
       </button>

@@ -8,6 +8,8 @@ import type {
   ContainerMount,
   ContainerStatus,
   ContextBaseline,
+  ContextUsage,
+  SessionInjection,
   ApprovalDecision,
   DeviceInfo,
   DeviceKind,
@@ -21,6 +23,7 @@ import type {
   HelperStartResult,
   HelperWaitResult,
   HelperWaitUntil,
+  HistorySearchResult,
   InputBlock,
   InstallAction,
   InstallPlan,
@@ -30,12 +33,17 @@ import type {
   KnowledgeRecord,
   KnowledgeScope,
   KnowledgeScopeLevel,
+  KeepAwakeSettings,
+  MachinePermissionId,
+  MachinePermissions,
   KnowledgeSettings,
   LabelColor,
   LoginMode,
   MachineInfo,
   MachineRole,
+  NodeHubLink,
   ModelOption,
+  NativeSession,
   OrchestrationSettings,
   PipelineInfo,
   PipelineSpec,
@@ -46,7 +54,9 @@ import type {
   RouteSuggestion,
   RoutingRule,
   SecretInfo,
+  SessionBrief,
   SessionBudget,
+  SessionPurpose,
   SessionInfo,
   SessionMode,
   ThemeFile,
@@ -117,12 +127,23 @@ export interface Methods {
   'machines.list': { params: Empty; result: { machines: MachineInfo[] } };
   /**
    * Set a machine's user-owned fields (knowledge.md §9.1–9.2, spec §11.1): `tags` replaces the list,
-   * `description` replaces the text (`''` clears it), `color` sets the identity color (`''` clears it).
-   * Emits `machine.updated`.
+   * `description` replaces the text (`''` clears it), `color` sets the identity color (`''` clears it),
+   * `keepAwake` changes the given keep-awake fields (spec §8.1). Emits `machine.updated`.
    */
   'machine.set': {
-    params: MachineTarget & { tags?: string[]; description?: string; color?: LabelColor | '' };
+    params: MachineTarget & { tags?: string[]; description?: string; color?: LabelColor | ''; keepAwake?: Partial<KeepAwakeSettings> };
     result: { machine: MachineInfo };
+  };
+  /** The macOS privacy permissions agents on this machine have, and which are missing (spec §8.2). */
+  'machine.permissions': { params: MachineTarget; result: { permissions: MachinePermissions } };
+  /**
+   * Get a permission: `ask` shows the macOS prompt where there is one (and waits for the answer, up to
+   * a few minutes) and opens System Settings where there isn't; `settings` opens its System Settings
+   * pane on the machine's screen (and shows the app in Finder to drag in, where the pane needs that).
+   */
+  'machine.permission.request': {
+    params: MachineTarget & { id: MachinePermissionId; action?: 'ask' | 'settings' };
+    result: { permissions: MachinePermissions };
   };
   'agents.list': { params: MachineTarget & { refresh?: boolean }; result: { agents: AgentListing[] } };
   /**
@@ -135,7 +156,8 @@ export interface Methods {
   'workspaces.list': { params: MachineTarget; result: { workspaces: WorkspaceInfo[] } };
   /** Adopt an existing directory, or create it when `create` is true. */
   'workspace.create': {
-    params: MachineTarget & { path: string; name?: string; create?: boolean };
+    /** `hidden`: register it for bizzi's own use (`WorkspaceInfo.hidden`); a known path keeps its state. */
+    params: MachineTarget & { path: string; name?: string; create?: boolean; hidden?: boolean };
     result: { workspace: WorkspaceInfo };
   };
   /** Removes the workspace from bizzi's registry only; files are untouched. */
@@ -152,12 +174,26 @@ export interface Methods {
   /** Removes the worktree and its workspace. Never deletes the branch; refuses on uncommitted changes unless `force`. */
   'worktree.remove': { params: { workspaceId: string; force?: boolean }; result: Empty };
 
+  /**
+   * The agent's own conversations in the workspace's directory that `session.create` can resume
+   * (`resumeRef`), newest first, including ones started outside bizzi. `agent`: only that agent's.
+   */
+  'sessions.native': {
+    params: { workspaceId: string; agent?: AgentKind; limit?: number };
+    result: { sessions: NativeSession[] };
+  };
   /** `spawnedBy`: only that parent's helpers. */
   'sessions.list': {
     params: MachineTarget & { workspaceId?: string; spawnedBy?: string };
     result: { sessions: SessionInfo[] };
   };
   'session.get': { params: { sessionId: string }; result: { session: SessionInfo; capabilities: AgentCapabilities } };
+  /**
+   * What fills the session's context right now: `usage` asks the running agent for its breakdown with
+   * details (Claude; absent when the agent isn't running or can't say), and `injection` is what bizzi
+   * added when the agent last started (absent before it started since the node did).
+   */
+  'session.context': { params: { sessionId: string }; result: { usage?: ContextUsage; injection?: SessionInjection } };
   'session.create': {
     params: {
       workspaceId: string;
@@ -177,6 +213,13 @@ export interface Methods {
       budget?: SessionBudget;
       /** Fan-out group id (spec §12), stored on the session; at most 128 characters. */
       group?: string;
+      /** Stored on the session (`SessionInfo.purpose`). */
+      purpose?: SessionPurpose;
+      /**
+       * The first message the caller sends right after creating the session. `session.create` doesn't
+       * send it; bizzi uses it to pick what it injects when the agent starts (the memory digest).
+       */
+      promptHint?: string;
     };
     result: { session: SessionInfo };
   };
@@ -184,14 +227,49 @@ export interface Methods {
   'session.fork': { params: { sessionId: string; title?: string }; result: { session: SessionInfo } };
   /** Stop the session if needed and remove it and its events. */
   'session.delete': { params: { sessionId: string }; result: Empty };
+  /**
+   * Full-text search over past sessions on this node: the user's prompts and the agents' top-level replies
+   * (bizzi-memory `history_search`). Words are ANDed; "quoted phrases", `word*` prefixes and `OR` work.
+   * `workspaceId` includes a repo's worktrees; `projectId` every workspace of the project. Best match first.
+   * `limit` default 10, max 50.
+   */
+  'history.search': {
+    params: MachineTarget & {
+      query: string;
+      workspaceId?: string;
+      projectId?: string;
+      sessionId?: string;
+      role?: 'user' | 'assistant';
+      limit?: number;
+      offset?: number;
+    };
+    result: HistorySearchResult;
+  };
+  /** A compact brief of one session for picking up its work (bizzi-memory `handoff_brief`). */
+  'history.brief': { params: { sessionId: string }; result: { brief: SessionBrief } };
   'session.send': { params: { sessionId: string; input: InputBlock[] }; result: { turnId: string } };
   'session.steer': { params: { sessionId: string; input: InputBlock[] }; result: Empty };
   'session.interrupt': { params: { sessionId: string }; result: Empty };
   /** Record that the user has seen the session through `seq` (spec §4 `seen_through`). Never moves backwards. */
   'session.markSeen': { params: { sessionId: string; seq: number }; result: { seenThrough: number } };
+  /** Clear `SessionInfo.asks`: the user has dealt with the question the last reply ended on. A no-op without one. */
+  'session.dismissAsks': { params: { sessionId: string }; result: Empty };
   /** Restart the agent process on the installed version at the next safe point and resume (updates.md §5). */
   'session.restart': { params: { sessionId: string }; result: Empty };
   'session.stop': { params: { sessionId: string }; result: Empty };
+  /**
+   * Reopen an ended session: it is `idle` again, keeps its history, and the next message starts the
+   * agent, resuming the conversation when the agent can. Helpers stopped with it stay ended. A no-op
+   * on a session that isn't ended.
+   */
+  'session.reopen': { params: { sessionId: string }; result: { session: SessionInfo } };
+  /**
+   * Start a fresh conversation in the same session (`/clear`): the agent process is stopped and the
+   * next one starts without resuming, so the agent forgets everything so far. The timeline, budget
+   * and settings stay. Emits `context.cleared`. `conflict` while a turn runs; `unsupported` for
+   * terminal sessions (type the agent's own command there).
+   */
+  'session.clear': { params: { sessionId: string }; result: Empty };
   /**
    * A helper's permission mode can't be loosened beyond its parent's (`conflict`). `budget` replaces
    * the session's budget (`{}` clears it); a session held for budget accepts sends again once within it.
@@ -544,6 +622,15 @@ export interface Methods {
     params: { workspaceId: string; name?: string; color?: LabelColor | ''; icon?: string };
     result: { workspace: WorkspaceInfo };
   };
+
+  // ---- this machine's own hub link: local connections only, never relayed (NODE_LOCAL_METHODS in hub.ts)
+  /** The hub this machine is paired with (null: none) and whether it is connected. */
+  'hub.status': { params: Empty; result: { link: NodeHubLink | null } };
+  /**
+   * Pair this machine with a hub using a one-time machine code, save the credential and connect. Already
+   * paired with that hub: answers its link. Paired with another hub: `conflict`.
+   */
+  'hub.join': { params: { hubUrl: string; code: string }; result: { link: NodeHubLink } };
 
   // ---- hub only (see hub.ts for the HTTP pairing/auth API)
   /** Create a one-time pairing code for a new device or node. */

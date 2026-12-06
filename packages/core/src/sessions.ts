@@ -2,11 +2,15 @@
 // fork/delete, terminal snapshots, restart recovery and agent-process restarts (updates.md §5).
 
 import { existsSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
 import {
   AGENT_KINDS,
   BizziError,
   GLOBAL_CHANNEL,
+  MAX_BACKGROUND_DESCRIPTION,
+  MAX_BACKGROUND_TASKS,
   NO_CAPABILITIES,
+  contextFraction,
   newId,
   sessionChannel,
   type AdapterSession,
@@ -17,55 +21,109 @@ import {
   type ApprovalDecision,
   type ApprovalDecisionKind,
   type ApprovalRequest,
+  type BackgroundTask,
   type BillingClass,
   type InputBlock,
   type Logger,
   type MethodParams,
+  type NativeSession,
   type QuestionAnswers,
   type SessionEventBody,
   type SessionBudget,
+  type SessionContext,
   type SessionEventMap,
   type SessionInfo,
+  type InjectionPart,
+  type SessionInjection,
+  type ContextUsage,
   type SessionMode,
   type SessionStatus,
   type StartSessionOptions,
+  type StopReason,
   type Usage,
   type WorkspaceInfo,
 } from '@bizzi/protocol';
 import type { AdapterRegistry } from './agents.ts';
 import { addTurn, budgetReached, parseBudget, sumSpent, usd, zeroSpent, type Spent } from './budget.ts';
-import type { EventBus } from './bus.ts';
+import { REPLAY_PAGE, type EventBus } from './bus.ts';
+import { trailingQuestion } from './history.ts';
 import { clampPermission } from './orchestration.ts';
 import { installKey, precheckProblem } from './restart.ts';
-import type { SessionState, Store } from './store.ts';
+import type { InterruptedWork, SessionState, Store } from './store.ts';
+import {
+  autoTitle,
+  cleanSuggestedTitle,
+  INTENT_MAX,
+  isBizziNote,
+  isPlaceholderTitle,
+  messageText,
+  RECENT_KEPT,
+  RETITLE_AT,
+  retitlePrompt,
+  TITLE_PROMPT_MAX,
+  type TitleSuggester,
+} from './titles.ts';
 import type { Workspaces } from './workspaces.ts';
 
-export type PrepareStartResult = Partial<Pick<StartSessionOptions, 'env' | 'mcpServers' | 'systemPromptAppend' | 'launcher'>>;
+export type PrepareStartResult = Partial<Pick<StartSessionOptions, 'env' | 'mcpServers' | 'systemPromptAppend' | 'launcher'>> & {
+  /** What the hook added and how big it is, for `session.context` (not sent to the agent). */
+  report?: InjectionPart[];
+  /** Set by the composer: bizzi's additions were switched off, so the session got none. */
+  extrasOff?: ExtrasOff;
+};
+
+/** What bizzi knows about why an agent process is starting. */
+export interface StartHints {
+  /** Text of the user message that starts it (absent for resumes bizzi starts on its own). */
+  prompt?: string;
+}
 
 /** Extra start options contributed by the host (knowledge injection, env, …). */
-export type PrepareStart = (session: SessionInfo, workspace: WorkspaceInfo) => PrepareStartResult | Promise<PrepareStartResult>;
+export type PrepareStart = (
+  session: SessionInfo,
+  workspace: WorkspaceInfo,
+  hints?: StartHints,
+) => PrepareStartResult | Promise<PrepareStartResult>;
 
 /**
  * Run several hooks in order and merge their results: env and mcpServers are merged (later wins on a
  * key clash), systemPromptAppend texts are joined with a blank line, the last launcher wins.
+ * While `extrasOff` says bizzi's additions are switched off, a session keeps what its agent needs to run
+ * (env, a container launcher) and gets no injected prompt text and no bizzi MCP servers.
  */
-export function composePrepareStart(hooks: readonly PrepareStart[] | (() => readonly PrepareStart[])): PrepareStart {
-  return async (session, workspace) => {
+export function composePrepareStart(
+  hooks: readonly PrepareStart[] | (() => readonly PrepareStart[]),
+  extrasOff?: () => ExtrasOff | undefined,
+): PrepareStart {
+  return async (session, workspace, hints) => {
     const list = typeof hooks === 'function' ? hooks() : hooks;
     const out: PrepareStartResult = {};
     const prompts: string[] = [];
+    const report: InjectionPart[] = [];
     for (const hook of list) {
-      const r = await hook({ ...session }, workspace);
+      const r = await hook({ ...session }, workspace, hints ? { ...hints } : undefined);
       if (!r) continue;
       if (r.env) out.env = { ...out.env, ...r.env };
       if (r.mcpServers) out.mcpServers = { ...out.mcpServers, ...r.mcpServers };
       if (r.systemPromptAppend?.trim()) prompts.push(r.systemPromptAppend.trim());
       if (r.launcher) out.launcher = r.launcher;
+      if (r.report) report.push(...r.report);
+    }
+    const off = extrasOff?.();
+    if (off) {
+      delete out.mcpServers;
+      out.extrasOff = off;
+      return out;
     }
     if (prompts.length > 0) out.systemPromptAppend = prompts.join('\n\n');
+    if (report.length > 0) out.report = report;
     return out;
   };
 }
+
+/** Why bizzi adds nothing to a session: switched off on every machine (`UserPrefs.sessionExtras`) or on this one. */
+export type ExtrasOff = 'everywhere' | 'machine';
+
 
 /** Agent-to-agent fields for a session started by another session (spec §12.1). */
 export interface HelperOptions {
@@ -113,6 +171,13 @@ const BILLING_ENV: Partial<Record<AgentKind, [string, BillingClass][]>> = {
 };
 
 /** Extra environment for an agent's sessions (e.g. stored secrets). */
+/** `sessions.native`: default and largest list size. */
+const NATIVE_LIST_LIMIT = 50;
+const NATIVE_LIST_MAX = 200;
+/** Imported history (`history.imported`): the last this many entries, read within this long. */
+const HISTORY_IMPORT_MAX_ITEMS = 500;
+const HISTORY_IMPORT_TIMEOUT_MS = 15_000;
+
 export type AgentEnvProvider = (agent: AgentKind) => Record<string, string> | Promise<Record<string, string>>;
 
 export interface SessionsDeps {
@@ -133,6 +198,8 @@ export interface SessionsDeps {
   probeBilling?: (agent: AgentKind) => Promise<BillingClass | undefined>;
   /** How long a send (or session.set) arriving during an agent restart waits for it (default 60 s). */
   restartWaitMs?: number;
+  /** Replaces the title taken from an untitled session's first message with a short summary (titles.ts). */
+  suggestTitle?: TitleSuggester;
 }
 
 /** What `restartAgent` did (updates.md §5). Failures are also recorded on the session channel. */
@@ -162,6 +229,8 @@ export interface AgentProcessInfo {
 /** Cap for `term.snapshot` output. */
 export const TERMINAL_SNAPSHOT_MAX_BYTES = 2 * 1024 * 1024;
 
+// Statuses with no agent process behind them. Only 'ended' is final: someone closed the session.
+// 'failed' (the agent crashed or didn't start) stays open, and the next message tries again (spec §4.1).
 const TERMINAL_STATUSES: readonly SessionStatus[] = ['ended', 'failed'];
 const DECISIONS: readonly ApprovalDecisionKind[] = ['allow', 'allow_always', 'deny'];
 const STOP_TIMEOUT_MS = 10_000;
@@ -180,6 +249,8 @@ interface StartOpts {
   /** Restart fallback: run this (previous) executable, which ran `version` (AgentAdapter.acceptsExecutable). */
   executable?: string;
   version?: string;
+  /** The user message that starts it, for PrepareStart (StartHints.prompt). */
+  prompt?: string;
 }
 
 /** What an agent process ran before a restart (updates.md §5). */
@@ -187,6 +258,18 @@ interface Before {
   ref: string;
   version?: string;
   path?: string;
+}
+
+function hintsFor(prompt: string | undefined): StartHints {
+  return prompt ? { prompt } : {};
+}
+
+/** The text blocks of a message, joined. */
+function inputText(input: InputBlock[]): string {
+  return input
+    .flatMap((b) => (b.type === 'text' ? [b.text] : []))
+    .join('\n')
+    .trim();
 }
 
 type FromTo = { fromVersion?: string; toVersion?: string };
@@ -200,6 +283,14 @@ type QuestionAsked = SessionEventMap['question.asked'];
 interface Runtime {
   info: SessionInfo;
   state: SessionState;
+  /** The user's latest messages (text), newest last, for re-titling (not persisted). */
+  recent?: string[];
+  /** The current turn's latest top-level assistant text, for `SessionInfo.asks` (not persisted). */
+  lastReply?: string;
+  /** `session.create` `promptHint`, for PrepareStart (not persisted). */
+  promptHint?: string;
+  /** What bizzi added when the agent last started (`session.context`; not persisted). */
+  injection?: SessionInjection;
   adapter?: AgentAdapter;
   handle?: AdapterSession;
   starting?: Promise<AdapterSession>;
@@ -228,8 +319,15 @@ interface Runtime {
   deleting?: Promise<void>;
   /** Set while the agent process is being replaced (updates.md §5); sends wait for it. */
   restarting?: Promise<void>;
+  /** bizzi is stopping the agent process (#stopHandle): the core, not the adapter, decides the status. */
+  stoppingAgent: boolean;
   /** installKey() of the install the last restart failed on; automatic restarts skip it. */
   restartFailedFor?: string;
+  /**
+   * Steers handed to the adapter whose `turn.steered` isn't appended yet, and whether the adapter
+   * already reported them delivered (that receipt is appended right after the `turn.steered`).
+   */
+  steering?: Map<string, boolean>;
 }
 
 function newRuntime(info: SessionInfo, state: SessionState, adapter: AgentAdapter | undefined): Runtime {
@@ -248,7 +346,37 @@ function newRuntime(info: SessionInfo, state: SessionState, adapter: AgentAdapte
     resolutions: new Map(),
     settling: false,
     deleted: false,
+    stoppingAgent: false,
   };
+}
+
+/** Automatic resumes in a row (no message in between) before bizzi stops continuing a session itself. */
+export const MAX_AUTO_RESUMES = 3;
+/**
+ * The cap for turns bizzi cut off on purpose (a clean stop: an update, a new core, a quit). Higher,
+ * since rapid restarts are routine, but still capped: an agent whose turn restarts bizzi (a local
+ * install) would otherwise continue into the same restart forever.
+ */
+export const MAX_PLANNED_RESUMES = 10;
+
+/** What an interrupted agent is told when bizzi continues its turn after a restart. */
+export const CONTINUE_AFTER_RESTART =
+  '[bizzi] bizzi restarted while you were working, and your last turn was cut off partway. Continue where you left off: check what already got done before redoing anything. If you had already finished, say so briefly.';
+
+/**
+ * What the agent is told when the restart also (or only) stopped background work it left running:
+ * those processes are gone and won't report back, so it has to check on them itself.
+ */
+export function continueAfterRestart(cut: { idle?: true; background?: readonly InterruptedWork[] }): string {
+  const work = cut.background ?? [];
+  if (work.length === 0) return CONTINUE_AFTER_RESTART;
+  const list = work.map((w) => `- ${w.description} (${w.kind})`).join('\n');
+  const stopped = `It stopped the background work you had running, which will not report back:\n${list}\n`;
+  const check = 'Check how far it got (its output files, the state it was changing), run again whatever is still needed, and then carry on with what you meant to do once it finished.';
+  if (cut.idle) {
+    return `[bizzi] bizzi restarted after your last turn ended. ${stopped}${check} If nothing is left to do, say so briefly.`;
+  }
+  return `[bizzi] bizzi restarted while you were working, and your last turn was cut off partway. ${stopped}Continue where you left off: check what already got done before redoing anything. ${check} If you had already finished, say so briefly.`;
 }
 
 export class Sessions {
@@ -269,7 +397,10 @@ export class Sessions {
 
   // --- restart recovery ---------------------------------------------------------------------------
 
-  /** Load persisted sessions. Active ones become idle (resumable) or ended; pending approvals/questions are canceled. */
+  /**
+   * Load persisted sessions. Every session nobody closed comes back idle (the next message resumes
+   * it, or starts over when the agent can't resume); pending approvals/questions are canceled.
+   */
   load(): void {
     this.#loading = true;
     try {
@@ -277,8 +408,15 @@ export class Sessions {
     } finally {
       this.#loading = false;
     }
-    // Child helpers of sessions that ended (now, or before a crash) stop too.
-    for (const rt of [...this.#byId.values()]) if (TERMINAL_STATUSES.includes(rt.info.status)) this.#cascade(rt.info.id);
+    this.#repairTitles();
+    // Child helpers of sessions that were closed (before a crash, say) stop too.
+    for (const rt of [...this.#byId.values()]) if (rt.info.status === 'ended') this.#cascade(rt.info.id);
+    const all = [...this.#byId.values()];
+    this.#log.log('info', 'sessions loaded', {
+      total: all.length,
+      open: all.filter((rt) => rt.info.status !== 'ended').length,
+      resuming: all.filter((rt) => rt.state.nodeRestarted !== undefined || rt.state.interruptedTurn !== undefined).length,
+    });
   }
 
   #loadRows(): void {
@@ -290,17 +428,22 @@ export class Sessions {
       }
       for (const questionId of row.state.pendingQuestions ?? []) rt.pendingQuestions.set(questionId, { questionId, text: '' });
       rt.info.lastSeq = this.#d.bus.lastSeq(sessionChannel(rt.info.id));
+      // Sessions saved before doneSeq existed: find their last finished turn once.
+      rt.info.doneSeq ??= this.#d.store.lastSeqOfType(sessionChannel(rt.info.id), 'turn.completed');
       this.#byId.set(rt.info.id, rt);
       const caps = this.#caps(rt);
       const ref = rt.info.agentSessionRef ?? (caps.fork ? rt.state.forkOf : undefined);
       const resumable = Boolean(rt.adapter && caps.resumeAfterNodeRestart && ref);
+      // Only a session someone closed stays ended. Older versions also ended sessions whose agent
+      // exited, or that bizzi stopped to restart or update; those reopen.
+      const reopen = rt.info.status === 'ended' && !this.#closedByUser(rt);
       // No agent process survives a node restart; the next start records the version it runs. A
       // structured agent that was running resumes through the restart sequence on its next start
       // (updates.md §7). Terminal sessions reattach to their PTY supervisor (or start a new process
       // under a new ref when it's gone), so they keep the plain path.
       const ran = rt.info.agentVersion !== undefined || rt.state.agentPath !== undefined;
       const structured = rt.info.mode === 'structured';
-      if (ran && structured && resumable && rt.info.agentSessionRef && !TERMINAL_STATUSES.includes(rt.info.status)) {
+      if (ran && structured && resumable && rt.info.agentSessionRef && (reopen || !TERMINAL_STATUSES.includes(rt.info.status))) {
         rt.state.nodeRestarted = rt.info.agentVersion ? { fromVersion: rt.info.agentVersion } : {};
       }
       if (ran) {
@@ -308,29 +451,63 @@ export class Sessions {
         rt.state.agentPath = undefined;
         this.#persist(rt);
       }
-      if (TERMINAL_STATUSES.includes(rt.info.status)) {
+      // Background work never outlives its agent process. Work still listed here was cut off by a crash
+      // (a clean stop marks it first): the agent is told to check on it once we're up.
+      if (rt.info.background && !rt.state.interruptedTurn && !TERMINAL_STATUSES.includes(rt.info.status)) this.#markInterrupted(rt, false);
+      if (rt.info.background) {
+        delete rt.info.background;
+        this.#persist(rt);
+      }
+      if (TERMINAL_STATUSES.includes(rt.info.status) && !reopen) {
         this.#cancelPending(rt, false);
         continue;
       }
 
+      // A turn still open here means the node died mid-turn (killed, crashed): resume it once we're up.
+      // A mark a clean stop or the background check above already wrote stays as it is.
+      if (rt.state.currentTurnId && (!rt.state.interruptedTurn || rt.state.interruptedTurn.idle)) {
+        const work = rt.state.interruptedTurn?.background;
+        this.#markInterrupted(rt, false);
+        if (work && rt.state.interruptedTurn) rt.state.interruptedTurn = { ...rt.state.interruptedTurn, background: work };
+      }
       this.#closeOpenTurn(rt, 'interrupted', 'node restarted');
-      const status: SessionStatus = resumable ? 'idle' : 'ended';
+      const status: SessionStatus = 'idle';
+      if (!resumable && rt.info.agentSessionRef && !rt.state.startFresh) {
+        rt.state.startFresh = true;
+        this.#persist(rt);
+      }
       if (rt.state.queued) {
         // Queued helpers were never started; the queue itself doesn't survive a restart.
         rt.state.queued = undefined;
+        rt.state.closed = true;
         this.#append(rt, { type: 'session.status', data: { status: 'ended', reason: 'node restarted while the helper was queued' } });
         continue;
       }
       if (rt.info.status !== status) {
-        this.#append(rt, {
-          type: 'session.status',
-          data: { status, reason: resumable ? 'node restarted' : 'node restarted; session cannot be resumed' },
-        });
+        const reason = reopen
+          ? 'reopened: it ended without being closed'
+          : resumable
+            ? 'node restarted'
+            : "node restarted; the agent can't resume this conversation, so the next message starts a new one";
+        this.#append(rt, { type: 'session.status', data: { status, reason } });
       }
       if (status === 'idle' && rt.state.budgetBlocked) {
         this.#append(rt, { type: 'session.status', data: { status: 'waiting_input', prompt: 'budget', reason: rt.state.budgetBlocked } });
       }
     }
+  }
+
+  /**
+   * Whether an ended session was closed by someone (`closed`). Sessions from before the marker
+   * count as closed when their last status came from session.stop ('stopped'); the answer is kept.
+   */
+  #closedByUser(rt: Runtime): boolean {
+    if (rt.state.closed) return true;
+    const last = this.#d.store.lastData(sessionChannel(rt.info.id), 'session.status') as { status?: string; reason?: string } | undefined;
+    if (last?.status !== 'ended' || last.reason !== 'stopped') return false;
+    rt.state.closed = true;
+    this.#persist(rt);
+    return true;
   }
 
   // --- queries --------------------------------------------------------------------------------------
@@ -440,6 +617,26 @@ export class Sessions {
     return next;
   }
 
+  /** Clear `asks`: the user has dealt with the question the last reply ended on. Emits `session.updated`. */
+  dismissAsks(id: string): void {
+    const rt = this.#get(id);
+    if (rt.deleted) throw new BizziError('not_found', `session ${id} not found`);
+    if (rt.info.asks === undefined) return;
+    delete rt.info.asks;
+    // Not a change to the session itself: updatedAt (list order) stays put.
+    this.#persist(rt);
+    this.#d.bus.append(GLOBAL_CHANNEL, { type: 'session.updated', data: { session: { ...rt.info } } });
+  }
+
+  /**
+   * The question a finished turn's final reply ends on, when it asks the user something in plain text. Only
+   * for turns that ended normally, and not for helpers: their parent session reads and answers them.
+   */
+  #asks(rt: Runtime, stopReason: StopReason): string | undefined {
+    if (stopReason !== 'end_turn' || rt.info.spawnedBy !== undefined || !rt.lastReply) return undefined;
+    return trailingQuestion(rt.lastReply);
+  }
+
   get(id: string): { session: SessionInfo; capabilities: AgentCapabilities } {
     const rt = this.#get(id);
     return { session: { ...rt.info }, capabilities: this.#caps(rt) };
@@ -457,6 +654,24 @@ export class Sessions {
   }
 
   // --- agent processes and restarts (updates.md §2–§5) ------------------------------------------------
+
+  /**
+   * `session.context`: the running agent's context breakdown with details, and what bizzi added when it
+   * last started. The agent is asked only while it runs; it never starts one.
+   */
+  async context(id: string): Promise<{ usage?: ContextUsage; injection?: SessionInjection }> {
+    const rt = this.#get(id);
+    const out: { usage?: ContextUsage; injection?: SessionInjection } = {};
+    if (rt.injection) out.injection = rt.injection;
+    if (rt.handle?.contextDetails && !rt.deleted) {
+      const usage = await rt.handle.contextDetails().catch((err: unknown) => {
+        this.#d.logger.log('debug', 'contextDetails failed', { sessionId: id, err: String(err) });
+        return undefined;
+      });
+      if (usage) out.usage = usage;
+    }
+    return out;
+  }
 
   /** The running agent process: version and real executable path recorded at spawn. */
   agentProcess(id: string): AgentProcessInfo {
@@ -545,6 +760,7 @@ export class Sessions {
     const info = this.#newInfo(ws.id, p.agent, mode);
     if (p.title) info.title = p.title;
     if (p.group) info.group = p.group;
+    if (p.purpose) info.purpose = p.purpose;
     if (p.model) info.model = p.model;
     if (p.permissionMode) info.permissionMode = p.permissionMode;
     if (p.effort) info.effort = p.effort;
@@ -567,7 +783,18 @@ export class Sessions {
     if (p.rows) rt.state.rows = p.rows;
     if (p.command) rt.state.command = [...p.command];
     if (helper?.queued) rt.state.queued = true;
+    if (p.promptHint?.trim()) rt.promptHint = p.promptHint.trim();
     this.#register(rt);
+    this.#log.log('info', 'session created', {
+      sessionId: info.id,
+      workspaceId: info.workspaceId,
+      agent: info.agent,
+      mode: info.mode,
+      ...(info.spawnedBy ? { spawnedBy: info.spawnedBy } : {}),
+      ...(p.resumeRef ? { resumed: true } : {}),
+    });
+    // Before the agent starts, so the earlier conversation sits above anything the resumed session adds.
+    if (p.resumeRef && ws.kind !== 'container') await this.#importHistory(rt, ws.path, p.resumeRef);
     if (rt.state.queued) {
       this.#append(rt, { type: 'session.status', data: { status: 'starting', reason: helper?.queuedReason ?? 'queued' } });
     } else {
@@ -576,11 +803,85 @@ export class Sessions {
     return { ...rt.info };
   }
 
+  /**
+   * `sessions.native`: the agents' own conversations recorded in a workspace's directory, newest
+   * first, each marked with the bizzi session that already resumes it. Agents that can't list them,
+   * or fail to, add nothing. Container workspaces have none here: their agents keep them inside.
+   */
+  async native(workspaceId: string, agent?: AgentKind, limit = NATIVE_LIST_LIMIT): Promise<NativeSession[]> {
+    const ws = this.#d.workspaces.get(workspaceId);
+    if (ws.kind === 'container') return [];
+    if (agent !== undefined && !AGENT_KINDS.includes(agent)) throw new BizziError('bad_request', `unknown agent ${String(agent)}`);
+    const max = Math.max(1, Math.min(limit, NATIVE_LIST_MAX));
+    // Agents record the resolved directory (/tmp → /private/tmp on macOS): ask for both when they differ.
+    const dirs = [ws.path];
+    const real = await realpath(ws.path).catch(() => ws.path);
+    if (real !== ws.path) dirs.push(real);
+    const listers = this.#d.registry.adapters.filter((a) => a.listNativeSessions && (agent === undefined || a.agent === agent));
+    const seen = new Set<string>();
+    const found: NativeSession[] = [];
+    await Promise.all(
+      [...new Map(listers.map((a) => [a.agent, a])).values()].map(async (a) => {
+        const env = this.#d.agentEnv ? await this.#d.agentEnv(a.agent) : {};
+        for (const dir of dirs) {
+          const list = await a.listNativeSessions!(dir, { limit: max, env }).catch((err: unknown) => {
+            this.#log.log('warn', 'could not list native sessions', { agent: a.agent, dir, error: err instanceof Error ? err.message : String(err) });
+            return [];
+          });
+          for (const n of list) {
+            const key = `${n.agent}:${n.ref}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            found.push({ ...n });
+          }
+        }
+      }),
+    );
+    const byRef = new Map<string, SessionInfo>();
+    for (const rt of this.#byId.values()) {
+      if (rt.deleted || !rt.info.agentSessionRef) continue;
+      const key = `${rt.info.agent}:${rt.info.agentSessionRef}`;
+      const prev = byRef.get(key);
+      // Several bizzi sessions can resume one conversation: point at a live one, else the most recent.
+      const live = (i: SessionInfo): boolean => i.status !== 'ended';
+      if (!prev || (live(rt.info) && !live(prev)) || (live(rt.info) === live(prev) && rt.info.createdAt > prev.createdAt)) byRef.set(key, rt.info);
+    }
+    for (const n of found) {
+      const known = byRef.get(`${n.agent}:${n.ref}`);
+      if (known) n.sessionId = known.id;
+    }
+    found.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+    return found.slice(0, max);
+  }
+
+  /** Show the conversation `ref` had before this session resumed it (`history.imported`). Never fails the create. */
+  async #importHistory(rt: Runtime, cwd: string, ref: string): Promise<void> {
+    const adapter = this.#d.registry.adapters.find((a) => a.agent === rt.info.agent && a.readNativeHistory);
+    if (!adapter) return;
+    try {
+      const env = this.#d.agentEnv ? await this.#d.agentEnv(rt.info.agent) : {};
+      const read = adapter.readNativeHistory!(ref, { cwd, maxItems: HISTORY_IMPORT_MAX_ITEMS, env });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), HISTORY_IMPORT_TIMEOUT_MS);
+      });
+      const history = await Promise.race([read, timeout]).finally(() => clearTimeout(timer));
+      if (!history || history.items.length === 0) return;
+      this.#append(rt, {
+        type: 'history.imported',
+        data: { agent: rt.info.agent, ref, items: history.items, ...(history.omitted > 0 ? { omitted: history.omitted } : {}) },
+      });
+    } catch (err) {
+      this.#log.log('warn', 'could not import the resumed conversation', { sessionId: rt.info.id, ref, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
   /** A user's rename (`session.set` title): kept over agent-reported titles from now on. Works on ended sessions. */
   #rename(rt: Runtime, raw: string): void {
     if (rt.deleted) throw new BizziError('not_found', `session ${rt.info.id} not found`);
     const title = raw.trim();
     rt.state.titleByUser = true;
+    rt.state.titleAuto = undefined;
     if ((rt.info.title ?? '') === title) {
       this.#persist(rt);
       return;
@@ -667,6 +968,7 @@ export class Sessions {
     rt.deleting ??= (async () => {
       // From here on nothing is appended or persisted for this session (stop events included).
       rt.deleted = true;
+      this.#log.log('info', 'session removed', { sessionId: id, workspaceId: rt.info.workspaceId, status: rt.info.status });
       await this.#stopHandle(rt);
       const ch = sessionChannel(id);
       this.#d.store.deleteSession(id, ch);
@@ -683,6 +985,77 @@ export class Sessions {
   }
 
   async send(id: string, input: InputBlock[]): Promise<{ turnId: string }> {
+    return this.#send(id, input, false);
+  }
+
+  /**
+   * After a node restart, continue every structured session whose turn bizzi cut off (updates.md §7):
+   * one at a time, `gapMs` apart, so agents don't all spawn at once. A session interrupted
+   * MAX_AUTO_RESUMES times in a row with no message in between gets a notice instead.
+   */
+  async resumeInterrupted(gapMs = 500): Promise<string[]> {
+    const resumed: string[] = [];
+    for (const rt of [...this.#byId.values()]) {
+      const cut = rt.state.interruptedTurn;
+      if (!cut || this.#closed) continue;
+      rt.state.interruptedTurn = undefined;
+      this.#persist(rt);
+      if (rt.deleted || rt.state.closed || rt.info.status === 'ended' || rt.info.mode !== 'structured' || !rt.adapter) continue;
+      // Crashes and clean stops are counted apart: a turn that keeps crashing the node stops soon,
+      // one that a run of planned restarts keeps cutting off carries on for longer.
+      const planned = cut.planned === true;
+      const tries = (planned ? rt.state.plannedResumes : rt.state.autoResumes) ?? 0;
+      if (tries >= (planned ? MAX_PLANNED_RESUMES : MAX_AUTO_RESUMES)) {
+        this.#append(rt, {
+          type: 'error',
+          data: {
+            message: `bizzi restarted during this session's work ${tries + 1} times in a row, so it didn't continue it on its own this time. Send a message to continue.`,
+            code: 'resume_skipped',
+            fatal: false,
+          },
+        });
+        continue;
+      }
+      if (planned) rt.state.plannedResumes = tries + 1;
+      else rt.state.autoResumes = tries + 1;
+      this.#persist(rt);
+      try {
+        await this.#send(rt.info.id, [{ type: 'text', text: continueAfterRestart(cut) }], true);
+        resumed.push(rt.info.id);
+        this.#log.log('info', 'resumed an interrupted turn', { sessionId: rt.info.id, attempt: tries + 1, planned });
+      } catch (err) {
+        this.#log.log('warn', 'could not resume an interrupted turn', { sessionId: rt.info.id, err });
+        if (!this.#closed && !rt.deleted) {
+          this.#append(rt, {
+            type: 'error',
+            data: { message: `bizzi restarted mid-turn and couldn't continue this session (${errorMessage(err)}). Send a message to continue.`, code: 'resume_failed', fatal: false },
+          });
+        }
+      }
+      if (gapMs > 0) await new Promise((r) => setTimeout(r, gapMs));
+    }
+    return resumed;
+  }
+
+  /**
+   * Remember a structured turn bizzi is about to cut off, or background work the agent left running
+   * between turns (it dies with the agent process), for resumeInterrupted.
+   */
+  #markInterrupted(rt: Runtime, planned: boolean): void {
+    if (rt.info.mode !== 'structured' || rt.state.closed) return;
+    const work = (rt.info.background ?? []).map((t) => ({ kind: t.kind, description: t.description }));
+    const turn = Boolean(rt.state.currentTurnId);
+    if (!turn && work.length === 0) return;
+    rt.state.interruptedTurn = {
+      at: new Date().toISOString(),
+      ...(planned ? { planned: true as const } : {}),
+      ...(turn ? {} : { idle: true as const }),
+      ...(work.length > 0 ? { background: work } : {}),
+    };
+    this.#persist(rt);
+  }
+
+  async #send(id: string, input: InputBlock[], auto: boolean): Promise<{ turnId: string }> {
     const rt = this.#get(id);
     validateInput(input);
     this.#assertAccepting();
@@ -707,16 +1080,23 @@ export class Sessions {
       rt.state.budgetBlocked = undefined;
       this.#persist(rt);
     }
+    if (!auto && (rt.state.autoResumes || rt.state.plannedResumes || rt.state.interruptedTurn)) {
+      // Someone is driving the session again: the automatic-resume count starts over.
+      rt.state.autoResumes = undefined;
+      rt.state.plannedResumes = undefined;
+      rt.state.interruptedTurn = undefined;
+      this.#persist(rt);
+    }
     const turnId = newId('t');
     rt.reservedTurn = turnId;
     let handle: AdapterSession;
     try {
-      handle = await this.#ensureStarted(rt, this.#resumeFor(rt));
+      handle = await this.#ensureStarted(rt, this.#resumeFor(rt), auto ? {} : { prompt: inputText(input) });
       this.#assertOpen(rt);
     } finally {
       rt.reservedTurn = undefined;
     }
-    this.#append(rt, { type: 'turn.started', data: { turnId, input } });
+    this.#append(rt, { type: 'turn.started', data: auto ? { turnId, input, auto: true } : { turnId, input } });
     try {
       await handle.send(turnId, input);
     } catch (err) {
@@ -735,10 +1115,19 @@ export class Sessions {
     if (!this.#caps(rt).steer || !rt.handle?.steer) throw new BizziError('unsupported', 'this agent does not support steering');
     const turnId = rt.state.currentTurnId;
     if (!turnId) throw new BizziError('conflict', 'no turn in progress; use session.send');
-    await rt.handle.steer(input).catch((err: unknown) => {
+    const steerId = newId('st');
+    const steering = (rt.steering ??= new Map());
+    steering.set(steerId, false);
+    try {
+      await rt.handle.steer(input, steerId);
+    } catch (err) {
+      steering.delete(steerId);
       throw toBizziError(err, 'internal');
-    });
-    this.#append(rt, { type: 'turn.steered', data: { turnId, input } });
+    }
+    const delivered = steering.get(steerId) === true;
+    steering.delete(steerId);
+    this.#append(rt, { type: 'turn.steered', data: { turnId, input, steerId } });
+    if (delivered) this.#append(rt, { type: 'turn.steer.delivered', data: { steerId } });
   }
 
   async interrupt(id: string): Promise<void> {
@@ -775,10 +1164,55 @@ export class Sessions {
     try {
       await this.#stopHandle(rt);
       this.#closeOpenTurn(rt, 'interrupted', 'session stopped');
+      rt.state.closed = true;
       this.#append(rt, { type: 'session.status', data: { status: 'ended', reason: 'stopped' } });
     } finally {
       rt.stopping = false;
     }
+  }
+
+  /**
+   * Undo session.stop: an ended session is open again (`idle`) and its next message starts the agent,
+   * resuming the conversation when the agent can (a terminal starts again on its next keystroke).
+   * Helpers that were stopped with it stay ended. A no-op on a session that isn't ended.
+   */
+  reopen(id: string): SessionInfo {
+    const rt = this.#get(id);
+    if (rt.deleted) throw new BizziError('conflict', 'session is being deleted');
+    if (rt.stopping) throw new BizziError('conflict', 'session is still stopping');
+    if (rt.info.status !== 'ended') return { ...rt.info };
+    this.#assertAccepting();
+    rt.state.closed = undefined;
+    rt.state.queued = undefined;
+    this.#append(rt, { type: 'session.status', data: { status: 'idle', reason: 'reopened' } });
+    if (rt.state.budgetBlocked) {
+      this.#append(rt, { type: 'session.status', data: { status: 'waiting_input', prompt: 'budget', reason: rt.state.budgetBlocked } });
+    }
+    this.#persist(rt);
+    return { ...rt.info };
+  }
+
+  /**
+   * A fresh conversation in the same bizzi session: stop the agent process, forget its session ref
+   * (and an unstarted fork's source) so the next start doesn't resume, then start a new one.
+   */
+  async clear(id: string): Promise<void> {
+    const rt = this.#get(id);
+    this.#assertOpen(rt);
+    if (rt.info.mode !== 'structured') throw new BizziError('unsupported', "terminal sessions can't be cleared from bizzi; use the agent's own command");
+    if (rt.restarting) {
+      await this.#waitForRestart(rt);
+      this.#assertOpen(rt);
+    }
+    if (rt.state.queued) throw new BizziError('conflict', 'this helper is queued until a helper slot frees up');
+    if (rt.state.currentTurnId || rt.reservedTurn) throw new BizziError('conflict', 'a turn is in progress: wait for it or stop it first');
+    const previousRef = rt.info.agentSessionRef;
+    // Nothing the old process says while it shuts down belongs to the new conversation.
+    rt.generation++;
+    await this.#stopHandle(rt);
+    this.#assertOpen(rt);
+    this.#append(rt, { type: 'context.cleared', data: previousRef ? { previousRef } : {} });
+    this.#startInBackground(rt, {});
   }
 
   /**
@@ -957,7 +1391,18 @@ export class Sessions {
     this.#onAdapterEvent(rt, rt.generation, body);
   }
 
+  /** Keystrokes. After the process exited, the first one starts it again (resuming when it can) and is dropped. */
   termInput(id: string, data: Uint8Array): void {
+    const rt = this.#get(id);
+    if (rt.info.mode === 'terminal' && !rt.handle) {
+      if (rt.starting) return;
+      this.#assertAccepting();
+      this.#assertOpen(rt);
+      this.#ensureStarted(rt, this.#resumeFor(rt)).catch(() => {
+        // #ensureStarted recorded the failure on the session channel.
+      });
+      return;
+    }
     const h = this.#terminalHandle(id);
     if (!h.writeTerminal) throw new BizziError('unsupported', 'terminal input is not supported');
     h.writeTerminal(data);
@@ -965,9 +1410,12 @@ export class Sessions {
 
   termResize(id: string, cols: number, rows: number): void {
     const rt = this.#get(id);
-    const h = this.#terminalHandle(id);
-    if (!h.resizeTerminal) throw new BizziError('unsupported', 'terminal resize is not supported');
-    h.resizeTerminal(cols, rows);
+    // No process right now: keep the size for the next start.
+    if (rt.info.mode !== 'terminal' || rt.handle) {
+      const h = this.#terminalHandle(id);
+      if (!h.resizeTerminal) throw new BizziError('unsupported', 'terminal resize is not supported');
+      h.resizeTerminal(cols, rows);
+    }
     rt.state.cols = cols;
     rt.state.rows = rows;
     this.#persist(rt);
@@ -1016,6 +1464,8 @@ export class Sessions {
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#draining = true;
+    // Before stopping: the agent's final turn.completed (interrupted) clears the turn as it goes.
+    for (const rt of this.#byId.values()) this.#markInterrupted(rt, true);
     await Promise.all([...this.#byId.values()].map((rt) => this.#stopHandle(rt)));
     for (const rt of this.#byId.values()) {
       clearTimeout(rt.interruptTimer);
@@ -1065,6 +1515,7 @@ export class Sessions {
       createdAt: now,
       updatedAt: now,
       lastSeq: 0,
+      doneSeq: 0,
     };
   }
 
@@ -1088,6 +1539,7 @@ export class Sessions {
 
   /** How the next (lazy) start continues the conversation: fork (not started yet), resume, or fresh. */
   #resumeFor(rt: Runtime): ResumeOpts {
+    if (rt.state.startFresh) return {};
     if (rt.state.forkOf && !rt.info.agentSessionRef) return { resumeRef: rt.state.forkOf, fork: true };
     return this.#caps(rt).resume && rt.info.agentSessionRef ? { resumeRef: rt.info.agentSessionRef } : {};
   }
@@ -1139,7 +1591,8 @@ export class Sessions {
       }
       const ws = this.#d.workspaces.get(rt.info.workspaceId);
       this.#d.workspaces.assertPresent(ws);
-      const extra = this.#d.prepareStart ? await this.#d.prepareStart({ ...rt.info }, ws) : {};
+      const { report, extrasOff, ...extra } = this.#d.prepareStart ? await this.#d.prepareStart({ ...rt.info }, ws, hintsFor(o.prompt || rt.promptHint)) : ({} as PrepareStartResult);
+      rt.injection = { at: new Date().toISOString(), ...(extrasOff ? { off: extrasOff } : {}), parts: report ?? [] };
       const agentEnv = this.#d.agentEnv ? await this.#d.agentEnv(rt.info.agent) : {};
       const opts: StartSessionOptions = { ...extra, sessionId, mode: rt.info.mode, cwd: ws.path };
       const env = { ...extra.env, ...agentEnv };
@@ -1172,6 +1625,10 @@ export class Sessions {
           throw new BizziError('conflict', 'session was stopped while starting');
         }
         rt.handle = handle;
+        if (rt.state.startFresh) {
+          rt.state.startFresh = undefined;
+          this.#persist(rt);
+        }
         this.#recordAgent(rt, handle, spawned);
         if (afterNode && oldRef) return this.#verifyNodeResume(rt, handle, oldRef, afterNode, spawned);
         const ref = safeRef(handle);
@@ -1272,9 +1729,9 @@ export class Sessions {
     if (rt.state.queued) return 'the helper is queued';
     if (rt.starting) return 'the agent is starting';
     if (!rt.handle) return 'the agent is not running';
-    // Adapters don't report background work (background shells, terminals, subagents) yet. Such
-    // work runs inside a turn today, so "no turn in flight" stands in for "no background work".
     if (rt.state.currentTurnId || rt.reservedTurn) return 'a turn is in progress';
+    // Background work (shells, subagents) dies with the process; agents that report it (`background.updated`) wait for it.
+    if (rt.info.background?.length) return 'background work is running';
     if (rt.pendingApprovals.size > 0) return 'an approval is pending';
     if (rt.pendingQuestions.size > 0) return 'a question is waiting for an answer';
     if (rt.info.status !== 'idle' && rt.info.status !== 'waiting_input') return `the session is ${rt.info.status}`;
@@ -1525,9 +1982,14 @@ export class Sessions {
     const handle = rt.handle;
     rt.handle = undefined;
     if (handle) {
-      await withTimeout(handle.stop(), STOP_TIMEOUT_MS).catch((err: unknown) => {
-        this.#log.log('warn', 'adapter stop failed', { sessionId: rt.info.id, err });
-      });
+      rt.stoppingAgent = true;
+      try {
+        await withTimeout(handle.stop(), STOP_TIMEOUT_MS).catch((err: unknown) => {
+          this.#log.log('warn', 'adapter stop failed', { sessionId: rt.info.id, err });
+        });
+      } finally {
+        rt.stoppingAgent = false;
+      }
     }
     // Invalidate after stop() so events emitted while stopping (e.g. turn.completed) are kept.
     rt.generation++;
@@ -1575,6 +2037,26 @@ export class Sessions {
     return rt.state.currentTurnId ? 'running' : 'idle';
   }
 
+  /**
+   * The agent process exited or crashed on its own. The session stays open: the turn closes, and the
+   * next message (or keystroke, in a terminal) starts the agent again, resuming its conversation
+   * when it can (spec §4.1). A crash leaves the session 'failed' so it stands out until then.
+   */
+  #agentExited(rt: Runtime, crashed: boolean, reason: string | undefined): void {
+    const why = reason ?? (crashed ? 'it crashed' : 'it exited');
+    this.#closeOpenTurn(rt, 'error', `the agent process ended (${why})`);
+    const handle = rt.handle;
+    rt.handle = undefined;
+    rt.generation++;
+    if (handle) void handle.stop().catch(() => {});
+    const next = rt.info.mode === 'terminal' ? 'Press a key in the terminal to start it again' : 'Your next message resumes the session';
+    this.#append(rt, {
+      type: 'error',
+      data: { message: `${rt.info.agent} ${crashed ? 'stopped unexpectedly' : 'exited'} (${why}). ${next}.`, code: 'agent_exited', fatal: false },
+    });
+    this.#append(rt, { type: 'session.status', data: crashed ? { status: 'failed', reason: why } : { status: 'idle', reason: `agent exited: ${why}` } });
+  }
+
   #onAdapterEvent(rt: Runtime, gen: number, body: SessionEventBody): void {
     if (gen !== rt.generation || !this.#d.store.isOpen || this.#closed || rt.deleted) {
       this.#log.log('debug', 'dropping event from a stale adapter session', { sessionId: rt.info.id, type: body?.type });
@@ -1586,9 +2068,24 @@ export class Sessions {
     }
     switch (body.type) {
       case 'turn.started':
+        // The agent started a turn on its own (adapter contract): track it like any other turn, so the
+        // session shows as working and a restart closes it. Only when nothing else is in flight.
+        if (body.data.agent && !rt.state.currentTurnId && !rt.reservedTurn) {
+          body = { type: 'turn.started', data: { turnId: body.data.turnId, input: [], agent: true } };
+          break;
+        }
+        this.#log.log(body.data.agent ? 'debug' : 'warn', 'adapter turn.started dropped', { sessionId: rt.info.id, agent: body.data.agent === true });
+        return;
       case 'turn.steered':
         this.#log.log('warn', `adapters must not emit ${body.type}; dropped`, { sessionId: rt.info.id });
         return;
+      case 'turn.steer.delivered':
+        // Delivered before steer() resolved: appended right after its turn.steered instead.
+        if (rt.steering?.has(body.data.steerId)) {
+          rt.steering.set(body.data.steerId, true);
+          return;
+        }
+        break;
       case 'turn.completed':
         if (body.data.turnId !== rt.state.currentTurnId) {
           this.#log.log('warn', 'turn.completed for a turn that is not in flight; dropped', {
@@ -1612,13 +2109,10 @@ export class Sessions {
         break;
       case 'session.status':
         if (body.data.status === 'ended' || body.data.status === 'failed') {
-          // The agent went away: close the turn first so the timeline stays well-formed.
-          this.#closeOpenTurn(rt, 'error', body.data.reason ?? `session ${body.data.status}`);
-          const handle = rt.handle;
-          rt.handle = undefined;
-          rt.generation++;
-          this.#append(rt, body);
-          if (handle) void handle.stop().catch(() => {});
+          // The agent process went away. When bizzi stopped it (session.stop, shutdown, a restart),
+          // the core sets the status itself; the session doesn't end with the process.
+          if (rt.stoppingAgent) return;
+          this.#agentExited(rt, body.data.status === 'failed', body.data.reason);
           return;
         }
         break;
@@ -1661,6 +2155,9 @@ export class Sessions {
       if (body.data.turnId !== rt.state.currentTurnId) return;
       // A turn's approvals and questions end with it; resolve them before the turn closes.
       this.#cancelPending(rt, false);
+      const { asks: _fromAdapter, ...data } = body.data;
+      const asks = this.#asks(rt, body.data.stopReason);
+      body = { type: 'turn.completed', data: asks ? { ...data, asks } : data };
     }
     const ev = this.#d.bus.append(sessionChannel(rt.info.id), body);
     rt.info.lastSeq = ev.seq;
@@ -1670,6 +2167,9 @@ export class Sessions {
     let pendingChanged = false;
     const setStatus = (s: SessionStatus) => {
       if (info.status !== s) {
+        // Every status change goes through here: the log says what moved each session and why.
+        const reason = body.type === 'session.status' ? body.data.reason : undefined;
+        this.#log.log('info', 'session status', { sessionId: info.id, from: info.status, to: s, via: body.type, ...(reason ? { reason } : {}) });
         info.status = s;
         changed = true;
       }
@@ -1679,10 +2179,19 @@ export class Sessions {
       case 'turn.started':
         rt.state.currentTurnId = body.data.turnId;
         rt.cancelled.clear();
+        rt.lastReply = undefined;
+        delete info.asks;
         setStatus('running');
         changed = true;
+        // bizzi's own continue-after-restart and turns the agent started itself aren't the user's
+        // request: they never title the session.
+        if (!body.data.auto && !body.data.agent) this.#noteUserTurn(rt, body.data.input);
         break;
       case 'turn.completed':
+        info.doneSeq = ev.seq;
+        rt.lastReply = undefined;
+        if (body.data.asks) info.asks = body.data.asks;
+        else delete info.asks;
         rt.state.currentTurnId = undefined;
         rt.state.spent = addTurn(rt.state.spent ?? zeroSpent(), body.data.usage as Usage | undefined, info.billing);
         rt.responders.clear();
@@ -1720,18 +2229,61 @@ export class Sessions {
       case 'session.status':
         setStatus(body.data.status);
         break;
+      case 'message.completed':
+        if (body.data.role === 'assistant' && !body.data.parentToolId && body.data.text.trim()) rt.lastReply = body.data.text;
+        break;
       case 'session.info':
         for (const k of ['agentSessionRef', 'model', 'permissionMode', 'effort', 'title'] as const) {
-          if (k === 'title' && rt.state.titleByUser) continue;
+          if (k === 'title' && (rt.state.titleByUser || !body.data.title?.trim() || isPlaceholderTitle(body.data.title))) continue;
           const v = body.data[k];
           if (v !== undefined && info[k] !== v) {
             info[k] = v;
+            changed = true;
+          }
+          // The agent named the session: its title stays over a title model's late answer.
+          if (k === 'title' && v !== undefined && rt.state.titleAuto) {
+            rt.state.titleAuto = undefined;
             changed = true;
           }
         }
         // A forked session continues from its own agent session once it has one.
         if (info.agentSessionRef && rt.state.forkOf) {
           rt.state.forkOf = undefined;
+          changed = true;
+        }
+        break;
+      case 'context.cleared':
+        if (info.agentSessionRef !== undefined) {
+          delete info.agentSessionRef;
+          changed = true;
+        }
+        // A fresh conversation: the old one's context occupancy no longer applies, and the next
+        // message says what the session is about now, so it titles the session again.
+        if (info.context !== undefined) {
+          delete info.context;
+          changed = true;
+        }
+        if (!rt.state.titleByUser && !rt.state.retitleNext) {
+          rt.state.retitleNext = true;
+          pendingChanged = true;
+        }
+        if (rt.state.forkOf || rt.state.nodeRestarted) {
+          rt.state.forkOf = undefined;
+          rt.state.nodeRestarted = undefined;
+          pendingChanged = true;
+        }
+        break;
+      case 'context.updated':
+      case 'context.compacted':
+        this.#noteContext(rt, body);
+        break;
+      case 'background.updated':
+        this.#noteBackground(rt, body.data.tasks);
+        break;
+      case 'session.restarting':
+        // Background work dies with the agent process being replaced.
+        if (info.background) {
+          delete info.background;
           changed = true;
         }
         break;
@@ -1743,6 +2295,11 @@ export class Sessions {
         }
         break;
     }
+    // A failed or closed session has no agent process left, so no background work either.
+    if (info.background && (info.status === 'failed' || info.status === 'ended')) {
+      delete info.background;
+      changed = true;
+    }
     if (!terminal && TERMINAL_STATUSES.includes(info.status) && rt.state.queued) {
       rt.state.queued = undefined;
       changed = true;
@@ -1750,8 +2307,8 @@ export class Sessions {
     if (changed) this.#changed(rt, ev.ts);
     else if (pendingChanged) this.#persist(rt);
 
-    if (!terminal && TERMINAL_STATUSES.includes(info.status)) {
-      // Child helpers stop when their parent ends or fails (load() cascades once everything is loaded).
+    if (!terminal && info.status === 'ended') {
+      // Child helpers stop when their parent is closed (load() cascades once everything is loaded).
       if (!this.#loading) this.#cascade(info.id);
     } else if (body.type === 'turn.completed' && !terminal) {
       // Budgets are enforced at turn boundaries (usage.md §2).
@@ -1766,7 +2323,7 @@ export class Sessions {
   #cascade(parentId: string): void {
     for (const child of this.#byId.values()) {
       if (child.info.spawnedBy !== parentId || child.info.scope !== 'child') continue;
-      if (child.deleted || TERMINAL_STATUSES.includes(child.info.status)) continue;
+      if (child.deleted || child.info.status === 'ended') continue;
       this.#log.log('debug', 'stopping child helper with its parent', { sessionId: child.info.id, parentId });
       this.stop(child.info.id).catch((err: unknown) => {
         this.#log.log('warn', 'failed to stop child helper', { sessionId: child.info.id, parentId, err });
@@ -1863,10 +2420,159 @@ export class Sessions {
     );
   }
 
+  /**
+   * A message from the user (not bizzi's own): titles an untitled session (or one just cleared with
+   * `/clear`) from it, and otherwise counts toward re-titling an automatic title as the conversation
+   * drifts (titles.ts `RETITLE_AT`, title model only). The caller publishes the change.
+   */
+  #noteUserTurn(rt: Runtime, input: InputBlock[]): void {
+    const text = messageText(input);
+    // Older nodes sent the continue-after-restart message without `auto`.
+    if (isBizziNote(text) || rt.state.titleByUser) return;
+    rt.recent = [...(rt.recent ?? []), text].filter(Boolean).slice(-RECENT_KEPT);
+    if (!rt.info.title || rt.state.retitleNext) {
+      if (!autoTitle(input)) return;
+      rt.state.retitleNext = undefined;
+      rt.state.intent = text.slice(0, INTENT_MAX) || undefined;
+      rt.state.userTurns = 0;
+      rt.recent = [];
+      this.#autoTitle(rt, input);
+      return;
+    }
+    if (!rt.state.titleAuto) return;
+    rt.state.userTurns = (rt.state.userTurns ?? 0) + 1;
+    if (RETITLE_AT.includes(rt.state.userTurns)) this.#retitle(rt);
+  }
+
+  /**
+   * Title a session from a message (titles.ts), then ask the title model, when there is one, for a
+   * better one. The model's answer is dropped if the user or the agent named the session meanwhile.
+   * `quiet`: publish the model's answer without bumping `updatedAt` (titles repaired at load). The
+   * caller publishes the first change.
+   */
+  #autoTitle(rt: Runtime, input: InputBlock[], opts: { quiet?: boolean } = {}): void {
+    const title = autoTitle(input);
+    if (!title) return;
+    rt.info.title = title;
+    rt.state.titleAuto = true;
+    const text = messageText(input).slice(0, TITLE_PROMPT_MAX);
+    if (text) this.#suggest(rt, text, title, opts.quiet ?? false);
+  }
+
+  /** Re-title an automatic title from the original request and the latest messages (title model only). */
+  #retitle(rt: Runtime): void {
+    const title = rt.info.title;
+    if (!this.#d.suggestTitle || !title) return;
+    const intent = rt.state.intent ?? messageText(this.#firstUserInput(rt) ?? []);
+    if (!intent || !rt.recent?.length) return;
+    this.#suggest(rt, retitlePrompt(intent, rt.recent), title, true);
+  }
+
+  #suggest(rt: Runtime, prompt: string, title: string, quiet: boolean): void {
+    const suggest = this.#d.suggestTitle;
+    if (!suggest) return;
+    suggest(prompt).then(
+      (raw) => {
+        const better = raw === undefined ? undefined : cleanSuggestedTitle(raw);
+        if (!better || rt.deleted || this.#closed || !this.#d.store.isOpen) return;
+        if (!rt.state.titleAuto || rt.state.titleByUser || rt.info.title !== title || better === title) return;
+        rt.info.title = better;
+        if (quiet) this.#publish(rt);
+        else this.#changed(rt, new Date().toISOString());
+      },
+      (err: unknown) => this.#log.log('debug', 'title suggestion failed', { sessionId: rt.info.id, err }),
+    );
+  }
+
+  /** The user's first message in the session's history (bizzi's own messages skipped), if any. */
+  #firstUserInput(rt: Runtime): InputBlock[] | undefined {
+    const ch = sessionChannel(rt.info.id);
+    let since = 0;
+    // Bounded: the first message is near the start; a session without one in 5000 events has none worth it.
+    for (let page = 0; page < 10; page++) {
+      const evs = this.#d.bus.replay(ch, since, REPLAY_PAGE);
+      for (const ev of evs) {
+        if (ev.type === 'turn.started' && !ev.data.auto && !ev.data.agent && !isBizziNote(messageText(ev.data.input)) && autoTitle(ev.data.input)) return ev.data.input;
+      }
+      if (evs.length < REPLAY_PAGE) return undefined;
+      since = evs[evs.length - 1]!.seq;
+    }
+    return undefined;
+  }
+
+  /**
+   * At load: sessions titled from bizzi's own continue-after-restart message (before bizzi marked it),
+   * and sessions never titled, take their title from the user's first message in their history.
+   * Publishes without bumping `updatedAt`, so lists keep their order.
+   */
+  #repairTitles(): void {
+    for (const rt of this.#byId.values()) {
+      if (rt.state.titleByUser || rt.info.lastSeq === 0) continue;
+      const bad = rt.info.title !== undefined && isBizziNote(rt.info.title);
+      if (rt.info.title !== undefined && !bad) continue;
+      const input = this.#firstUserInput(rt);
+      if (!input) {
+        if (!bad) continue;
+        delete rt.info.title;
+        rt.state.titleAuto = undefined;
+      } else {
+        rt.state.intent = messageText(input).slice(0, INTENT_MAX) || undefined;
+        this.#autoTitle(rt, input, { quiet: true });
+      }
+      this.#publish(rt);
+    }
+  }
+
+  /** Persist and broadcast the session's info without bumping `updatedAt` (not activity). */
+  #publish(rt: Runtime): void {
+    if (rt.deleted) return;
+    this.#persist(rt);
+    this.#d.bus.append(GLOBAL_CHANNEL, { type: 'session.updated', data: { session: { ...rt.info } } });
+  }
+
   #setBilling(rt: Runtime, billing: BillingClass): void {
     if (rt.deleted || rt.info.billing === billing || this.#closed || !this.#d.store.isOpen) return;
     rt.info.billing = billing;
     this.#changed(rt, new Date().toISOString());
+  }
+
+  /**
+   * Keep the latest context occupancy on the session info for lists. Broadcast only when the rounded
+   * percentage moves (agents report often), and without bumping `updatedAt`: context isn't activity.
+   */
+  #noteContext(rt: Runtime, body: Extract<SessionEventBody, { type: 'context.updated' | 'context.compacted' }>): void {
+    const prev = rt.info.context;
+    let next: SessionContext | undefined;
+    if (body.type === 'context.updated') {
+      const { used, window, usable, compactAt } = body.data;
+      if (!(window > 0)) return;
+      next = { used, window };
+      if (usable !== undefined) next.usable = usable;
+      if (compactAt !== undefined) next.compactAt = compactAt;
+    } else {
+      if (!prev || body.data.after === undefined) return;
+      next = { ...prev, used: body.data.after };
+    }
+    rt.info.context = next;
+    const same = (a: SessionContext, b: SessionContext): boolean =>
+      Math.round(contextFraction(a) * 100) === Math.round(contextFraction(b) * 100) && a.window === b.window && a.usable === b.usable && a.compactAt === b.compactAt;
+    if (prev && same(prev, next)) return;
+    this.#persist(rt);
+    this.#d.bus.append(GLOBAL_CHANNEL, { type: 'session.updated', data: { session: { ...rt.info } } });
+  }
+
+  /**
+   * Keep the agent's background work on the session info for lists (absent when none). Like context, it's
+   * broadcast without bumping `updatedAt`: a task starting or finishing isn't the session's activity.
+   */
+  #noteBackground(rt: Runtime, tasks: BackgroundTask[]): void {
+    const next = tasks.slice(0, MAX_BACKGROUND_TASKS).map((t) => ({ id: t.id, kind: t.kind, description: t.description.slice(0, MAX_BACKGROUND_DESCRIPTION) }));
+    const prev = rt.info.background ?? [];
+    if (JSON.stringify(prev) === JSON.stringify(next)) return;
+    if (next.length > 0) rt.info.background = next;
+    else delete rt.info.background;
+    this.#persist(rt);
+    this.#d.bus.append(GLOBAL_CHANNEL, { type: 'session.updated', data: { session: { ...rt.info } } });
   }
 
   #changed(rt: Runtime, ts: string): void {
@@ -1891,6 +2597,16 @@ export class Sessions {
     if (rt.state.queued) state.queued = true;
     if (rt.state.agentPath) state.agentPath = rt.state.agentPath;
     if (rt.state.nodeRestarted) state.nodeRestarted = rt.state.nodeRestarted;
+    if (rt.state.titleByUser) state.titleByUser = true;
+    if (rt.state.titleAuto) state.titleAuto = true;
+    if (rt.state.intent) state.intent = rt.state.intent;
+    if (rt.state.userTurns) state.userTurns = rt.state.userTurns;
+    if (rt.state.retitleNext) state.retitleNext = true;
+    if (rt.state.closed) state.closed = true;
+    if (rt.state.startFresh) state.startFresh = true;
+    if (rt.state.interruptedTurn) state.interruptedTurn = rt.state.interruptedTurn;
+    if (rt.state.autoResumes) state.autoResumes = rt.state.autoResumes;
+    if (rt.state.plannedResumes) state.plannedResumes = rt.state.plannedResumes;
     if (rt.state.remoteParent) state.remoteParent = rt.state.remoteParent;
     if (rt.state.remoteSpent) state.remoteSpent = rt.state.remoteSpent;
     this.#d.store.putSession({ info: rt.info, state });

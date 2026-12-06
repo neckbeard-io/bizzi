@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_CHROME, MAC_TITLEBAR_HEIGHT, OVERLAY_TITLEBAR_HEIGHT, parseChrome, titleBarFor, windowChromeOptions } from '../src/shared/chrome.ts';
+import { DEFAULT_CHROME, MAC_TITLEBAR_HEIGHT, MAC_TITLEBAR_LEADING, OVERLAY_TITLEBAR_HEIGHT, parseChrome, titleBarFor, windowChromeOptions } from '../src/shared/chrome.ts';
 
 const tokyo = { background: '#1a1b26', card: '#1f2030', sidebar: '#1f2030', foreground: '#c0caf5', dark: true };
 
 test('title bar style per platform, with a native opt-out', () => {
-  assert.deepEqual(titleBarFor('darwin', {}), { style: 'inset', height: MAC_TITLEBAR_HEIGHT });
+  assert.deepEqual(titleBarFor('darwin', {}), { style: 'inset', height: MAC_TITLEBAR_HEIGHT, leading: MAC_TITLEBAR_LEADING });
   assert.deepEqual(titleBarFor('win32', {}), { style: 'overlay', height: OVERLAY_TITLEBAR_HEIGHT });
   assert.deepEqual(titleBarFor('linux', {}), { style: 'overlay', height: OVERLAY_TITLEBAR_HEIGHT });
   assert.deepEqual(titleBarFor('freebsd', {}), { style: 'native', height: 0 });
@@ -13,7 +13,7 @@ test('title bar style per platform, with a native opt-out', () => {
 });
 
 test('window options: hidden title bar themed from the last colors', () => {
-  assert.deepEqual(windowChromeOptions(titleBarFor('darwin', {}), tokyo), { backgroundColor: '#1a1b26', titleBarStyle: 'hidden' });
+  assert.deepEqual(windowChromeOptions(titleBarFor('darwin', {}), tokyo), { backgroundColor: '#1a1b26', titleBarStyle: 'hidden', trafficLightPosition: { x: 16, y: 20 } });
   assert.deepEqual(windowChromeOptions(titleBarFor('win32', {}), tokyo), {
     backgroundColor: '#1a1b26',
     titleBarStyle: 'hidden',

@@ -1,17 +1,21 @@
 // Pure selectors for the sidebar (spec §11.1), session lists with helpers nested under their parent
 // (spec §12.1) and the helper tree (usage.md §2). Everything here derives from BizziState only.
-import type { AgentKind, AgentListing, SessionInfo, WorkspaceInfo } from '@bizzi/protocol';
+import { contextFraction } from '@bizzi/protocol';
+import type { AgentKind, AgentListing, SessionContext, SessionInfo, SessionMode, WorkspaceInfo } from '@bizzi/protocol';
 import type { BizziState } from './store.ts';
 import { selectSessionPrompt, selectSessionStatus } from './store.ts';
 import type { SessionPrompt } from './timeline.ts';
 
-/** Sidebar state of one live session: ⚠ waiting · ✗ failed · ◐ working · ✓ done, not yet seen · ● idle. */
-export type MarkState = 'waiting' | 'failed' | 'working' | 'done' | 'idle';
+/**
+ * Sidebar state of one live session: ⚠ waiting · ✗ failed · ◐ working · ∿ background (between turns, with
+ * background work still running) · ✓ done, not yet seen · ● idle.
+ */
+export type MarkState = 'waiting' | 'failed' | 'working' | 'background' | 'done' | 'idle';
 
 /** Display order of marks and urgency (lower first). */
-export const MARK_ORDER: Readonly<Record<MarkState, number>> = { waiting: 0, failed: 1, working: 2, done: 3, idle: 4 };
+export const MARK_ORDER: Readonly<Record<MarkState, number>> = { waiting: 0, failed: 1, working: 2, background: 3, done: 4, idle: 5 };
 
-export const MARK_STATES: readonly MarkState[] = ['waiting', 'failed', 'working', 'done', 'idle'];
+export const MARK_STATES: readonly MarkState[] = ['waiting', 'failed', 'working', 'background', 'done', 'idle'];
 
 // ---------------------------------------------------------------- indexes (memoized per sessions identity)
 
@@ -58,19 +62,72 @@ export function sessionLastSeq(s: BizziState, sessionId: string): number {
 }
 
 /**
- * "Done, not yet seen" (spec §4): idle with events past `seenThrough`. Sessions without a `seenThrough`
- * (older servers) never count, so the sidebar doesn't light up every idle session.
+ * Seq of a session's latest finished turn: its own channel when watched, else the list's `doneSeq`. Older
+ * servers don't send `doneSeq`; for them any event counts, as before.
+ */
+export function sessionDoneSeq(s: BizziState, session: SessionInfo): number {
+  if (session.doneSeq === undefined) return sessionLastSeq(s, session.id);
+  return Math.max(session.doneSeq, s.timelines[session.id]?.doneSeq ?? 0);
+}
+
+/**
+ * "Done, not yet seen" (spec §4): idle with a turn finished past `seenThrough`. Events between turns (an agent
+ * restart, status or context reports) don't count. Sessions without a `seenThrough` (older servers) never
+ * count, so the sidebar doesn't light up every idle session.
  */
 export function isDoneUnseen(s: BizziState, session: SessionInfo): boolean {
   if (session.seenThrough === undefined) return false;
   const st = selectSessionStatus(s, session.id);
   if (st !== 'idle') return false;
-  return sessionLastSeq(s, session.id) > session.seenThrough;
+  return sessionDoneSeq(s, session) > session.seenThrough;
+}
+
+/**
+ * Context occupancy 0..1 of `usable` (or `window`): the open timeline's latest report, else what the
+ * session list carries (`SessionInfo.context`), so sessions nobody has open show it too.
+ */
+export function sessionContext(s: BizziState, session: SessionInfo): number | undefined {
+  const c = sessionContextUsage(s, session);
+  return c ? contextFraction(c) : undefined;
+}
+
+/** The latest context report itself (open timeline first, else the session list), for context bars. */
+export function sessionContextUsage(s: BizziState, session: SessionInfo): SessionContext | undefined {
+  const c = s.timelines[session.id]?.context ?? session.context;
+  return c && c.window > 0 ? c : undefined;
 }
 
 /** A helper started by another session (spec §12.1) whose parent is known. */
 export function isNestedHelper(s: BizziState, session: SessionInfo): boolean {
   return session.spawnedBy !== undefined && session.spawnedBy in s.sessions;
+}
+
+/**
+ * The parent a helper nests under in the sidebar: the session that started it, when that session is known,
+ * still live (not ended) and on the same machine. Otherwise the helper is a top-level row of its own workspace.
+ */
+export function liveParent(s: BizziState, session: SessionInfo): SessionInfo | null {
+  const p = session.spawnedBy !== undefined ? s.sessions[session.spawnedBy] : undefined;
+  if (!p || p.id === session.id || p.machineId !== session.machineId || !sessionMarkState(s, p)) return null;
+  return p;
+}
+
+/** Live helpers nested under a session in the sidebar (helpers of helpers too), depth-first in start order. */
+function liveHelperTree(s: BizziState, rootId: string): { session: SessionInfo; depth: number; parent: SessionInfo }[] {
+  const { byParent } = sessionIndex(s);
+  const out: { session: SessionInfo; depth: number; parent: SessionInfo }[] = [];
+  const seen = new Set<string>([rootId]);
+  const walk = (parent: SessionInfo, depth: number): void => {
+    for (const c of byParent.get(parent.id) ?? []) {
+      if (seen.has(c.id) || c.machineId !== parent.machineId || !sessionMarkState(s, c)) continue;
+      seen.add(c.id);
+      out.push({ session: c, depth, parent });
+      walk(c, depth + 1);
+    }
+  };
+  const root = s.sessions[rootId];
+  if (root) walk(root, 1);
+  return out;
 }
 
 /** The session's own mark state; null for sessions that aren't live (ended). */
@@ -82,6 +139,11 @@ export function sessionMarkState(s: BizziState, session: SessionInfo): MarkState
   if (tl && (tl.pendingApprovals.length > 0 || tl.pendingQuestions.length > 0 || (tl.prompt !== null && st !== 'idle'))) return 'waiting';
   if (st === 'failed') return 'failed';
   if (st === 'running' || st === 'starting') return 'working';
+  // The last reply ended by asking the user something: waiting on them until they answer or dismiss it,
+  // whether or not they have looked at it.
+  if (st === 'idle' && session.asks) return 'waiting';
+  // The turn is over but the agent left work running (a shell command, a subagent): still active.
+  if (session.background?.length) return 'background';
   return isDoneUnseen(s, session) ? 'done' : 'idle';
 }
 
@@ -136,7 +198,7 @@ export interface WorkspaceRowModel {
 }
 
 function emptyCounts(): Record<MarkState, number> {
-  return { waiting: 0, failed: 0, working: 0, done: 0, idle: 0 };
+  return { waiting: 0, failed: 0, working: 0, background: 0, done: 0, idle: 0 };
 }
 
 /** Rows 1–2 of a workspace in the sidebar. */
@@ -146,12 +208,13 @@ export function selectWorkspaceRow(s: BizziState, workspaceId: string): Workspac
   const counts = emptyCounts();
   const candidates: { session: SessionInfo; state: MarkState }[] = [];
   for (const session of byWorkspace.get(workspaceId) ?? []) {
-    // Helpers count inside their parent's mark, not as marks of their own.
-    if (isNestedHelper(s, session)) continue;
+    // Helpers count inside their parent's mark (wherever they run), not as marks of their own.
+    if (liveParent(s, session)) continue;
     const own = sessionMarkState(s, session);
+    if (!own) continue;
     let state = own;
     let helpers = 0;
-    for (const h of selectDescendants(s, session.id)) {
+    for (const { session: h } of liveHelperTree(s, session.id)) {
       const hs = sessionMarkState(s, h);
       if (!hs) continue;
       helpers++;
@@ -159,11 +222,9 @@ export function selectWorkspaceRow(s: BizziState, workspaceId: string): Workspac
       candidates.push({ session: h, state: hs });
       state = state ? moreUrgent(state, hs) : hs;
     }
-    if (own) {
-      counts[own]++;
-      candidates.push({ session, state: own });
-    }
-    if (state) marks.push({ sessionId: session.id, agent: session.agent, state, helpers });
+    counts[own]++;
+    candidates.push({ session, state: own });
+    marks.push({ sessionId: session.id, agent: session.agent, state, helpers });
   }
   marks.sort((a, b) => MARK_ORDER[a.state] - MARK_ORDER[b.state]);
   return { workspaceId, marks, counts, urgent: pickUrgent(s, candidates) };
@@ -186,6 +247,13 @@ function pickUrgent(s: BizziState, list: { session: SessionInfo; state: MarkStat
   const { session, state } = best;
   const text = state === 'waiting' ? waitingText(s, session.id) : state === 'failed' ? failedText(s, session) : doneText(s, session);
   return { sessionId: session.id, agent: session.agent, state, text };
+}
+
+/** "Wait for CI" · "Wait for CI · +2 more" for a session's background work. */
+export function backgroundText(session: SessionInfo): string {
+  const tasks = session.background ?? [];
+  const first = tasks[0]?.description ?? 'background work';
+  return tasks.length > 1 ? `${first} · +${tasks.length - 1} more` : first;
 }
 
 function firstLine(text: string): string {
@@ -211,6 +279,8 @@ export function waitingText(s: BizziState, sessionId: string): string {
     const q = qId ? tl.items[`q:${qId}`] : undefined;
     if (q && q.kind === 'question') return q.text;
   }
+  const asks = s.sessions[sessionId]?.asks;
+  if (asks && prompt === null) return asks;
   if (prompt === 'login') return 'login needed';
   if (prompt === 'budget') return tl?.statusReason ? `budget: ${tl.statusReason}` : 'budget reached';
   if (tl?.statusReason) return tl.statusReason;
@@ -264,31 +334,232 @@ export function workspaceRowEqual(a: WorkspaceRowModel, b: WorkspaceRowModel): b
 export interface SessionBreakdownLine {
   sessionId: string;
   agent: AgentKind;
+  mode: SessionMode;
   title: string;
   state: MarkState;
-  /** Waiting reason / failure, when there is one. */
+  /** Waiting reason / failure, or what runs in the background, when there is one. */
   reason?: string;
   updatedAt: string;
   /** Context occupancy 0..1 of `usable` (or `window`), when the session reported it. */
   context?: number;
+  /** The report behind `context` (for `contextView`: the same bar and label as the session header). */
+  contextUsage?: SessionContext;
   /** Nesting under the parent session (0 for sessions you started). */
   depth: number;
+  /** The session that started it, for helpers nested under it. */
+  parentId?: string;
+  /** Live helpers nested under it (helpers of helpers too). */
+  helpers?: number;
+  /** Its own helpers that have ended (they're listed on its page, not in the sidebar). */
+  endedHelpers?: number;
+  /** A helper working in another workspace than its parent (a worktree, usually): that workspace and its branch. */
+  elsewhere?: { workspaceId: string; label: string };
 }
 
-/** One line per live session of a workspace (helpers under their parent), for the hover / long-press breakdown. */
+/**
+ * One line per live session of a workspace, for the sidebar tree's session rows and the long-press breakdown.
+ * Top-level rows are the workspace's sessions without a live parent, most recent first; each is followed by
+ * its live helpers (recursively, in start order) wherever they run, so a helper in a worktree sits under the
+ * session that started it rather than under the worktree. Ended helpers aren't lines; their parent counts them.
+ */
 export function selectWorkspaceBreakdown(s: BizziState, workspaceId: string): SessionBreakdownLine[] {
   const out: SessionBreakdownLine[] = [];
-  for (const { session, depth } of selectNestedSessions(s, workspaceId)) {
-    const state = sessionMarkState(s, session);
-    if (!state) continue;
-    const line: SessionBreakdownLine = { sessionId: session.id, agent: session.agent, title: session.title || 'Untitled session', state, updatedAt: session.updatedAt, depth };
-    if (state === 'waiting') line.reason = waitingText(s, session.id);
-    else if (state === 'failed') line.reason = failedText(s, session);
-    const ctx = s.timelines[session.id]?.context;
-    if (ctx && ctx.window > 0) line.context = ctx.used / (ctx.usable ?? ctx.window);
-    out.push(line);
+  const { byParent } = sessionIndex(s);
+  for (const root of sessionIndex(s).byWorkspace.get(workspaceId) ?? []) {
+    if (liveParent(s, root) || !sessionMarkState(s, root)) continue;
+    const tree = liveHelperTree(s, root.id);
+    const rows: { session: SessionInfo; depth: number; parent?: SessionInfo }[] = [{ session: root, depth: 0 }, ...tree];
+    for (const { session, depth, parent } of rows) {
+      const line = breakdownLine(s, session, depth);
+      if (parent) {
+        line.parentId = parent.id;
+        if (session.workspaceId !== parent.workspaceId) {
+          const w = s.workspaces?.[session.workspaceId];
+          line.elsewhere = { workspaceId: session.workspaceId, label: w ? (w.branch ?? w.name) : session.workspaceId };
+        }
+      }
+      const helpers = depth === 0 ? tree.length : countBelow(rows, session.id);
+      if (helpers > 0) line.helpers = helpers;
+      const ended = (byParent.get(session.id) ?? []).filter((c) => c.machineId === session.machineId && !sessionMarkState(s, c)).length;
+      if (ended > 0) line.endedHelpers = ended;
+      out.push(line);
+    }
   }
   return out;
+}
+
+/** Live helpers below `id` in a root's rows (its descendants: the rows after it that sit deeper). */
+function countBelow(rows: readonly { session: SessionInfo; depth: number }[], id: string): number {
+  const at = rows.findIndex((r) => r.session.id === id);
+  if (at < 0) return 0;
+  let n = 0;
+  for (let i = at + 1; i < rows.length && rows[i]!.depth > rows[at]!.depth; i++) n++;
+  return n;
+}
+
+/** A live session's breakdown line (state, reason, context) at `depth`. */
+function breakdownLine(s: BizziState, session: SessionInfo, depth: number): SessionBreakdownLine {
+  const state = sessionMarkState(s, session)!;
+  const line: SessionBreakdownLine = { sessionId: session.id, agent: session.agent, mode: session.mode, title: session.title || 'Untitled session', state, updatedAt: session.updatedAt, depth };
+  if (state === 'waiting') line.reason = waitingText(s, session.id);
+  else if (state === 'failed') line.reason = failedText(s, session);
+  else if (state === 'background') line.reason = backgroundText(session);
+  const usage = sessionContextUsage(s, session);
+  if (usage) {
+    line.context = contextFraction(usage);
+    line.contextUsage = usage;
+  }
+  return line;
+}
+
+/**
+ * A workspace's ended (closed) sessions, most recently changed first: the sidebar's "Ended (n)" group, from
+ * which they can be read and reopened. Helpers whose parent is known are left out (their parent's page lists them).
+ */
+export function selectEndedSessions(s: BizziState, workspaceId: string): SessionInfo[] {
+  const list = sessionIndex(s).byWorkspace.get(workspaceId) ?? [];
+  return list.filter((x) => (selectSessionStatus(s, x.id) ?? x.status) === 'ended' && !isNestedHelper(s, x));
+}
+
+/**
+ * Where to go after closing `sessionId` (⌘W): the live session after it in its workspace's sidebar list, else
+ * the one before it, else null (its workspace page). Its own helpers don't count, since they end with it, and
+ * other sessions' helpers only when closing a helper.
+ */
+export function nextSessionAfterClose(s: BizziState, sessionId: string): string | null {
+  const session = s.sessions[sessionId];
+  if (!session) return null;
+  const gone = new Set([sessionId, ...selectDescendants(s, sessionId).map((h) => h.id)]);
+  // A helper's line is in the tree of the session at the top of its chain of live parents.
+  let root = session;
+  for (let p = liveParent(s, root), hops = 0; p && hops < 64; p = liveParent(s, p), hops++) root = p;
+  const lines = selectWorkspaceBreakdown(s, root.workspaceId);
+  const at = lines.findIndex((l) => l.sessionId === sessionId);
+  const depth = at < 0 ? 0 : lines[at]!.depth;
+  const ok = (l: SessionBreakdownLine): boolean => !gone.has(l.sessionId) && l.depth <= depth;
+  if (at < 0) return lines.find(ok)?.sessionId ?? null;
+  return lines.slice(at + 1).find(ok)?.sessionId ?? lines.slice(0, at).reverse().find(ok)?.sessionId ?? null;
+}
+
+/** Equality for `selectWorkspaceBreakdown` results (lines are flat, so field by field). */
+export function breakdownEqual(a: readonly SessionBreakdownLine[], b: readonly SessionBreakdownLine[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x.sessionId !== y.sessionId || x.state !== y.state || x.title !== y.title || x.reason !== y.reason || x.context !== y.context || x.depth !== y.depth) return false;
+    if (x.updatedAt !== y.updatedAt || x.agent !== y.agent || x.mode !== y.mode) return false;
+    if (x.contextUsage?.window !== y.contextUsage?.window || x.contextUsage?.compactAt !== y.contextUsage?.compactAt) return false;
+    if (x.parentId !== y.parentId || x.helpers !== y.helpers || x.endedHelpers !== y.endedHelpers) return false;
+    if (x.elsewhere?.workspaceId !== y.elsewhere?.workspaceId || x.elsewhere?.label !== y.elsewhere?.label) return false;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- grouped by state
+
+/** Sections of the sidebar's "By state" view, in urgency order. */
+export type StateSectionKey = 'waiting' | 'failed' | 'working' | 'done' | 'idle';
+
+export const STATE_SECTIONS: readonly { key: StateSectionKey; label: string; states: readonly MarkState[] }[] = [
+  { key: 'waiting', label: 'Needs you', states: ['waiting'] },
+  { key: 'failed', label: 'Failed', states: ['failed'] },
+  { key: 'working', label: 'Working', states: ['working', 'background'] },
+  { key: 'done', label: 'Done', states: ['done'] },
+  { key: 'idle', label: 'Idle', states: ['idle'] },
+];
+
+export interface StateSessionLine {
+  /** The session's own line (its own state, not its helpers'), as in the tree. */
+  line: SessionBreakdownLine;
+  /** Where the session itself runs (a helper's worktree, not its parent's workspace). */
+  workspaceId: string;
+  machineId: string;
+  /** Helpers: the title of the session that started them (they're rows of their own here, not nested). */
+  parentTitle?: string;
+}
+
+export interface StateSection {
+  key: StateSectionKey;
+  label: string;
+  lines: StateSessionLine[];
+}
+
+/**
+ * Every live session on every machine, grouped by its own state: Needs you, Failed, Working (working and
+ * background), Done (finished, not yet seen), Idle. Empty sections are left out. Helpers are rows of their own
+ * under their own state, so a helper waiting on you is in Needs you even when its parent is idle; their line
+ * keeps `parentId` and gets `parentTitle`. Waiting sessions are longest-waiting first; everything else most
+ * recent first (working before background in Working).
+ */
+export function selectSessionsByState(s: BizziState): StateSection[] {
+  const per = new Map<MarkState, StateSessionLine[]>();
+  for (const workspaceId of sessionIndex(s).byWorkspace.keys()) {
+    for (const line of selectWorkspaceBreakdown(s, workspaceId)) {
+      const session = s.sessions[line.sessionId];
+      if (!session) continue;
+      const item: StateSessionLine = { line, workspaceId: session.workspaceId, machineId: session.machineId };
+      if (line.parentId) item.parentTitle = s.sessions[line.parentId]?.title || 'Untitled session';
+      push(per, line.state, item);
+    }
+  }
+  const out: StateSection[] = [];
+  for (const sec of STATE_SECTIONS) {
+    const lines: StateSessionLine[] = [];
+    for (const st of sec.states) {
+      const list = per.get(st) ?? [];
+      const dir = st === 'waiting' ? 1 : -1;
+      list.sort((a, b) => dir * cmp(a.line.updatedAt, b.line.updatedAt) || cmp(a.line.sessionId, b.line.sessionId));
+      lines.push(...list);
+    }
+    if (lines.length > 0) out.push({ key: sec.key, label: sec.label, lines });
+  }
+  return out;
+}
+
+function cmp(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** Equality for `selectSessionsByState` results, so the view re-renders only when what it shows changes. */
+export function stateSectionsEqual(a: readonly StateSection[], b: readonly StateSection[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x.key !== y.key || x.lines.length !== y.lines.length) return false;
+    for (let j = 0; j < x.lines.length; j++) {
+      const p = x.lines[j]!;
+      const q = y.lines[j]!;
+      if (p.workspaceId !== q.workspaceId || p.machineId !== q.machineId || p.parentTitle !== q.parentTitle) return false;
+    }
+    const xl = x.lines.map((l) => l.line);
+    const yl = y.lines.map((l) => l.line);
+    if (!breakdownEqual(xl, yl)) return false;
+  }
+  return true;
+}
+
+/**
+ * How a worktree shows in the sidebar: `sessions` when it has sessions of its own (started there, or ended
+ * ones, which its page lists), `helpers` when only helpers nested under their parents work in it (so its own row would be
+ * empty), `empty` when nothing uses it (a leftover).
+ */
+export type WorktreeUse = 'sessions' | 'helpers' | 'empty';
+
+export function selectWorktreeUse(s: BizziState, workspaceId: string): WorktreeUse {
+  const list = sessionIndex(s).byWorkspace.get(workspaceId) ?? [];
+  if (list.length === 0) return 'empty';
+  if (selectEndedSessions(s, workspaceId).length > 0) return 'sessions';
+  let helpers = false;
+  for (const x of list) {
+    if (!sessionMarkState(s, x)) continue;
+    if (!liveParent(s, x)) return 'sessions';
+    helpers = true;
+  }
+  return helpers ? 'helpers' : 'empty';
 }
 
 // ---------------------------------------------------------------- session lists and helper trees
@@ -315,6 +586,29 @@ export function selectNestedSessions(s: BizziState, workspaceId: string): Sessio
     out.push(...selectHelperTree(s, session.id));
   }
   return out;
+}
+
+/**
+ * The workspace page's session lists: `open` holds the trees (session + its helpers) whose top session is
+ * still open, `ended` the ones whose top session has ended, which the sidebar leaves out.
+ */
+export interface WorkspaceSessionSections {
+  open: SessionTreeRow[];
+  ended: SessionTreeRow[];
+}
+
+export function selectWorkspaceSessionSections(s: BizziState, workspaceId: string): WorkspaceSessionSections {
+  const out: WorkspaceSessionSections = { open: [], ended: [] };
+  let into = out.open;
+  for (const row of selectNestedSessions(s, workspaceId)) {
+    if (row.depth === 0) into = (selectSessionStatus(s, row.session.id) ?? row.session.status) === 'ended' ? out.ended : out.open;
+    into.push(row);
+  }
+  return out;
+}
+
+export function sessionSectionsEqual(a: WorkspaceSessionSections, b: WorkspaceSessionSections): boolean {
+  return treeRowsEqual(a.open, b.open) && treeRowsEqual(a.ended, b.ended);
 }
 
 /** A session's helpers as tree rows (depth 1 = direct helper). */
@@ -374,8 +668,8 @@ export function selectHelperTreeModel(s: BizziState, rootId: string): HelperTree
     const model = tl?.info.model ?? session.model;
     if (model !== undefined) node.model = model;
     if (session.billing !== undefined) node.billing = session.billing;
-    const ctx = tl?.context;
-    if (ctx && ctx.window > 0) node.context = ctx.used / (ctx.usable ?? ctx.window);
+    const ctx = sessionContext(s, session);
+    if (ctx !== undefined) node.context = ctx;
     const u = tl?.usage;
     if (u && (u.inputTokens !== undefined || u.outputTokens !== undefined)) node.tokens = (u.inputTokens ?? 0) + (u.outputTokens ?? 0);
     if (session.billing === 'metered' && u?.costUsd !== undefined) {

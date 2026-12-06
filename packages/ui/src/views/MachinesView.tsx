@@ -8,8 +8,9 @@ import { Icon } from '../components/icons.tsx';
 import { PresenceDot } from '../components/MachineSwitcher.tsx';
 import { LabelDot } from '../components/labels.tsx';
 import { Page, PageHeader } from '../components/layout.tsx';
-import { Badge, Button, Card, Empty, Spinner, cx } from '../components/ui.tsx';
-import { machinePresence } from '../lib/format.ts';
+import { quickSwitchStore } from '../app/find.ts';
+import { Badge, Button, Card, Empty, IconButton, Spinner, cx } from '../components/ui.tsx';
+import { machineKind, machinePresence } from '../lib/format.ts';
 import { MachineTree } from './sidebar/MachineTree.tsx';
 import { UsageChip } from './usage/Usage.tsx';
 
@@ -31,6 +32,7 @@ export function MachinesView(): ReactNode {
           subtitle={hub ? 'Machines connected to this hub' : 'This node and the machines it knows about'}
           actions={
             <>
+              {wide ? null : <IconButton icon="search" label="Go to a session, workspace or machine" onClick={quickSwitchStore.open} />}
               {wide ? null : <UsageChip />}
               {hub ? (
                 <Button size="sm" icon="plus" onClick={() => navigate({ name: 'settings', section: 'devices' })}>
@@ -48,7 +50,7 @@ export function MachinesView(): ReactNode {
         </div>
       ) : machines.length === 0 ? (
         <Empty icon="machine" title="No machines yet">
-          Pair a machine from Settings → Devices.
+          Pair a machine from Settings → Devices & machines.
         </Empty>
       ) : !wide ? (
         <MachineTree variant="phone" className="-mx-2" />
@@ -80,10 +82,11 @@ function MachineTile(props: { machine: MachineInfo }): ReactNode {
     for (const x of Object.values(s.sessions)) {
       if (x.machineId !== m.id) continue;
       sessions++;
-      if (x.status === 'waiting_approval' || x.status === 'waiting_input') attention++;
+      if (x.status === 'waiting_approval' || x.status === 'waiting_input' || (x.status === 'idle' && x.asks)) attention++;
     }
     return { workspaces, sessions, attention };
   }, shallowEqual);
+  const kind = machineKind(m);
   const open = (): void => {
     if (!reachable) return;
     store.selectMachine(m.id);
@@ -106,7 +109,8 @@ function MachineTile(props: { machine: MachineInfo }): ReactNode {
           {selected ? <Badge tone="accent">selected</Badge> : null}
         </div>
         <div className="mt-3 flex flex-wrap gap-1">
-          <Badge>{m.headful ? 'headful' : 'headless'}</Badge>
+          {kind ? <Badge title={kind.hint}>{kind.label}</Badge> : null}
+          <Badge title={m.headful ? 'Agents can open and look at windows' : 'No display for agents'}>{m.headful ? 'GUI' : 'no GUI'}</Badge>
           {m.alwaysOn ? <Badge>always on</Badge> : <Badge>may sleep</Badge>}
           <Badge>
             {m.os}/{m.arch}

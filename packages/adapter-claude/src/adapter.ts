@@ -10,8 +10,10 @@ import type {
   AgentCapabilities,
   AgentProbe,
   EmitFn,
+  ImportedHistoryItem,
   McpServerSpec,
   ModelOption,
+  NativeSession,
   ProcessLauncher,
   SessionMode,
   StartSessionOptions,
@@ -20,6 +22,7 @@ import type { McpServerConfig, ModelInfo, Options, SDKUserMessage, SettingSource
 import { EFFORT_LEVELS, PERMISSION_MODES, isEffort, isPermissionMode } from './mapping.ts';
 import { findClaudeBinary, probeClaude } from './probe.ts';
 import { ClaudeSession } from './session.ts';
+import { hasTranscript, listTranscripts, readTranscriptHistory } from './transcript.ts';
 import { keyFingerprint } from './usage.ts';
 import type { QueryFn } from './types.ts';
 
@@ -43,8 +46,14 @@ export interface ClaudeAdapterOptions {
   allowBypassPermissions?: boolean;
   /** How long to wait for the SDK's interrupted result before completing the turn anyway. Default 10s. */
   interruptGraceMs?: number;
+  /** Minimum interval between context refreshes while a turn runs. Default 1.5 s. */
+  contextRefreshMs?: number;
+  /** How often to re-read MCP server status while one is still starting (default 3 s). */
+  mcpPollMs?: number;
   /** Extra SDK options merged last (hooks, agents, thinking, sandbox, plugins, …). */
   sdkOptions?: Partial<Options>;
+  /** Whether Claude Code has a transcript to resume (`undefined`: can't tell). Default: looks in its projects dir. */
+  hasTranscript?: (sessionId: string, env: Record<string, string | undefined>) => Promise<boolean | undefined>;
 }
 
 /** @deprecated `fork` is part of StartSessionOptions since protocol v1.1. */
@@ -56,6 +65,7 @@ const STRUCTURED_CAPABILITIES: AgentCapabilities = {
   modes: ['structured'],
   streaming: 'token',
   steer: true,
+  steerReceipts: true,
   interrupt: true,
   fork: true,
   resume: true,
@@ -78,6 +88,7 @@ const STRUCTURED_CAPABILITIES: AgentCapabilities = {
   terminal: false,
   questions: true,
   context: true,
+  backgroundTasks: true,
   accountUsage: true,
 };
 
@@ -115,6 +126,19 @@ export class ClaudeAdapter implements AgentAdapter {
   capabilities(mode: SessionMode): AgentCapabilities {
     if (mode !== 'structured') return { ...NO_CAPABILITIES, modes: [] };
     return { ...STRUCTURED_CAPABILITIES, permissionModes: [...PERMISSION_MODES], effort: [...EFFORT_LEVELS], modes: ['structured'] };
+  }
+
+  /** Claude Code transcripts recorded in `cwd` (`sessions.native`); reads files only, starts nothing. */
+  listNativeSessions(cwd: string, opts: { limit: number; env?: Record<string, string> }): Promise<Omit<NativeSession, 'sessionId'>[]> {
+    return listTranscripts(cwd, { limit: opts.limit, env: { ...process.env, ...opts.env, ...(this.#opts.sdkOptions?.env ?? {}) } });
+  }
+
+  /** A Claude Code transcript as imported history (`history.imported`); reads the file only. */
+  readNativeHistory(
+    ref: string,
+    opts: { cwd: string; maxItems: number; env?: Record<string, string> },
+  ): Promise<{ items: ImportedHistoryItem[]; omitted: number } | undefined> {
+    return readTranscriptHistory(ref, { cwd: opts.cwd, maxItems: opts.maxItems, env: { ...process.env, ...opts.env, ...(this.#opts.sdkOptions?.env ?? {}) } });
   }
 
   /**
@@ -164,7 +188,8 @@ export class ClaudeAdapter implements AgentAdapter {
       throw new BizziError('unsupported', 'the Claude SDK adapter only runs structured sessions');
     }
     const log = ctx.logger.child({ adapter: 'claude', sessionId: opts.sessionId });
-    const fork = opts.fork === true && !!opts.resumeRef;
+    let resumeRef = opts.resumeRef;
+    let fork = opts.fork === true && !!resumeRef;
     const allowBypass = this.#opts.allowBypassPermissions ?? true;
 
     let permissionMode: Options['permissionMode'];
@@ -181,10 +206,6 @@ export class ClaudeAdapter implements AgentAdapter {
       effort = opts.effort;
     }
 
-    // A fresh session gets its id up front so agentSessionRef is known before the first turn.
-    const sessionUuid = opts.resumeRef && !fork ? undefined : randomUUID();
-    const ref = sessionUuid ?? opts.resumeRef;
-
     let executable: string | undefined = opts.executable;
     // Container workspaces (topology.md §7): the `claude` installed inside the target runs instead.
     if (opts.launcher) executable = 'claude';
@@ -199,14 +220,33 @@ export class ClaudeAdapter implements AgentAdapter {
 
     const env: Record<string, string | undefined> = { ...process.env, ...opts.env, CLAUDE_AGENT_SDK_CLIENT_APP: CLIENT_APP };
     const fingerprint = keyFingerprint({ ...env, ...(this.#opts.sdkOptions?.env ?? {}) });
+
+    // A session that was started but never sent a message has no transcript, so resuming it fails
+    // ("No conversation found"). Start it fresh instead, under the same id so its ref doesn't change.
+    let freshId: string | undefined;
+    if (resumeRef && !opts.launcher) {
+      const check = this.#opts.hasTranscript ?? hasTranscript;
+      const exists = await check(resumeRef, { ...env, ...(this.#opts.sdkOptions?.env ?? {}) }).catch(() => undefined);
+      if (exists === false) {
+        log.log('info', 'no Claude Code transcript to resume; starting the conversation fresh', { ref: resumeRef, fork });
+        if (!fork) freshId = resumeRef;
+        resumeRef = undefined;
+        fork = false;
+      }
+    }
+    // A fresh session gets its id up front so agentSessionRef is known before the first turn.
+    const sessionUuid = resumeRef && !fork ? undefined : (freshId ?? randomUUID());
+    const ref = sessionUuid ?? resumeRef;
     const session = new ClaudeSession(
       emit,
       log,
       {
         maxToolOutputChars: this.#opts.maxToolOutputChars ?? 8000,
         interruptGraceMs: this.#opts.interruptGraceMs ?? 10_000,
+        ...(this.#opts.contextRefreshMs !== undefined ? { contextRefreshMs: this.#opts.contextRefreshMs } : {}),
+        ...(this.#opts.mcpPollMs !== undefined ? { mcpPollMs: this.#opts.mcpPollMs } : {}),
         allowBypassPermissions: allowBypass,
-        resumed: !!opts.resumeRef,
+        resumed: !!resumeRef,
         injection: {
           ...(opts.systemPromptAppend ? { systemPromptAppend: opts.systemPromptAppend } : {}),
           ...(opts.mcpServers ? { mcpServers: Object.keys(opts.mcpServers) } : {}),
@@ -234,11 +274,12 @@ export class ClaudeAdapter implements AgentAdapter {
       ...(opts.model ? { model: opts.model } : {}),
       ...(permissionMode ? { permissionMode } : {}),
       ...(effort ? { effort } : {}),
-      ...(opts.resumeRef ? { resume: opts.resumeRef } : {}),
+      ...(resumeRef ? { resume: resumeRef } : {}),
       ...(fork ? { forkSession: true } : {}),
       ...(sessionUuid ? { sessionId: sessionUuid } : {}),
       ...(opts.mcpServers && Object.keys(opts.mcpServers).length ? { mcpServers: toSdkMcpServers(opts.mcpServers) } : {}),
       ...this.#opts.sdkOptions,
+      hooks: mergeHooks(session.hooks, this.#opts.sdkOptions?.hooks),
     };
 
     const queryFn = this.#opts.queryFn ?? (await loadSdkQuery());
@@ -293,6 +334,15 @@ export function launchThrough(launcher: ProcessLauncher, cwd: string, onStderr: 
     child.on('error', () => {});
     return child;
   };
+}
+
+/** The session's own hooks plus any configured in `sdkOptions`, per event. */
+export function mergeHooks(own: Options['hooks'], extra: Options['hooks']): Options['hooks'] {
+  const out: NonNullable<Options['hooks']> = { ...own };
+  for (const [event, matchers] of Object.entries(extra ?? {}) as [keyof NonNullable<Options['hooks']>, NonNullable<Options['hooks']>[keyof NonNullable<Options['hooks']>]][]) {
+    out[event] = [...(out[event] ?? []), ...(matchers ?? [])];
+  }
+  return out;
 }
 
 /** An SDK model row as a ModelOption; the `default` row is the CLI's choice when no model is given. */

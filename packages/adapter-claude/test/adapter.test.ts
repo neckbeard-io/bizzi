@@ -24,7 +24,7 @@ const base: StartSessionOptions = { sessionId: 's_1', mode: 'structured', cwd: '
 
 async function setup(script: Script, start: Partial<StartSessionOptions> = {}, adapterOpts: ClaudeAdapterOptions = {}) {
   const fq = fakeQueryFn(script);
-  const adapter = new ClaudeAdapter({ claudePath: null, queryFn: fq.queryFn, ...adapterOpts });
+  const adapter = new ClaudeAdapter({ claudePath: null, queryFn: fq.queryFn, hasTranscript: async () => true, ...adapterOpts });
   const c = collector();
   const session = (await adapter.start({ ...base, ...start }, c.emit, { logger: silentLogger })) as ClaudeSession;
   return { adapter, session, c, fq: fq.last() };
@@ -96,6 +96,29 @@ test('launch options: preset system prompt + append, MCP, settings, resume/fork,
   assert.equal(forked.fq.options.forkSession, true);
   assert.notEqual(forked.session.agentSessionRef(), 'abc');
   assert.equal(forked.fq.options.sessionId, forked.session.agentSessionRef());
+});
+
+test('resuming a session that never sent a message starts it fresh under the same id', async () => {
+  const seen: Array<[string, string | undefined]> = [];
+  const hasTranscript = async (id: string, env: Record<string, string | undefined>) => {
+    seen.push([id, env.CLAUDE_CONFIG_DIR]);
+    return false;
+  };
+  const r = await setup(() => {}, { resumeRef: 'abc', env: { CLAUDE_CONFIG_DIR: '/cfg' } }, { hasTranscript });
+  assert.deepEqual(seen, [['abc', '/cfg']]);
+  assert.equal(r.fq.options.resume, undefined);
+  assert.equal(r.fq.options.sessionId, 'abc');
+  assert.equal(r.session.agentSessionRef(), 'abc');
+
+  const f = await setup(() => {}, { resumeRef: 'abc', fork: true }, { hasTranscript });
+  assert.equal(f.fq.options.resume, undefined);
+  assert.equal(f.fq.options.forkSession, undefined);
+  assert.notEqual(f.session.agentSessionRef(), 'abc');
+
+  // Unknown (or a container launch, which isn't checked): resume as asked.
+  const u = await setup(() => {}, { resumeRef: 'abc' }, { hasTranscript: async () => undefined });
+  assert.equal(u.fq.options.resume, 'abc');
+  assert.equal(u.fq.options.sessionId, undefined);
 });
 
 test('a text turn maps to exact normalized events', async () => {
@@ -402,6 +425,40 @@ test('steer: folded into the running turn, or completed by the follow-up SDK tur
   }
 });
 
+test('steer receipts: delivered when the command starts, or at the latest with the result that lists it', async () => {
+  // command_lifecycle 'started': the model picked the steer up at a tool boundary
+  {
+    const { session, c, fq } = await setup(() => {});
+    await session.send('t', [{ type: 'text', text: 'long task' }]);
+    await waitFor(() => fq.received.length === 1);
+    await session.steer([{ type: 'text', text: 'also this' }], 'st_1');
+    await waitFor(() => fq.received.length === 2);
+    const uuid = fq.received[1]!.uuid!;
+    fq.emit({ type: 'command_lifecycle', command_uuid: uuid, state: 'queued', uuid: 'x1', session_id: 'sess' } as never);
+    await tick();
+    assert.equal(c.of('turn.steer.delivered').length, 0, 'queued is not delivered');
+    fq.emit({ type: 'command_lifecycle', command_uuid: uuid, state: 'started', uuid: 'x2', session_id: 'sess' } as never);
+    await waitFor(() => c.of('turn.steer.delivered').length === 1);
+    assert.deepEqual(c.of('turn.steer.delivered'), [{ steerId: 'st_1' }]);
+    fq.emit(result([fq.received[0]!.uuid!, uuid], 0.01));
+    await waitFor(() => c.of('turn.completed').length === 1);
+    assert.equal(c.of('turn.steer.delivered').length, 1, 'reported once');
+    await session.stop();
+  }
+  // no lifecycle frames (older CLI): the result listing the steer's uuid delivers it
+  {
+    const { session, c, fq } = await setup(() => {});
+    await session.send('t', [{ type: 'text', text: 'long task' }]);
+    await waitFor(() => fq.received.length === 1);
+    await session.steer([{ type: 'text', text: 'also this' }], 'st_2');
+    await waitFor(() => fq.received.length === 2);
+    fq.emit(result([fq.received[0]!.uuid!, fq.received[1]!.uuid!], 0.01));
+    await waitFor(() => c.of('turn.completed').length === 1);
+    assert.deepEqual(c.of('turn.steer.delivered'), [{ steerId: 'st_2' }]);
+    await session.stop();
+  }
+});
+
 test('result errors map to stop reasons', async () => {
   const cases: [object, string, string | undefined][] = [
     [{ subtype: 'error_max_turns', is_error: true, errors: [] }, 'max_turns', 'error_max_turns'],
@@ -474,6 +531,24 @@ test('set(): model, permission mode and effort go through the SDK controls', asy
   await session.stop();
 });
 
+test('the Stop hook reports the applied effort; configured hooks are kept', async () => {
+  const mine = async () => ({});
+  const { session, c, fq } = await setup(() => {}, {}, { sdkOptions: { hooks: { Stop: [{ hooks: [mine] }], PreToolUse: [{ hooks: [mine] }] } } });
+  const hooks = fq.options.hooks!;
+  assert.equal(hooks.PreToolUse?.[0]?.hooks[0], mine);
+  assert.equal(hooks.Stop?.length, 2);
+  assert.equal(hooks.Stop?.[1]?.hooks[0], mine);
+  const stop = hooks.Stop![0]!.hooks[0]!;
+  const opts = { signal: new AbortController().signal };
+  const input = (extra: object) => ({ hook_event_name: 'Stop', session_id: 'x', transcript_path: '', cwd: '/tmp/ws', stop_hook_active: false, ...extra }) as never;
+  await stop(input({ effort: { level: 'xhigh' } }), undefined, opts);
+  await stop(input({ effort: { level: 'xhigh' } }), undefined, opts);
+  await stop(input({ agent_id: 'sub', effort: { level: 'low' } }), undefined, opts);
+  await stop(input({}), undefined, opts);
+  assert.deepEqual(c.of('session.info').filter((i) => 'effort' in i), [{ effort: 'xhigh' }]);
+  await session.stop();
+});
+
 test('init updates session.info only on change; status permission mode changes are reported', async () => {
   const { session, c } = await setup((fq, u) => {
     fq.emit(
@@ -489,6 +564,60 @@ test('init updates session.info only on change; status permission mode changes a
     { model: 'claude-haiku-5-5', permissionMode: 'default' },
     { permissionMode: 'plan' },
   ]);
+  await session.stop();
+});
+
+test('background_tasks_changed becomes background.updated: the whole set, ambient left out, repeats dropped', async () => {
+  const bg = (tasks: unknown[]) => ({ type: 'system', subtype: 'background_tasks_changed', tasks, uuid: 'x', session_id: 's' });
+  const ci = { task_id: 'b1', task_type: 'local_bash', description: 'Wait for CI' };
+  const watcher = { task_id: 'm1', task_type: 'monitor_mcp', description: 'Watch', ambient: true };
+  const { session, c } = await setup((fq, u) => {
+    fq.emit(bg([ci]), bg([ci, watcher]), result([u.uuid!], 0), bg([watcher]), bg([]));
+  });
+  await session.send('t', [{ type: 'text', text: 'x' }]);
+  await waitFor(() => c.of('background.updated').length === 2);
+  assert.deepEqual(c.of('background.updated'), [{ tasks: [{ id: 'b1', kind: 'shell', description: 'Wait for CI' }] }, { tasks: [] }]);
+  await session.stop();
+});
+
+test('a turn Claude starts on its own (after a background task) is opened and completed as an agent turn', async () => {
+  const { session, c, fq } = await setup((fq, u) => {
+    fq.emit(assistant('msg_1', { type: 'text', text: 'started it in the background' }), result([u.uuid!], 0.01));
+  });
+  await session.send('t_1', [{ type: 'text', text: 'run the checks' }]);
+  await waitFor(() => c.of('turn.completed').length === 1);
+
+  // A background subagent's output alone doesn't open a turn.
+  fq.emit(toolUse('msg_s', 'tu_s', 'Read', { file_path: '/a' }, 'tu_task'));
+  await tick();
+  assert.equal(c.of('turn.started').length, 0);
+
+  // The task finished; the CLI runs a turn of its own, with no send() from bizzi.
+  fq.emit(
+    { type: 'system', subtype: 'task_notification', task_id: 'b1', status: 'completed', uuid: 'n', session_id: 's' },
+    ...streamText('msg_2', 0, ['Checks passed']),
+    toolUse('msg_2', 'tu_1', 'Bash', { command: 'gh pr merge 1' }),
+  );
+  await waitFor(() => c.of('tool.started').some((t) => t.toolId === 'tu_1'));
+  const [started] = c.of('turn.started');
+  assert.ok(started && started.agent === true && started.turnId.startsWith('t_'));
+  assert.deepEqual(started.input, []);
+
+  // A send while it runs waits for it, then runs as its own turn.
+  await session.send('t_2', [{ type: 'text', text: 'next' }]);
+  assert.equal(fq.received.length, 1);
+  fq.emit(toolResult('tu_1', 'merged'), result(['notification-uuid'], 0.02));
+  // (The fake answers t_2 as soon as it receives it.)
+  await waitFor(() => c.of('turn.completed').length === 3);
+  assert.deepEqual(
+    c.of('turn.completed').map((t) => [t.turnId, t.stopReason]),
+    [
+      ['t_1', 'end_turn'],
+      [started.turnId, 'end_turn'],
+      ['t_2', 'end_turn'],
+    ],
+  );
+  assert.equal(c.of('turn.started').length, 1);
   await session.stop();
 });
 

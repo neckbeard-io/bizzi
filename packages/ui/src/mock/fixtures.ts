@@ -1,5 +1,5 @@
 import { NO_CAPABILITIES } from '@bizzi/protocol';
-import type { AccountUsage, AgentCapabilities, AgentListing, ContextUsage, MachineInfo, SessionInfo, WidgetValue, WorkspaceInfo } from '@bizzi/protocol';
+import type { AccountUsage, AgentCapabilities, AgentListing, ContextDetail, ContextUsage, MachineInfo, SessionInfo, SessionInjection, WidgetValue, WorkspaceInfo } from '@bizzi/protocol';
 
 export const MACHINE: MachineInfo = {
   id: 'm_laptop',
@@ -15,6 +15,8 @@ export const MACHINE: MachineInfo = {
   online: true,
   roles: ['node'],
   bizziVersion: '0.0.1-mock',
+  // Held awake on the power adapter while a turn runs (spec §8.1).
+  keepAwake: { supported: true, settings: { mode: 'turns', onBattery: false }, active: true, since: new Date(Date.now() - 4 * 60_000).toISOString(), turns: 1, background: 0, power: 'ac' },
 };
 
 /** server-a: offline in the demo (its data comes from the hub's replica). */
@@ -31,6 +33,8 @@ export const SERVER: MachineInfo = {
   online: false,
   roles: ['node'],
   bizziVersion: '0.0.1',
+  // No keep-awake backend on Linux yet: the setting shows as unavailable.
+  keepAwake: { supported: false, settings: { mode: 'turns', onBattery: false }, active: false, turns: 0, background: 0 },
 };
 
 /** mac-mini: an always-on second Mac (online), where Codex runs a version newer than bizzi tested. */
@@ -48,6 +52,13 @@ export const MINI: MachineInfo = {
   online: true,
   roles: ['node'],
   bizziVersion: '0.0.1-mock',
+  keepAwake: { supported: true, settings: { mode: 'turns_and_background', onBattery: true }, active: true, since: new Date(Date.now() - 25 * 60_000).toISOString(), turns: 0, background: 1, power: 'ac' },
+};
+
+/** What each demo machine is doing, for keep-awake in mock `machine.set` (mac-mini watches a CI run). */
+export const MOCK_KEEP_AWAKE_WORK: Record<string, { turns: number; background: number }> = {
+  m_laptop: { turns: 1, background: 0 },
+  m_mini: { turns: 0, background: 1 },
 };
 
 export const OTHER_MACHINES: MachineInfo[] = [SERVER, MINI];
@@ -76,6 +87,7 @@ const CLAUDE_CAPS: AgentCapabilities = {
   modes: ['structured', 'terminal'],
   streaming: 'token',
   steer: true,
+  steerReceipts: true,
   interrupt: true,
   fork: true,
   resume: true,
@@ -134,6 +146,33 @@ const OPENCODE_CAPS: AgentCapabilities = {
 };
 
 const TERMINAL_CAPS: AgentCapabilities = { ...NO_CAPABILITIES, modes: ['terminal'], interrupt: true, terminal: true };
+
+/** agy: structured over ACP (`agy acp`), terminal mode for its TUI. */
+const AGY_CAPS: AgentCapabilities = {
+  ...NO_CAPABILITIES,
+  modes: ['structured', 'terminal'],
+  streaming: 'token',
+  steer: true,
+  interrupt: true,
+  resume: true,
+  resumeAfterNodeRestart: true,
+  approvals: 'per-tool',
+  permissionModes: ['default', 'accept-edits', 'auto', 'plan'],
+  models: 'dynamic',
+  setModelMidSession: true,
+  effort: ['low', 'medium', 'high', 'xhigh'],
+  planMode: true,
+  todos: true,
+  slashCommands: true,
+  skills: true,
+  images: true,
+  mcpInjection: 'launch',
+  instructionInjection: 'system-append',
+  usage: 'tokens',
+  terminal: true,
+  questions: true,
+  context: true,
+};
 
 export const AGENTS: AgentListing[] = [
   {
@@ -234,7 +273,7 @@ export const CAPS_BY_AGENT: Record<string, AgentCapabilities> = {
   claude: CLAUDE_CAPS,
   codex: CODEX_CAPS,
   opencode: OPENCODE_CAPS,
-  agy: TERMINAL_CAPS,
+  agy: AGY_CAPS,
   shell: TERMINAL_CAPS,
 };
 
@@ -256,6 +295,52 @@ export const WORKSPACES: WorkspaceInfo[] = [
     projectId: 'p_acme',
     createdAt: iso(-40),
   },
+  // Worktrees of the OAuth lead's helpers (they show as branch chips on the helpers' rows, not as nodes), one
+  // you started a session in yourself, and a leftover nothing uses.
+  {
+    id: 'w_acme_awake',
+    machineId: MACHINE.id,
+    name: 'acme-shop · feat/keep-awake',
+    path: '/Users/dev/src/acme-shop.worktrees/feat-keep-awake',
+    kind: 'worktree',
+    parentWorkspaceId: 'w_acme',
+    branch: 'feat/keep-awake',
+    projectId: 'p_acme',
+    createdAt: iso(-35),
+  },
+  {
+    id: 'w_acme_tools',
+    machineId: MACHINE.id,
+    name: 'acme-shop · feat/session-tools',
+    path: '/Users/dev/src/acme-shop.worktrees/feat-session-tools',
+    kind: 'worktree',
+    parentWorkspaceId: 'w_acme',
+    branch: 'feat/session-tools',
+    projectId: 'p_acme',
+    createdAt: iso(-34),
+  },
+  {
+    id: 'w_acme_cart',
+    machineId: MACHINE.id,
+    name: 'acme-shop · feat/cart-redesign',
+    path: '/Users/dev/src/acme-shop.worktrees/feat-cart-redesign',
+    kind: 'worktree',
+    parentWorkspaceId: 'w_acme',
+    branch: 'feat/cart-redesign',
+    projectId: 'p_acme',
+    createdAt: iso(-60 * 6),
+  },
+  {
+    id: 'w_acme_spike',
+    machineId: MACHINE.id,
+    name: 'acme-shop · spike/old-cache',
+    path: '/Users/dev/src/acme-shop.worktrees/spike-old-cache',
+    kind: 'worktree',
+    parentWorkspaceId: 'w_acme',
+    branch: 'spike/old-cache',
+    projectId: 'p_acme',
+    createdAt: iso(-60 * 24 * 3),
+  },
   { id: 'w_ext', machineId: MINI.id, name: 'extensions', path: '/Users/dev/src/extensions', kind: 'git', createdAt: iso(-60 * 24 * 12) },
 ];
 
@@ -271,6 +356,10 @@ export const GIT_STATUS: Record<string, { branch: string; ahead: number; behind:
     ],
   },
   w_acme_oauth: { branch: 'feat/oauth', ahead: 3, behind: 1, files: [{ path: 'src/auth/oauth.ts', status: 'A ' }] },
+  w_acme_awake: { branch: 'feat/keep-awake', ahead: 1, behind: 0, files: [{ path: 'src/power/caffeinate.ts', status: 'A ' }] },
+  w_acme_tools: { branch: 'feat/session-tools', ahead: 2, behind: 0, files: [] },
+  w_acme_cart: { branch: 'feat/cart-redesign', ahead: 4, behind: 0, files: [] },
+  w_acme_spike: { branch: 'spike/old-cache', ahead: 0, behind: 6, files: [] },
   w_infra: { branch: 'main', ahead: 0, behind: 0, files: [] },
   w_ext: { branch: 'main', ahead: 0, behind: 2, files: [] },
 };
@@ -284,6 +373,11 @@ export const SESSIONS: SessionInfo[] = [
     mode: 'structured',
     status: 'idle',
     title: 'Fix flaky checkout test',
+    // Turn over, but a background command is still running: the sidebar shows it as active (turning dotted ring).
+    background: [
+      { id: 'bg_ci', kind: 'shell', description: 'Wait for PR checks to finish' },
+      { id: 'bg_logs', kind: 'shell', description: 'Tail the checkout test log' },
+    ],
     model: 'opus',
     permissionMode: 'default',
     effort: 'high',
@@ -336,6 +430,22 @@ export const SESSIONS: SessionInfo[] = [
     billing: 'plan',
     createdAt: iso(-12),
     updatedAt: iso(-3),
+    lastSeq: 0,
+  },
+  // Closed: left out of the sidebar, listed under "Ended (1)" on acme's page, and reopenable.
+  {
+    id: 's_old',
+    machineId: MACHINE.id,
+    workspaceId: 'w_acme',
+    agent: 'claude',
+    mode: 'structured',
+    status: 'ended',
+    title: 'Bump eslint to v10',
+    model: 'sonnet',
+    agentVersion: '2.4.0',
+    billing: 'plan',
+    createdAt: iso(-60 * 30),
+    updatedAt: iso(-60 * 28),
     lastSeq: 0,
   },
   {
@@ -419,6 +529,72 @@ export const SESSIONS: SessionInfo[] = [
     updatedAt: iso(-20),
     lastSeq: 0,
   },
+  // More of the lead's helpers in worktrees: one working with a helper of its own, one that has ended.
+  {
+    id: 's_helper_awake',
+    machineId: MACHINE.id,
+    workspaceId: 'w_acme_awake',
+    agent: 'claude',
+    mode: 'structured',
+    status: 'running',
+    title: 'Keep the Mac awake while agents work',
+    model: 'sonnet',
+    billing: 'plan',
+    spawnedBy: 's_lead',
+    scope: 'child',
+    depth: 1,
+    createdAt: iso(-28),
+    updatedAt: iso(-1),
+    lastSeq: 0,
+  },
+  {
+    id: 's_helper_awake_tests',
+    machineId: MACHINE.id,
+    workspaceId: 'w_acme_awake',
+    agent: 'codex',
+    mode: 'structured',
+    status: 'idle',
+    title: 'Write tests for the power assertion',
+    model: 'gpt-5.5-codex',
+    billing: 'plan',
+    spawnedBy: 's_helper_awake',
+    scope: 'child',
+    depth: 2,
+    createdAt: iso(-20),
+    updatedAt: iso(-6),
+    lastSeq: 0,
+  },
+  {
+    id: 's_helper_tools',
+    machineId: MACHINE.id,
+    workspaceId: 'w_acme_tools',
+    agent: 'opencode',
+    mode: 'structured',
+    status: 'ended',
+    title: 'Session history tools',
+    billing: 'budgetless',
+    spawnedBy: 's_lead',
+    scope: 'child',
+    depth: 1,
+    createdAt: iso(-27),
+    updatedAt: iso(-15),
+    lastSeq: 0,
+  },
+  // Started by you in a worktree: listed under that worktree.
+  {
+    id: 's_cart',
+    machineId: MACHINE.id,
+    workspaceId: 'w_acme_cart',
+    agent: 'claude',
+    mode: 'structured',
+    status: 'idle',
+    title: 'Redesign the cart drawer',
+    model: 'opus',
+    billing: 'plan',
+    createdAt: iso(-60 * 6),
+    updatedAt: iso(-60 * 4),
+    lastSeq: 0,
+  },
   {
     id: 's_ext',
     machineId: MINI.id,
@@ -459,6 +635,78 @@ export const DEMO_CONTEXT: ContextUsage = {
   ],
 };
 
+/** `session.context` in the mock: DEMO_CONTEXT with each row's details, as Claude reports them. */
+export const DEMO_CONTEXT_DETAILED: ContextUsage = {
+  ...DEMO_CONTEXT,
+  categories: DEMO_CONTEXT.categories!.map((c) => {
+    const details: Record<string, ContextDetail[]> = {
+      tools: [
+        { label: 'Bash', tokens: 4_100 },
+        { label: 'Agent', tokens: 3_200 },
+        { label: 'Edit', tokens: 1_900 },
+        { label: 'Read', tokens: 1_700 },
+      ],
+      mcp: [
+        { label: 'claude_ai_Gmail', tokens: 12_400, note: '28 tools' },
+        { label: 'playwright', tokens: 8_100, note: '25 tools' },
+        { label: 'mcp-arr', tokens: 5_800, note: '61 tools' },
+      ],
+      bizzi: [
+        { label: 'Added to the system prompt', tokens: 1_500, note: 'estimated' },
+        { label: 'bizzi-memory', tokens: 1_600, note: 'server instructions' },
+        { label: 'bizzi-agents', tokens: 1_200, note: 'server instructions' },
+      ],
+      memory: [
+        { label: '~/repo/app/AGENTS.md', tokens: 1_700, note: 'Project' },
+        { label: '~/.claude/CLAUDE.md', tokens: 700, note: 'User' },
+      ],
+    };
+    return details[c.id] ? { ...c, details: details[c.id] } : c;
+  }),
+};
+
+/** What bizzi added at the last start, for the mock's `session.context`. */
+export const DEMO_INJECTION: SessionInjection = {
+  at: new Date(Date.now() - 40 * 60_000).toISOString(),
+  parts: [
+    { kind: 'prompt', label: 'Machine card', tokens: 60 },
+    {
+      kind: 'prompt',
+      label: 'Rules (2)',
+      tokens: 310,
+      items: [
+        { label: 'Use pnpm, never npm', tokens: 40, id: 'k_rule1' },
+        { label: 'Every change goes through a PR against dev', tokens: 190, id: 'k_rule2' },
+      ],
+    },
+    {
+      kind: 'prompt',
+      label: 'Memory digest (3)',
+      tokens: 420,
+      items: [
+        { label: 'Staging DB is on server-a:5433', tokens: 90, id: 'k_mem1' },
+        { label: 'Flaky e2e test on macOS runners', tokens: 140, id: 'k_mem2' },
+        { label: 'Release checklist', tokens: 150, id: 'k_mem3' },
+      ],
+      note: "4 more memories didn't fit (about 1200 tokens, 15 at most); agents find them with memory_search",
+    },
+    { kind: 'mcp-instructions', label: 'bizzi-memory server instructions', server: 'bizzi-memory', tokens: 700 },
+    {
+      kind: 'mcp-tools',
+      label: 'bizzi-memory tool definitions (13)',
+      server: 'bizzi-memory',
+      tokens: 5_500,
+      items: [
+        { label: 'memory_add', tokens: 990 },
+        { label: 'rule_add', tokens: 920 },
+        { label: 'knowledge_update', tokens: 680 },
+      ],
+    },
+    { kind: 'mcp-instructions', label: 'bizzi-agents server instructions', server: 'bizzi-agents', tokens: 640 },
+    { kind: 'mcp-tools', label: 'bizzi-agents tool definitions (12)', server: 'bizzi-agents', tokens: 4_300 },
+  ],
+};
+
 export const LEAD_CONTEXT: ContextUsage = {
   used: 48_000,
   window: 200_000,
@@ -477,7 +725,7 @@ export const LEAD_CONTEXT: ContextUsage = {
 const ago = (min: number): string => new Date(Date.now() - min * 60_000).toISOString();
 const ahead = (min: number): string => new Date(Date.now() + min * 60_000).toISOString();
 
-/** Per-login usage (usage.md §3): Claude Max at 62% of its 5-hour window, Codex Pro at 85%, a metered API key. */
+/** Per-login usage (usage.md §3): Claude Max at 62% of its 5-hour window, Codex Pro at 85%, agy's two pools, a metered API key. */
 export function mockAccounts(): AccountUsage[] {
   return [
     {
@@ -506,6 +754,21 @@ export function mockAccounts(): AccountUsage[] {
       ],
       status: 'warning',
       observedAt: ago(3),
+    },
+    {
+      agent: 'agy',
+      accountId: 'dev@example.com',
+      label: 'agy · google · dev@example.com',
+      billing: 'plan',
+      machines: [MACHINE.id],
+      windows: [
+        { id: 'gemini-weekly', label: 'Gemini · weekly', usedPercent: 17, resetsAt: ahead(60 * 24 * 6 + 1260), windowMins: 10080, group: 'Gemini' },
+        { id: 'gemini-5h', label: 'Gemini · 5h', usedPercent: 70, resetsAt: ahead(139), windowMins: 300, group: 'Gemini' },
+        { id: '3p-weekly', label: 'Claude/GPT · weekly', usedPercent: 50, resetsAt: ahead(60 * 24 * 6 + 1300), windowMins: 10080, group: 'Claude/GPT' },
+        { id: '3p-5h', label: 'Claude/GPT · 5h', usedPercent: 100, resetsAt: ahead(191), windowMins: 300, group: 'Claude/GPT' },
+      ],
+      status: 'warning',
+      observedAt: ago(2),
     },
     {
       agent: 'opencode',
