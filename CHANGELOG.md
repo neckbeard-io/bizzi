@@ -6,6 +6,8 @@ Entries are added with the change, not reconstructed at release time; the rules 
 
 ## Unreleased
 
+## v0.2.0 — 2026-12-05
+
 ### Added
 - Every release now includes the Android phone app as an APK (`bizzi-<version>-android-universal.apk`). Open it on the phone to install; later APKs install over it and keep the phone paired.
 - See exactly what fills a session's context: click its context bar, then open any row to see what it's made of: each memory file (CLAUDE.md, AGENTS.md…), each MCP server's tools and instructions, each built-in tool and skill (Claude). **What bizzi added** lists everything bizzi put into the session when the agent started, with sizes: the note about the machine, each rule, each memory in the digest and how many didn't fit, and the bizzi-memory and bizzi-agents tools.
