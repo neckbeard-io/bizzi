@@ -1,10 +1,10 @@
 // Sandboxed preload: exposes exactly `window.bizzi = { connection, getConnection, onConnection,
-// coreStarting, platform, versions, accentColor, titleBar, setChrome, updates, hubs }`, applies menu
+// coreStarting, platform, versions, accentColor, titleBar, isFullScreen, log, setChrome, updates, hubs }`, applies menu
 // navigation (a hash route) to the page's location and passes menu commands on as `bizzi:command` window events.
 // Nothing else from Electron or Node reaches the page.
 
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_CONNECTION, IPC_FULLSCREEN, IPC_HUB_ALLOW, IPC_HUB_FORGET, IPC_NAVIGATE, isConnection, isMenuCommand, isMenuRoute, type BizziConnection, type Bootstrap, type HubAllowResult } from '../shared/ipc.ts';
+import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_CONNECTION, IPC_FULLSCREEN, IPC_HUB_ALLOW, IPC_HUB_FORGET, IPC_LOG, IPC_NAVIGATE, isConnection, isMenuCommand, isMenuRoute, type BizziConnection, type Bootstrap, type HubAllowResult } from '../shared/ipc.ts';
 import { IPC_UPDATE_ACTION, IPC_UPDATE_STATE, type UpdateAction, type UpdateState } from '../shared/update.ts';
 
 const boot = (ipcRenderer.sendSync(IPC_BOOTSTRAP) as Bootstrap | null) ?? { connection: null, appVersion: '0.0.0' };
@@ -30,6 +30,8 @@ contextBridge.exposeInMainWorld('bizzi', {
       ? { style: boot.titleBar.style, height: boot.titleBar.height, ...(boot.titleBar.leading ? { leading: boot.titleBar.leading } : {}) }
       : undefined,
   isFullScreen: (): boolean => fullScreen,
+  // A log line for core.log (proc "ui"); main validates and rate-limits it.
+  log: (level: unknown, msg: unknown, fields?: unknown): void => ipcRenderer.send(IPC_LOG, { level, msg, fields }),
   // Only the color fields go over IPC; main validates them again.
   setChrome: (c: { background?: unknown; card?: unknown; sidebar?: unknown; foreground?: unknown; dark?: unknown }) =>
     ipcRenderer.send(IPC_CHROME, { background: c?.background, card: c?.card, sidebar: c?.sidebar, foreground: c?.foreground, dark: c?.dark }),

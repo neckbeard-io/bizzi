@@ -24,7 +24,7 @@ import { ensureCoreCopy, pruneCoreCopies, readCoreId } from '../core/copy.ts';
 import { CoreManager, type CoreStatus } from '../core/manager.ts';
 import { coreNodeArgs, resolveCoreEntry, resolveCoreRuntime, resolveDataDir, testBuildFor } from '../core/runtime.ts';
 import { DEFAULT_CHROME, overlayFor, parseChrome, titleBarFor, windowChromeOptions, type ChromeColors } from '../shared/chrome.ts';
-import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_CONNECTION, IPC_FULLSCREEN, IPC_HUB_ALLOW, IPC_HUB_FORGET, IPC_NAVIGATE, connectionChanged, isMenuCommand, isMenuRoute, type BizziConnection, type Bootstrap, type MenuCommand } from '../shared/ipc.ts';
+import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_CONNECTION, IPC_FULLSCREEN, IPC_HUB_ALLOW, IPC_HUB_FORGET, IPC_LOG, IPC_NAVIGATE, connectionChanged, isMenuCommand, isMenuRoute, parseUiLog, uiLogLimiter, type BizziConnection, type Bootstrap, type MenuCommand } from '../shared/ipc.ts';
 import { initialBounds, parseWindowState, type WindowState } from '../shared/window-state.ts';
 import { IPC_UPDATE_ACTION, IPC_UPDATE_STATE, parseUpdateAction } from '../shared/update.ts';
 import { filePrefs, UpdateController } from '../update/controller.ts';
@@ -247,6 +247,18 @@ async function onReady(): Promise<void> {
     if (win === null || e.sender !== win.webContents || originOf(e.senderFrame?.url ?? '') !== uiOrigin) return;
     const c = parseChrome(raw);
     if (c) applyChrome(c);
+  });
+  // The page's own log lines (connection, sessions shown in the sidebar), into core.log as proc "ui".
+  const uiLog = log.child({ proc: 'ui' });
+  const uiLimit = uiLogLimiter();
+  ipcMain.on(IPC_LOG, (e, raw: unknown) => {
+    if (!trustedSender(e)) return;
+    const entry = parseUiLog(raw);
+    if (!entry) return;
+    const verdict = uiLimit();
+    if (typeof verdict === 'object') uiLog.log('warn', 'ui log lines dropped', verdict);
+    if (verdict === 'drop') return;
+    uiLog.log(entry.level, entry.msg, entry.fields);
   });
   ipcMain.on(IPC_BOOTSTRAP, (e) => {
     const trusted = win !== null && e.sender === win.webContents && originOf(e.senderFrame?.url ?? '') === uiOrigin;

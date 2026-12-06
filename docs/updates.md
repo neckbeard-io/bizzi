@@ -140,3 +140,13 @@ A turn can end with work still running in the background (Claude's `run_in_backg
 4. **OpenCode database:** an old service (2.0.25) and a new CLI (2.2.6) share `~/.local/share/opencode`. If the new version migrates the schema, the old process may fail or write the old shape, which is a reason to restart stale servers promptly. Check whether v2 guards against this.
 5. **OpenCode `/upgrade`:** does any version restart the background service itself?
 6. **agy:** does it have a resume flag? Yes: `--conversation <id>` (`-r`) in the TUI and `session/resume` over ACP (checked on 1.5.20).
+
+## 10. Reading back what a restart did
+
+The desktop app's `~/.bizzi/logs/core.log` interleaves three writers, one JSON line each: the core (no `proc`), the desktop shell (`proc: "desktop"`: starting, quitting, core supervision) and the window (`proc: "ui"`, through the preload's `log` bridge, rate limited). Around a restart, these say what happened to sessions and what the window showed:
+
+- core, `component: "sessions"`: `sessions loaded` (total, open, resuming) at start; `session status` for every status change, with `from`, `to`, the event that caused it (`via`) and its `reason`; `session created`, `session removed`.
+- hub: `client connected` / `client disconnected` per window, beside `machine online` / `machine offline` and `node synced`.
+- window, `component: "client"`: `connection` on every state change (`connecting`, `open`, `reconnecting`, `closed`), `server moved; reconnecting there` when it follows a restarted core.
+- window, `component: "store"`: `showing cached state until the server answers` (what it drew from its cache), `sessions listed` per list it loads, with the sessions it dropped.
+- window, `component: "sidebar"`: `sidebar sessions` (open sessions per workspace) when it starts, then `sidebar session shown` / `hidden` / `status` / `gone` for each session that changes in the sidebar, with the list's and the timeline's status when they disagree, or one `sidebar sessions changed` summary when many change at once. Each line carries the connection state, so a list that flickered during a reconnect shows as such.

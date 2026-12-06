@@ -7,6 +7,7 @@ export * from './identity.ts';
 export * from './native.ts';
 export * from './pipelines.ts';
 export * from './scheduler.ts';
+export * from './sessionLog.ts';
 export * from './sidebar.ts';
 export * from './store.ts';
 export * from './terminal.ts';

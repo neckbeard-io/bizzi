@@ -473,6 +473,12 @@ export class BizziStore {
     this.preferredMachineId ??= snap.selectedMachineId ?? null;
     const s = this.state;
     this.cached = { machines: s.machines, agents: s.agents, workspaces: s.workspaces, sessions: s.sessions, selected: s.selectedMachineId };
+    const sessions = Object.values(s.sessions);
+    this.logger.log('info', 'showing cached state until the server answers', {
+      machines: Object.keys(machines).length,
+      sessions: sessions.length,
+      open: sessions.filter((x) => x.status !== 'ended').length,
+    });
   }
 
   private scheduleCache(): void {
@@ -996,6 +1002,14 @@ export class BizziStore {
     const listed = sessions.filter((s) => s.purpose !== 'login');
     for (const s of listed) rec[s.id] = keepSeen(this.state.sessions[s.id], s);
     const logins = sessions.filter((s) => s.purpose === 'login');
+    const dropped = Object.keys(this.state.sessions).filter((id) => !(id in rec));
+    this.logger.log('info', 'sessions listed', {
+      ...(t.machineId ? { machineId: t.machineId } : {}),
+      ...(opts.workspaceId ? { workspaceId: opts.workspaceId } : {}),
+      listed: listed.length,
+      open: listed.filter((s) => s.status !== 'ended').length,
+      ...(dropped.length ? { dropped: dropped.length, droppedIds: dropped.slice(0, 10) } : {}),
+    });
     this.patch(logins.length > 0 ? { sessions: rec, loginSessions: { ...this.state.loginSessions, ...Object.fromEntries(logins.map((s) => [s.id, s])) } } : { sessions: rec });
     for (const s of listed) this.maybeWatch(s);
   }
