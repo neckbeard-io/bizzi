@@ -1,5 +1,16 @@
 apply plugin: 'com.android.application'
 
+// Release signing. CI recreates the gitignored key.properties + bizzi-test.jks from repo secrets so
+// every published APK carries the same "bizzi test builds" certificate and installs over the last one.
+// Without them, release builds fall back to the debug keystore, which is generated per machine: such
+// APKs work but can't upgrade a published one in place.
+def keystorePropertiesFile = rootProject.file('key.properties')
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+def hasReleaseKeystore = keystorePropertiesFile.exists()
+
 android {
     namespace = "dev.bizzi.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +18,9 @@ android {
         applicationId "dev.bizzi.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        // Stamped by the release workflow (-PbizziVersionCode=<commit count> -PbizziVersionName=<release>).
+        versionCode((project.findProperty('bizziVersionCode') ?: '1') as Integer)
+        versionName((project.findProperty('bizziVersionName') ?: '0.0.0-local') as String)
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,8 +28,19 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            release {
+                keyAlias keystoreProperties['keyAlias']
+                keyPassword keystoreProperties['keyPassword']
+                storeFile rootProject.file(keystoreProperties['storeFile'])
+                storePassword keystoreProperties['storePassword']
+            }
+        }
+    }
     buildTypes {
         release {
+            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
