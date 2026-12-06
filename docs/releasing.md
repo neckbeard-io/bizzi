@@ -31,9 +31,9 @@ Pushes that only touch Markdown, `docs/`, `.github/`, `LICENSE` or `NOTICE` publ
 release for them would offer every installed copy an identical build. Runs on the same branch
 cancel each other, so when PRs merge in quick succession only the newest tip is built.
 
-Jobs: **setup** (`scripts/release/resolve.ts`) → **desktop** (five runners) → **docker** (multi-arch
-images on GHCR) → **release** (notes, `SHA256SUMS.txt`, the GitHub Release). Nothing is published
-unless every desktop build succeeded.
+Jobs: **setup** (`scripts/release/resolve.ts`) → **desktop** (five runners) and **android** (the
+phone app's APK) → **docker** (multi-arch images on GHCR) → **release** (notes, `SHA256SUMS.txt`,
+the GitHub Release). Nothing is published unless every desktop build and the APK succeeded.
 
 ### Artifacts
 
@@ -46,6 +46,7 @@ Each desktop runner runs `scripts/release/build-desktop.ts`, which writes into `
 | `ubuntu-24.04` | `bizzi-<v>-linux-x86_64.AppImage`, `bizzi-<v>-linux-amd64.deb` |
 | `ubuntu-24.04-arm` | `bizzi-<v>-linux-arm64.AppImage`, `bizzi-<v>-linux-arm64.deb` |
 | `windows-latest` | `bizzi-<v>-windows-x64-setup.exe` |
+| `ubuntu-latest` (android) | `bizzi-<v>-android-universal.apk` |
 
 The `.zip` is what installed Macs update from; the `.dmg` is for people. The updater finds assets by
 these suffixes (`assetSuffix` in `apps/desktop/src/update/github.ts`). Rename one and copies already
@@ -208,3 +209,14 @@ expected; don't debug it as breakage.
 - **Windows:** unsigned; SmartScreen warns (*More info* → *Run anyway*). Experimental: the core has
   had little testing on Windows.
 - **Linux:** the AppImage needs `chmod +x`; the `.deb` installs with `sudo apt install ./file.deb`.
+- **Android:** the APK is signed with a self-made key, "bizzi test builds" (alias `bizzi-test`), so
+  each release installs over the previous one; Android refuses an update signed with any other key,
+  and the only way past that is uninstalling (which drops the pairing). The release job recreates
+  `apps/mobile/android/bizzi-test.jks` and `key.properties` (both gitignored) from the
+  `BIZZI_ANDROID_KEYSTORE_BASE64` / `BIZZI_ANDROID_KEYSTORE_PASSWORD` secrets, checks the
+  certificate with `apksigner`, and refuses to publish without them; a PR build check without them
+  is debug-signed. With those two files in place, a local `./gradlew assembleRelease` signs the same
+  way; without them Gradle uses the per-machine debug key. Don't lose or replace the key: a new one
+  means every phone uninstalls and pairs again. `versionCode` is the commit count and `versionName`
+  the release version (`-PbizziVersionCode` / `-PbizziVersionName`). Phones don't update
+  themselves: install a newer APK over the old one.

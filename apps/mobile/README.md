@@ -95,8 +95,18 @@ npm run run:android -w @bizzi/mobile     # cap run android: emulator or USB devi
 npm run open:android -w @bizzi/mobile    # Android Studio
 ```
 
-Release: `cd android && ./gradlew bundleRelease` with your own keystore configured in
-`android/app/build.gradle` (`signingConfigs`). Keystores are never committed.
+Every GitHub release includes `bizzi-<version>-android-universal.apk`, built by the `android` job
+in `.github/workflows/release.yml`. A local release build:
+
+```sh
+cd android && ./gradlew assembleRelease -PbizziVersionName=0.1.2-local -PbizziVersionCode=1
+# → android/app/build/outputs/apk/release/app-release.apk
+```
+
+It's signed with the release key when `android/key.properties` and `android/bizzi-test.jks` exist
+(gitignored, never committed), and with your machine's debug key otherwise. A debug-signed APK
+can't install over a published one. Signing details are in
+[docs/releasing.md](../../docs/releasing.md#signing-and-what-installers-have-to-do-about-it).
 
 ### What was built on the authoring machine (macOS, Xcode 26.3, no simulator runtime, no Android SDK/JDK)
 

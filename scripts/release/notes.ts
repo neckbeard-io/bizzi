@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { addedBullets, commitNotes, devNotes, previousTag, unreleasedSections, versionSection } from './changelog.ts';
 
 export const FOOTER =
-  '\n\n---\n\nDownloads for macOS, Linux and Windows are below. Installed copies update themselves; first-time installs: see the [README](https://github.com/neckbeard-io/bizzi#install).\n';
+  '\n\n---\n\nDownloads for macOS, Linux, Windows and Android are below. Installed copies update themselves; first-time installs: see the [README](https://github.com/neckbeard-io/bizzi#install).\n';
 
 function git(...args: string[]): string {
   return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });

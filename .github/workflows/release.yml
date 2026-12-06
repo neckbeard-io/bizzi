@@ -1,6 +1,7 @@
 name: Release
 
-# Builds the desktop app (macOS, Linux, Windows) and the Docker images, and publishes a GitHub Release.
+# Builds the desktop app (macOS, Linux, Windows), the Android app (.apk) and the Docker images, and
+# publishes a GitHub Release.
 #
 #   push to dev       → vX.Y.Z-dev.N pre-release (Dev update channel), notes = changelog lines since the last tag
 #   push to main      → vX.Y.Z from the closed "## vX.Y.Z" in CHANGELOG.md (Stable channel)
@@ -26,6 +27,7 @@ on:
       - '.github/workflows/release.yml'
       - 'scripts/release/**'
       - 'apps/desktop/**'
+      - 'apps/mobile/**'
       - 'apps/cli/src/workspaces-hook.ts'
       - 'deploy/Dockerfile.*'
       - 'package-lock.json'
@@ -152,9 +154,106 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  android:
+    name: Android (.apk)
+    needs: setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # versionCode is the commit count
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # Capacitor 8 compiles Java 21. The runner image ships the Android SDK.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - run: npm ci --strict-allow-scripts
+
+      # UI build → www/ + native bridge → copy into the Android project (not iOS: no Xcode here).
+      - name: Stage the web app
+        working-directory: apps/mobile
+        run: |
+          npm run build:ui
+          npm run stage
+          npx cap sync android
+
+      # Recreate the gitignored signing material from secrets, so every APK carries the same
+      # "bizzi test builds" certificate and installs over the previous one. Without it Gradle falls
+      # back to the per-machine debug key: fine for a PR build check, never for a published release.
+      - name: Restore the signing key
+        id: keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.BIZZI_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.BIZZI_ANDROID_KEYSTORE_PASSWORD }}
+          PUBLISH: ${{ needs.setup.outputs.publish }}
+        working-directory: apps/mobile/android
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            if [ "$PUBLISH" = "true" ]; then
+              echo "::error::BIZZI_ANDROID_KEYSTORE_BASE64 / BIZZI_ANDROID_KEYSTORE_PASSWORD are not set; refusing to publish a debug-signed APK."
+              exit 1
+            fi
+            echo "::warning::No signing secrets; this build-only APK is debug-signed."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > bizzi-test.jks
+          cat > key.properties <<EOF
+          storePassword=${KEYSTORE_PASSWORD}
+          keyPassword=${KEYSTORE_PASSWORD}
+          keyAlias=bizzi-test
+          storeFile=bizzi-test.jks
+          EOF
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      # One universal APK: a phone can sideload it without knowing its ABI (an .aab can't be sideloaded).
+      - name: Build the APK
+        working-directory: apps/mobile/android
+        run: |
+          ./gradlew assembleRelease --console=plain \
+            -PbizziVersionName=${{ needs.setup.outputs.version }} \
+            -PbizziVersionCode=$(git rev-list --count HEAD)
+
+      # Fail loudly rather than ship an APK that can't update the installed one.
+      - name: Check the signing certificate
+        if: steps.keystore.outputs.signed == 'true'
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          DN=$("$BT/apksigner" verify --print-certs apps/mobile/android/app/build/outputs/apk/release/app-release.apk | grep -m1 'certificate DN')
+          echo "$DN"
+          echo "$DN" | grep -q 'CN=bizzi test builds' || { echo "::error::The APK isn't signed with the bizzi test key."; exit 1; }
+
+      - name: Stage the APK
+        run: |
+          mkdir -p dist
+          cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk \
+            "dist/bizzi-${{ needs.setup.outputs.version }}-android-universal.apk"
+
+      - name: Remove the signing key
+        if: always()
+        working-directory: apps/mobile/android
+        run: rm -f bizzi-test.jks key.properties
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
   docker:
     name: Docker images
-    needs: [setup, desktop]
+    needs: [setup, desktop, android]
     if: needs.setup.outputs.publish == 'true' && (github.event_name != 'workflow_dispatch' || inputs.docker)
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -217,11 +316,12 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [setup, desktop, docker]
+    needs: [setup, desktop, android, docker]
     # always(): a skipped docker job (dispatch without images) doesn't block; a failure does.
     if: |
       always() && needs.setup.outputs.publish == 'true'
       && needs.desktop.result == 'success'
+      && needs.android.result == 'success'
       && (needs.docker.result == 'success' || needs.docker.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
@@ -239,6 +339,11 @@ jobs:
           path: dist
           pattern: desktop-*
           merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          name: android-apk
 
       - name: Checksums
         run: |

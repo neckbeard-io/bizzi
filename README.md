@@ -50,6 +50,7 @@ releases are `vX.Y.Z`; `vX.Y.Z-dev.N` pre-releases come from the `dev` branch.
 | macOS (Apple Silicon / Intel) | `bizzi-<version>-macos-<arm64\|x64>.dmg` |
 | Linux | `bizzi-<version>-linux-<arch>.AppImage` or `.deb` (`x86_64`/`amd64`, `arm64`) |
 | Windows | `bizzi-<version>-windows-x64-setup.exe` (experimental) |
+| Android phones | `bizzi-<version>-android-universal.apk` |
 | Remote machines (Docker) | `ghcr.io/neckbeard-io/bizzi-node`, `ghcr.io/neckbeard-io/bizzi-hub` |
 
 These builds aren't signed with a paid certificate, so a manual install meets each OS's warning:
@@ -57,6 +58,8 @@ These builds aren't signed with a paid certificate, so a manual install meets ea
 - **macOS `.dmg`:** after dragging bizzi to Applications, run
   `xattr -dr com.apple.quarantine /Applications/bizzi.app` once, or macOS reports it as damaged.
 - **Windows:** SmartScreen warns; choose *More info* → *Run anyway*.
+- **Android:** open the `.apk` on the phone and allow your browser or file manager to install apps
+  when asked. A newer APK installs over the old one and keeps the phone paired.
 - **Linux `.deb`:** `sudo apt install ./bizzi-….deb`. It updates by opening the new package in your
   software installer, so the AppImage (what the installer uses) is the smoother route.
 
