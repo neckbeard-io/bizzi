@@ -6,6 +6,8 @@ Entries are added with the change, not reconstructed at release time; the rules 
 
 ## Unreleased
 
+## v0.2.0 — 2026-12-05
+
 ### Added
 - See exactly what fills a session's context: click its context bar, then open any row to see what it's made of: each memory file (CLAUDE.md, AGENTS.md…), each MCP server's tools and instructions, each built-in tool and skill (Claude). **What bizzi added** lists everything bizzi put into the session when the agent started, with sizes: the note about the machine, each rule, each memory in the digest and how many didn't fit, and the bizzi-memory and bizzi-agents tools.
 - Switch off everything bizzi adds to agent sessions, on every machine or on one, in Settings › Knowledge. Sessions then start without your rules, the memory digest, the note about the machine or the bizzi memory and helper tools, which keeps their context lean. The every-machine switch also reaches machines that are offline when you flip it, once they're back, and ones you add later. Off on one machine also stops importing Claude memory there. Everything saved stays, and the Knowledge page says when it's off.
