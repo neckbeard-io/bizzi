@@ -108,6 +108,48 @@ merging use test builds and the headless smoke mode), and the `install:local` af
 becomes `fleet:publish` from a clean `origin/dev`. `install:local` stays for trying a shell change on
 this Mac and is never part of the everyday flow.
 
+### 3.3 Built (2026-12-07): the bundle builder, release layers, `fleet:publish`
+
+- **Builder**: `scripts/release/bundle.ts` (`npm run fleet:bundle -- --version <v>`) writes
+  `dist/fleet/<version>/manifest.json` (unsigned) and `dist/fleet/<version>/blobs/<sha256 hex>`. Layers:
+  `ui` (packages/ui/dist as `.tar.gz`), `src` (the core's git-tracked sources, the same file list
+  stage.ts copies, from `scripts/release/core-layout.ts`), `deps` per platform (`npm ci --omit=dev
+  --os --cpu [--libc=glibc] --ignore-scripts` in a scratch dir with only the package files, pruned as
+  stage.ts prunes: no `@bizzi` links, `.bin` or Claude Agent SDK binaries; paths under `node_modules/`
+  only, to extract over `src`), and `node` per platform. `src` doesn't carry the version: the applier
+  stamps `manifest.version` into `apps/cli/package.json`, so a version-only build reuses every layer.
+  The `src` + `deps` of a platform hold exactly the files of the desktop's staged core, and that tree
+  starts on its own.
+- **Node layers are the official nodejs.org archives, unchanged** (`node-v<v>-<os>-<arch>.tar.gz`,
+  `-win-<arch>.zip`), so their hash is the one in SHASUMS256.txt. A hub that lacks one fetches it from
+  nodejs.org (`nodeDistUrl` in `@bizzi/protocol`) and checks the hash; the applier takes `bin/node`
+  (or `node.exe`) out of it. Version: `FLEET_NODE_VERSION` in `scripts/release/core-layout.ts`.
+- **Determinism**: a small tar writer (`scripts/release/tar.ts`): sorted entries, fixed mtime,
+  uid/gid 0, modes 0644/0755, gzip with no time and a fixed OS byte. gzip's output changes between
+  Node releases (zlib updates; not between CPUs), and npm comes with Node too, so the builder
+  compresses and runs `npm ci` with the official build of `FLEET_NODE_VERSION` (downloaded once into
+  `.cache/node`), whatever Node the machine runs. Checked: a Mac on Node 26.0.0 and the Linux CI runner
+  produce identical hashes for every layer of the same commit. Bumping `FLEET_NODE_VERSION` changes
+  every layer once. `deps` is cached in `.cache/fleet` by platform + lockHash + that version, so it is
+  installed once per lockfile.
+- **Release assets** (`release.yml` job `fleet`, then `scripts/release/fleet-release.ts` in the release
+  job): `fleet-manifest.json` (with `layers.shell`: the macOS `.zip`, the AppImages, the Windows
+  installer and the APK, each with its existing asset name as `file`) and `fleet-<sha256 hex>` for `ui`,
+  `src` and every `deps`. All are in `SHA256SUMS.txt`. Existing asset names are unchanged.
+- **Sizes** (Dec 2026, Node 26.13.1): ui 1.7 MB, src 0.8 MB, deps 8.4 MB per macOS/Linux platform
+  and 10.5 MB per Windows one: about 57 MB more per release. The Node archives (35–60 MB each, about
+  307 MB for all six) are not uploaded.
+- **`npm run fleet:publish`** (`scripts/fleet-publish.ts`, flags `--dry-run`, `--platforms`, `--hub`,
+  `--data-dir`): checks the tree, builds `<next X.Y.Z>-fast.<short commit>` for the platforms
+  `machines.list` reports (`build.platform`; all when none does), signs with the machine's
+  `<data dir>/hub-credential.json` key (Ed25519 over `manifestSigningBytes`, `sig` base64url, `keyId` the
+  device id), calls `updates.publish`, PUTs each `missing` blob, then `updates.rollout` on `dev-fast`.
+  It connects to `/ws` with the token from the usual challenge exchange, which the hub accepts only
+  for a machine on its publishers list (§4, "Publishers"): an owner device adds it once with
+  `updates.publishers.set`. Otherwise fleet:publish says so, and it says "doesn't support fleet updates
+  yet" when `updates.*` or the blob route is missing. The hub reports Node archives as `missing` like
+  any layer, so the first fast build per Node release uploads them (35–60 MB each); later ones don't.
+
 ## 4. The hub as update server
 
 - **Store**: `<hub data>/updates/blobs/sha256-…` and `/updates/builds/<version>.json`, with a cap on

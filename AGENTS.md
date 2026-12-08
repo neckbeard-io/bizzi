@@ -28,7 +28,7 @@ apps/
   desktop/           @bizzi/desktop       Electron shell
   mobile/            @bizzi/mobile        Capacitor shell (phones, client only)
 deploy/                                   Dockerfiles, docker-compose.yml, proxy examples
-scripts/                                  dev-desktop, smoke tests (smoke:hub, smoke:v12, smoke:live), gen-schema, release/ (version, notes, desktop builds)
+scripts/                                  dev-desktop, smoke tests (smoke:hub, smoke:v12, smoke:live), gen-schema, fleet-publish, release/ (version, notes, desktop builds, fleet bundle)
 ```
 
 ## Conventions (Node packages)

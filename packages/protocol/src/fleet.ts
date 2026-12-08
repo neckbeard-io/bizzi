@@ -206,3 +206,23 @@ function canonicalJson(v: unknown): string {
     .map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`)
     .join(',')}}`;
 }
+
+/**
+ * Where the `node` layer comes from: `layers.core.node.dists` are the official nodejs.org archives,
+ * unchanged, so their hashes are the ones in nodejs.org's SHASUMS256.txt and a hub can fetch a missing
+ * one from there instead of having it uploaded.
+ */
+export const NODE_DIST_BASE_URL = 'https://nodejs.org/dist';
+
+/** The official archive for a platform (a `PlatformKey`): `node-v26.0.0-darwin-arm64.tar.gz`, `node-v26.0.0-win-x64.zip`. */
+export function nodeDistFile(version: string, platform: PlatformKey | (string & {})): string {
+  const v = version.startsWith('v') ? version : `v${version}`;
+  const [os, arch] = platform.split('-') as [string, string];
+  return os === 'win32' ? `node-${v}-win-${arch}.zip` : `node-${v}-${os}-${arch}.tar.gz`;
+}
+
+/** `https://nodejs.org/dist/v26.0.0/node-v26.0.0-linux-x64.tar.gz` */
+export function nodeDistUrl(version: string, platform: PlatformKey): string {
+  const v = version.startsWith('v') ? version : `v${version}`;
+  return `${NODE_DIST_BASE_URL}/${v}/${nodeDistFile(v, platform)}`;
+}

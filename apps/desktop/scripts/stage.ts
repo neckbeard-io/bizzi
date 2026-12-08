@@ -13,6 +13,8 @@
 // Node: the official nodejs.org build of the exact version running this script, checked against
 // SHASUMS256.txt and cached in .cache/node. The installed native addons then match its ABI.
 //
+// Which files make up the core is shared with the fleet bundle (scripts/release/core-layout.ts).
+//
 //   BIZZI_VERSION=<version>      the version the staged core reports (release builds)
 //   BIZZI_COMMIT=<sha>           the commit it is built from (default: GITHUB_SHA, else the checkout's HEAD)
 //   BIZZI_BUILD_SOURCE=<source>  ci | local | unknown (default: ci on GitHub Actions, else unknown)
@@ -27,7 +29,9 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { platformKey } from '@bizzi/protocol';
 import { BUILD_STAMP_FILE, hashTree, type BuildStamp } from '../../../packages/core/src/build.ts';
+import { coreInstallArgs, coreSourceFiles, fetchNodeDist, pruneCoreDeps } from '../../../scripts/release/core-layout.ts';
 import { CORE_ID_FILE } from '../src/core/copy.ts';
 
 const appDir = fileURLToPath(new URL('..', import.meta.url));
@@ -57,15 +61,7 @@ if (existsSync(join(uiDist, 'index.html'))) {
 
 // --- core sources ---------------------------------------------------------------------------
 const core = join(staging, 'core');
-const skip = (src: string) => !/[\\/](node_modules|test|dist|out|coverage)([\\/]|$)/.test(src.slice(repo.length));
-for (const f of ['package.json', 'package-lock.json', 'tsconfig.base.json', 'LICENSE', 'NOTICE']) {
-  if (existsSync(join(repo, f))) cpSync(join(repo, f), join(core, f));
-}
-for (const pkg of readdirSync(join(repo, 'packages'))) {
-  if (pkg === 'ui') continue;
-  cpSync(join(repo, 'packages', pkg), join(core, 'packages', pkg), { recursive: true, filter: skip });
-}
-cpSync(join(repo, 'apps', 'cli'), join(core, 'apps', 'cli'), { recursive: true, filter: skip });
+for (const f of coreSourceFiles(repo)) cpSync(join(repo, f), join(core, f));
 log('core: copied sources');
 // The core reports its CLI package's version (hello → serverVersion); releases stamp theirs in.
 if (env['BIZZI_VERSION']) {
@@ -121,13 +117,14 @@ if (env['BIZZI_STAGE_NODE_DIR']) {
 if (env['BIZZI_STAGE_INSTALL'] === '0') {
   log('core: dependencies not installed (BIZZI_STAGE_INSTALL=0)');
 } else {
-  log('core: npm ci --omit=dev --workspace @bizzi/cli');
-  execFileSync(isWin ? 'npm.cmd' : 'npm', ['ci', '--omit=dev', '--no-audit', '--no-fund', '--workspace', '@bizzi/cli'], {
+  log(`core: npm ${coreInstallArgs().join(' ')}`);
+  execFileSync(isWin ? 'npm.cmd' : 'npm', coreInstallArgs(), {
     cwd: core,
     stdio: 'inherit',
     shell: isWin, // npm.cmd is a batch file
   });
-  pruneCore();
+  pruneCoreDeps(core, { keepClaudeBinary: env['BIZZI_STAGE_CLAUDE_BINARY'] === '1', log: (m) => log(`core: ${m}`) });
+  log('core: dependencies installed');
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -141,55 +138,17 @@ function copyRuntime(dist: string): void {
 
 /** Downloads (once) and verifies the official Node build; returns its extracted directory. */
 async function officialNode(version: string, platform: NodeJS.Platform, arch: string): Promise<string> {
+  const key = platformKey(platform, arch);
+  if (!key) throw new Error(`stage: no official Node build for ${platform}-${arch}`);
   const os = platform === 'win32' ? 'win' : platform;
-  const base = `node-${version}-${os}-${arch}`;
-  const file = `${base}.${platform === 'win32' ? 'zip' : 'tar.gz'}`;
-  const dir = join(cacheDir, base);
+  const dir = join(cacheDir, `node-${version}-${os}-${arch}`);
   if (existsSync(join(dir, platform === 'win32' ? 'node.exe' : join('bin', 'node')))) return dir;
-
-  mkdirSync(cacheDir, { recursive: true });
-  const url = `https://nodejs.org/dist/${version}`;
-  const sums = await (await fetchOk(`${url}/SHASUMS256.txt`)).text();
-  const expected = sums.split('\n').find((l) => l.endsWith(`  ${file}`))?.split(' ')[0];
-  if (!expected) throw new Error(`stage: ${file} is not listed in ${url}/SHASUMS256.txt`);
-  const archive = Buffer.from(await (await fetchOk(`${url}/${file}`)).arrayBuffer());
-  const actual = createHash('sha256').update(archive).digest('hex');
-  if (actual !== expected) throw new Error(`stage: checksum mismatch for ${file}: ${actual} != ${expected}`);
-  const archivePath = join(cacheDir, file);
-  writeFileSync(archivePath, archive);
+  const dist = await fetchNodeDist({ version, platform: key, cacheDir });
   // bsdtar (macOS, Windows 10+) and GNU tar both read .tar.gz. On Windows use System32's bsdtar,
   // which reads .zip; Git for Windows puts a GNU tar earlier on PATH that doesn't.
   const tar = platform === 'win32' ? join(env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
-  execFileSync(tar, ['-xf', archivePath, '-C', cacheDir], { stdio: 'inherit' });
-  rmSync(archivePath);
+  execFileSync(tar, ['-xf', dist.path, '-C', cacheDir], { stdio: 'inherit' });
   return dir;
-}
-
-async function fetchOk(url: string): Promise<Response> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`stage: GET ${url}: HTTP ${res.status}`);
-  return res;
-}
-
-/**
- * Leaves no links in the staged tree. The workspace links in node_modules/@bizzi are replaced by
- * apps/cli/src/workspaces-hook.ts (installers copy links as real directories, and Node won't strip
- * types under node_modules), and .bin shims aren't needed.
- */
-function pruneCore(): void {
-  const modules = join(core, 'node_modules');
-  rmSync(join(modules, '@bizzi'), { recursive: true, force: true });
-  rmSync(join(modules, '.bin'), { recursive: true, force: true });
-  for (const pkg of readdirSync(join(core, 'packages'))) rmSync(join(core, 'packages', pkg, 'node_modules', '.bin'), { recursive: true, force: true });
-  if (env['BIZZI_STAGE_CLAUDE_BINARY'] !== '1') {
-    const scope = join(modules, '@anthropic-ai');
-    for (const name of existsSync(scope) ? readdirSync(scope) : []) {
-      if (!name.startsWith('claude-agent-sdk-')) continue;
-      rmSync(join(scope, name), { recursive: true, force: true });
-      log(`core: dropped @anthropic-ai/${name} (the installed claude runs instead)`);
-    }
-  }
-  log('core: dependencies installed');
 }
 
 // --- core id --------------------------------------------------------------------------------
