@@ -1,6 +1,7 @@
 # bizzi on Linux (topology.md §2.2). Copy .env.example to .env, then:
 #   docker compose up -d --build                    # hub + node
 #   docker compose --profile containers up -d       # + dind sidecar for container workspaces
+#   COMPOSE_PROFILES=updater in .env                # + bizzi-updater: image updates through the hub (README)
 # First run (pairing the browser, then the node): see README.md.
 # On agent-only machines drop the `hub` service and set BIZZI_HUB_URL=wss://<your hub>/ws/node.
 
@@ -28,6 +29,8 @@ services:
       PGID: ${PGID:-1000}
       TZ: ${TZ:-UTC}
       BIZZI_SUPERVISOR: ${BIZZI_SUPERVISOR:-1}  # see the node service
+      BIZZI_UPDATER_URL: ${BIZZI_UPDATER_URL:-}       # see the node service
+      BIZZI_UPDATER_TOKEN: ${BIZZI_UPDATER_TOKEN:-}
     volumes:
       - hub-data:/data                      # hub.db (devices, tokens, event-log replica), setup-code, core/
     networks: [proxy, internal]             # SWAG/Caddy reaches it on `proxy`; no published ports
@@ -64,6 +67,10 @@ services:
       # In-place core updates (README "Core updates without a new image"): the entrypoint's supervisor
       # runs the core from /data/core/<id>/ when a fleet update installed one. 0 = always the image's core.
       BIZZI_SUPERVISOR: ${BIZZI_SUPERVISOR:-1}
+      # Image updates (README "Image updates"): with the `updater` profile, set BIZZI_UPDATER_URL=http://updater:7780
+      # and BIZZI_UPDATER_TOKEN in .env. The core keeps the token from the agents it starts.
+      BIZZI_UPDATER_URL: ${BIZZI_UPDATER_URL:-}
+      BIZZI_UPDATER_TOKEN: ${BIZZI_UPDATER_TOKEN:-}
       # Container workspaces (topology.md §7): with `--profile containers` set BIZZI_DOCKER_HOST=tcp://dind:2376
       # in .env. Only the node's docker CLI uses these; agents never see a Docker daemon.
       BIZZI_DOCKER_HOST: ${BIZZI_DOCKER_HOST:-}
@@ -94,6 +101,29 @@ services:
       # Same path as in the node: a workspace is bind-mounted into its container by its /workspaces/… path.
       - ${BIZZI_WORKSPACES:-/srv/bizzi/workspaces}:/workspaces
     networks: [internal]
+
+  # Image updates (README "Image updates", fleet-updates.md §6.3): pulls a newer hub/node image and recreates
+  # those two containers with the same config, rolling back if they don't come up healthy. The only bizzi
+  # container with the Docker socket; the node and hub never get it. Opt in with COMPOSE_PROFILES=updater.
+  # It runs from the node image (no extra image to pull) and picks up a new one on the next `up -d`.
+  updater:
+    image: ${BIZZI_NODE_IMAGE:-bizzi/node}:${BIZZI_TAG:-latest}
+    profiles: [updater]
+    restart: unless-stopped
+    user: root                              # for the Docker socket; nothing else runs in this container
+    entrypoint: ["node", "/app/packages/updater/src/main.ts"]
+    environment:
+      BIZZI_UPDATER_TOKEN: ${BIZZI_UPDATER_TOKEN:-}   # required: it refuses to start without one
+      BIZZI_UPDATER_SERVICES: node,hub      # update order; drop `hub` on agent-only machines
+      TZ: ${TZ:-UTC}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7780/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+    networks: [internal]                    # no published port: only the hub and node reach it
 
 volumes:
   hub-data: {}

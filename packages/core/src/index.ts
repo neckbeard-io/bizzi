@@ -86,6 +86,21 @@ export { addTurn, budgetReached, parseBudget, type Spent } from './budget.ts';
 export { buildMachineInfo, detectContainer, detectHeadful, detectInstall } from './machine.ts';
 export { BUILD_STAMP_FILE, CORE_ID_FILE, DESKTOP_BUILD_FILE, hashTree, machineBuild, readBuildStamp, readDesktopBuild } from './build.ts';
 export type { BuildStamp, DesktopBuild, MachineBuildOptions } from './build.ts';
+export {
+  MANUAL_IMAGE_UPDATE_COMMAND,
+  UPDATER_TOKEN_ENV,
+  UPDATER_URL_ENV,
+  holdUpdaterEnv,
+  imageUpdateResult,
+  requestImageUpdate,
+  updaterClient,
+  updaterStatus,
+  type ImageUpdateResult,
+  type ImageUpdatesOptions,
+  type UpdaterFailure,
+  type UpdaterNotConfigured,
+  type UpdaterStatusResult,
+} from './imageUpdates.ts';
 export { normalizeRemoteUrl, parseBranchLine, parsePorcelainZ } from './git.ts';
 // ---- cross-machine work (spec §5.4, §12.4, topology.md §6)
 export { HUB_REQUEST_TIMEOUT_MS, HubPort, type HubPortState, type HubTransport } from './hub-port.ts';

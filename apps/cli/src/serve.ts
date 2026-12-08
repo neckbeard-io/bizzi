@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { createJsonLogger, createNode, isLogLevel, platformPermissionsBackend, platformPowerBackend, startServer, type BizziServer, type NodeExtension } from '@bizzi/core';
+import { createJsonLogger, createNode, holdUpdaterEnv, isLogLevel, platformPermissionsBackend, platformPowerBackend, startServer, type BizziServer, type NodeExtension } from '@bizzi/core';
 import { cleanNpmScriptEnv, type AgentAdapter, type Logger, type MachineBuild, type ServeReady } from '@bizzi/protocol';
 import { createContainersExtension } from '@bizzi/containers';
 import { createRoutingExtension, routerOptionsFromEnv, type RouterOptions } from '@bizzi/routing';
@@ -92,6 +92,8 @@ export async function serve(argv: string[], version: string): Promise<void> {
   if (!isLogLevel(level)) throw new UsageError(`invalid log level: ${level}`);
   const logger = createJsonLogger({ level });
   dropNpmScriptEnv(logger);
+  // bizzi-updater (containers, docs/fleet-updates.md §6.3): keep its token away from agents and terminals.
+  if (holdUpdaterEnv()) logger.log('info', 'bizzi-updater configured for image updates');
   const port = parsePort(values.port);
   const dataDir = resolveDir(values['data-dir'] ?? defaultDataDir());
   const token = values.token || process.env.BIZZI_TOKEN || randomBytes(24).toString('base64url');

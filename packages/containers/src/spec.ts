@@ -48,7 +48,7 @@ const HOST_ONLY_ENV = new Set([
   'BIZZI_TOKEN',
   'BIZZI_PAIR_CODE',
 ]);
-const HOST_ONLY_PREFIXES = ['DOCKER_', 'XDG_', 'BIZZI_DOCKER_'];
+const HOST_ONLY_PREFIXES = ['DOCKER_', 'XDG_', 'BIZZI_DOCKER_', 'BIZZI_UPDATER_'];
 
 export function containerName(workspaceId: string): string {
   return `bizzi-ws-${workspaceId.replace(/[^A-Za-z0-9_.-]/g, '-')}`;

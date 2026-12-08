@@ -8,6 +8,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 
 ### Added
 - A **Fleet** page on the hub (Settings › Fleet) lists every machine with the version and commit it runs, whether that's a release or a local build, its platform, whether it's online, and whether it's ✓ up to date, ↓ behind or ↑ ahead of its update track. Pick each machine's update track (Stable or Dev) and when it updates (right away, ask first, or pinned) there or on the machine's own page. Nothing updates from there yet; this is the first step toward updating every machine from the hub.
+- Docker installs can add the optional **bizzi-updater** sidecar (`COMPOSE_PROFILES=updater`, see deploy/README.md). When a release needs a newer image, the hub can ask it to pull that image and recreate the hub and node containers with the same settings. If a new container doesn't come up healthy, the updater switches back to the old one. Only the sidecar gets the Docker socket, never the node your agents run in.
 
 ### Changed
 - The hub's log now records who asked for each pairing code (device, kind and name, never the code) and, for every newly paired device or machine, whose code it used and where it connected from. So you can trace any machine on your hub back to the device that let it in.

@@ -3,7 +3,7 @@
 import os from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { createJsonLogger, isLogLevel } from '@bizzi/core';
+import { createJsonLogger, holdUpdaterEnv, isLogLevel } from '@bizzi/core';
 import { Auth, HubStore, startHub, type HubOptions } from '@bizzi/hub';
 import type { DeviceKind } from '@bizzi/protocol';
 import { routerOptionsFromEnv } from '@bizzi/routing';
@@ -109,6 +109,7 @@ async function hubServe(argv: string[], version: string): Promise<void> {
   const level = values['log-level'] ?? process.env.BIZZI_LOG_LEVEL ?? 'info';
   if (!isLogLevel(level)) throw new UsageError(`invalid log level: ${level}`);
   const logger = createJsonLogger({ level });
+  if (holdUpdaterEnv()) logger.log('info', 'bizzi-updater configured for image updates');
   const publicUrl = values['public-url'] || process.env.BIZZI_PUBLIC_URL || undefined;
   if (publicUrl && !/^https?:\/\/[^/]+/.test(publicUrl)) throw new UsageError(`invalid public URL: ${publicUrl}`);
   const uiDir = values['ui-dir'] || process.env.BIZZI_UI_DIR || undefined;
