@@ -31,9 +31,10 @@ Pushes that only touch Markdown, `docs/`, `.github/`, `LICENSE` or `NOTICE` publ
 release for them would offer every installed copy an identical build. Runs on the same branch
 cancel each other, so when PRs merge in quick succession only the newest tip is built.
 
-Jobs: **setup** (`scripts/release/resolve.ts`) → **desktop** (five runners) and **android** (the
-phone app's APK) → **docker** (multi-arch images on GHCR) → **release** (notes, `SHA256SUMS.txt`,
-the GitHub Release). Nothing is published unless every desktop build and the APK succeeded.
+Jobs: **setup** (`scripts/release/resolve.ts`) → **desktop** (five runners), **android** (the
+phone app's APK) and **fleet** (the fleet bundle) → **docker** (multi-arch images on GHCR) →
+**release** (fleet assets, notes, `SHA256SUMS.txt`, the GitHub Release). Nothing is published unless
+every desktop build, the APK and the bundle succeeded.
 
 ### Artifacts
 
@@ -48,11 +49,24 @@ Each desktop runner runs `scripts/release/build-desktop.ts`, which writes into `
 | `windows-latest` | `bizzi-<v>-windows-x64-setup.exe` |
 | `ubuntu-latest` (android) | `bizzi-<v>-android-universal.apk` |
 
+Plus the fleet bundle ([fleet-updates.md](fleet-updates.md) §3.3), for hubs that deliver updates:
+
+| Job | Files |
+|---|---|
+| `ubuntu-latest` (fleet, then release) | `fleet-manifest.json`, `fleet-<sha256 hex>` per layer: ui, core sources, core deps for each of the six platforms (about 57 MB together) |
+
+`fleet-manifest.json` is an `UpdateManifest` whose shell layers point at the files above by name (the
+macOS `.zip`s, the AppImages, the Windows installer, the APK). The Node layers aren't uploaded: they are
+nodejs.org's own archives, which hubs fetch from there. Build a bundle locally with
+`npm run fleet:bundle -- --version 0.0.0-local [--platforms darwin-arm64] [--node-refs]` (into
+`dist/fleet/<version>/`).
+
 The `.zip` is what installed Macs update from; the `.dmg` is for people. The updater finds assets by
 these suffixes (`assetSuffix` in `apps/desktop/src/update/github.ts`). Rename one and copies already
 in use stop updating, so change both together and keep accepting the old name for a while.
 
-Inside each app, `apps/desktop/scripts/stage.ts` puts the core next to Electron:
+Inside each app, `apps/desktop/scripts/stage.ts` puts the core next to Electron (the file list and
+pruning are shared with the fleet bundle, `scripts/release/core-layout.ts`):
 - the official Node build matching the runner's (checked against `SHASUMS256.txt`);
 - the core's sources and its production dependencies, installed on that runner, so native addons
   match;

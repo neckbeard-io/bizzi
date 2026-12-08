@@ -28,6 +28,8 @@
     "test:release": "node --test scripts/release/test/*.test.ts",
     "release:desktop": "node scripts/release/build-desktop.ts",
     "install:local": "node scripts/install-local.ts",
+    "fleet:publish": "node scripts/fleet-publish.ts",
+    "fleet:bundle": "node scripts/release/bundle.ts",
     "signing:setup": "node scripts/signing-setup.ts"
   },
   "devDependencies": {

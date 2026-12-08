@@ -1,11 +1,13 @@
 // What the hub asks GitHub and nodejs.org for fleet updates (fleet-updates.md §3.2, §7): whether a fast build's
 // commit is on origin/dev, the releases to mirror, and checksum files.
 
-import { BizziError, type PlatformKey } from '@bizzi/protocol';
+import { BizziError, NODE_DIST_BASE_URL, nodeDistFile } from '@bizzi/protocol';
 
 export const DEFAULT_REPO = 'neckbeard-io/bizzi';
 export const GITHUB_API = 'https://api.github.com';
-export const NODE_DIST_BASE = 'https://nodejs.org/dist';
+export const NODE_DIST_BASE = NODE_DIST_BASE_URL;
+/** The official Node archive names live in @bizzi/protocol (the bundle builder uses them too). */
+export { nodeDistFile };
 
 export interface GitHubOptions {
   /** `owner/name` (default neckbeard-io/bizzi). */
@@ -112,11 +114,4 @@ export function parseSums(text: string): Map<string, string> {
     if (m) out.set(m[2]!.replace(/^\.\//, ''), m[1]!);
   }
   return out;
-}
-
-/** The official Node archive for a platform: `node-v26.0.0-darwin-arm64.tar.gz`, `node-v26.0.0-win-x64.zip`. */
-export function nodeDistFile(version: string, platform: PlatformKey | string): string {
-  const v = version.startsWith('v') ? version : `v${version}`;
-  const [os, arch] = platform.split('-') as [string, string];
-  return os === 'win32' ? `node-${v}-win-${arch}.zip` : `node-${v}-${os}-${arch}.tar.gz`;
 }

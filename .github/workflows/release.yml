@@ -1,7 +1,7 @@
 name: Release
 
-# Builds the desktop app (macOS, Linux, Windows), the Android app (.apk) and the Docker images, and
-# publishes a GitHub Release.
+# Builds the desktop app (macOS, Linux, Windows), the Android app (.apk), the fleet bundle (core and ui
+# layers for hubs, docs/fleet-updates.md) and the Docker images, and publishes a GitHub Release.
 #
 #   push to dev       → vX.Y.Z-dev.N pre-release (Dev update channel), notes = changelog lines since the last tag
 #   push to main      → vX.Y.Z from the closed "## vX.Y.Z" in CHANGELOG.md (Stable channel)
@@ -251,6 +251,36 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # The fleet bundle: the ui, the core's sources and its production deps for every platform, as
+  # content-addressed layers (scripts/release/bundle.ts). Node layers are only referenced: they are the
+  # nodejs.org archives, which hubs fetch from there. The release job adds the app builds to the manifest.
+  fleet:
+    name: Fleet bundle
+    needs: setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci --strict-allow-scripts
+
+      - name: Build the bundle
+        run: >-
+          node scripts/release/bundle.ts --version ${{ needs.setup.outputs.version }}
+          --source ci --release v${{ needs.setup.outputs.version }} --node-refs --out fleet-bundle
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fleet-bundle
+          path: fleet-bundle/
+          if-no-files-found: error
+          retention-days: 14
+
   docker:
     name: Docker images
     needs: [setup, desktop, android]
@@ -319,12 +349,13 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [setup, desktop, android, docker]
+    needs: [setup, desktop, android, fleet, docker]
     # always(): a skipped docker job (dispatch without images) doesn't block; a failure does.
     if: |
       always() && needs.setup.outputs.publish == 'true'
       && needs.desktop.result == 'success'
       && needs.android.result == 'success'
+      && needs.fleet.result == 'success'
       && (needs.docker.result == 'success' || needs.docker.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
@@ -347,6 +378,15 @@ jobs:
         with:
           path: dist
           name: android-apk
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: fleet-bundle
+          name: fleet-bundle
+
+      # fleet-manifest.json (with the app builds as shell layers) and fleet-<sha256> layer assets.
+      - name: Fleet assets
+        run: node scripts/release/fleet-release.ts --bundle "fleet-bundle/${{ needs.setup.outputs.version }}" --dist dist --version "${{ needs.setup.outputs.version }}"
 
       - name: Checksums
         run: |
