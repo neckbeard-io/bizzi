@@ -217,10 +217,11 @@ jobs:
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
       # One universal APK: a phone can sideload it without knowing its ABI (an .aab can't be sideloaded).
+      # The JVM unit tests (app/src/test: ui layers) run first.
       - name: Build the APK
         working-directory: apps/mobile/android
         run: |
-          ./gradlew assembleRelease --console=plain \
+          ./gradlew testReleaseUnitTest assembleRelease --console=plain \
             -PbizziVersionName=${{ needs.setup.outputs.version }} \
             -PbizziVersionCode=$(git rev-list --count HEAD)
 

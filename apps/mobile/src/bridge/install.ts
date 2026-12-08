@@ -12,6 +12,8 @@ import { PAIR_EVENT, PairLinkInbox } from './deeplink.ts';
 import { PUSH_TOKEN_EVENT, registerPush } from './push.ts';
 import type { PushPlugin, PushState } from './push.ts';
 import { watchTheme } from './theme.ts';
+import { createUiLayers, rootMounted, whenUiMounted } from './ui.ts';
+import type { BizziUiPlugin } from './ui.ts';
 
 declare const __BIZZI_PUSH__: boolean;
 declare const __BIZZI_BRIDGE_VERSION__: string;
@@ -60,6 +62,15 @@ function install(): void {
   const inbox = new PairLinkInbox();
   const push: PushState = { enabled: __BIZZI_PUSH__, token: null };
 
+  // --- downloaded ui layers (Android): the app's own BizziUi plugin. Every page tells it once the ui has
+  // mounted; a downloaded ui that never does is replaced by the bundled one.
+  const uiPlugin = platform === 'android' ? registerPlugin<BizziUiPlugin>('BizziUi') : null;
+  if (uiPlugin) {
+    whenUiMounted({ mounted: () => rootMounted(document), setInterval: (fn, ms) => setInterval(fn, ms), clearInterval: (t) => clearInterval(t as number) }, () => {
+      void uiPlugin.ready().catch(() => {});
+    });
+  }
+
   window.bizziNative = createBizziNative({
     platform,
     version: __BIZZI_BRIDGE_VERSION__,
@@ -67,6 +78,7 @@ function install(): void {
     scanner,
     takePairLink: () => inbox.take(),
     push,
+    ...(uiPlugin ? { ui: createUiLayers(uiPlugin) } : {}),
   });
 
   const onUrl = (url: string | undefined): void => {

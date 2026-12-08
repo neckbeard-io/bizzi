@@ -304,6 +304,40 @@ keeps handling; a full page load resets to it. The ui's entries live in `package
 `window.bizzi.shellApi` is `SHELL_API` in `apps/desktop/src/shared/ipc.ts` (1: `setMenu`). Window chrome
 (`setChrome` reporting the layout) is not done yet.
 
+**Built (2026-12-08): serving a downloaded ui layer.** Not wired into an update flow yet; the update
+client calls it. Code: `apps/desktop/src/ui-layer/` (`store.ts` and `tar.ts`, both Electron-free;
+`host.ts`, the window side), wired in `main/index.ts`; tests in `apps/desktop/test/ui-layer.test.ts`.
+
+- **Layout** under `<dataDir>/ui/` (test builds: their own data dir): `<id>/` holds the layer's files,
+  `<id>/.complete` (`{ shellApi, stagedAt }`) is written last, `<id>.tmp-*` is staging in progress.
+  `<id>` is the sha256 of the layer's `.tar.gz` (`layers.ui.hash` without `sha256:`), and staging checks
+  the file against it. `state.json` is `{ current, previous, appVersion?, lastFailure, updatedAt }`,
+  where `current`/`previous` are `{ id, shellApi }` (null: the bundled ui) and
+  `lastFailure` is `{ id, reason, at }`.
+- **API** (`UiLayerApi`, the `uiHost` object in `main/index.ts`): `stageUi(id, tarPath, { shellApi })`
+  extracts into a temp dir (paths outside the dir, links and devices are refused), requires
+  `index.html`, writes `.complete` and renames the dir into place. `activateUi(id)` switches and reloads
+  the window. `revertUi()` goes back to `previous`, or the bundled ui. `pruneUis()` keeps current and
+  previous. `activeUiId()` and `state()` read the state. Errors are `UiLayerError` with a `code`:
+  `bad-id`, `hash-mismatch`, `invalid-layer`, `not-staged` or `needs-shell`. A ui whose `shellApi` is above
+  `SHELL_API` is never activated.
+- **From another process** (say, an update client in the core): write `ui/request.json`
+  (`{ "action": "activate", "id": … }` or `{ "action": "revert" }`) to a temp file and rename it into
+  place. The app watches the dir, consumes the file, and the outcome shows in `state.json`.
+  `apps/desktop/scripts/ui-layer.ts` does all of this by hand (`stage`, `activate`, `request`, `state`).
+- **Serving.** `app://bizzi` reads the active dir on every request. The window moves with a reload of
+  the same URL, so the hash route stays, and drafts stay because localStorage belongs to the
+  `app://bizzi` origin whichever dir serves it. `BIZZI_UI_URL` and `BIZZI_UI_DIR` turn layers off.
+- **Fallback.** Every load of a downloaded ui is on trial until the page calls `setMenu`, `setChrome` or
+  `log` (every ui calls one as it starts). The page falls back to the bundled ui, and the window reloads,
+  when the main frame fails to load, the renderer dies, or 20 s pass (`BIZZI_UI_READY_TIMEOUT_MS`). The
+  reason goes into `lastFailure` and the log (`component: "ui-layer"`). A missing dir or `index.html`
+  falls back at start-up or before the next load. An app update goes back to its own bundled ui (the
+  state remembers the app version a ui was activated under), and that isn't counted as a failure.
+- **Reported** as `uiId` in `desktop-build.json` (§4), rewritten when the active ui changes. With
+  no layer active, the bundle's stamp stays. That stamp is `hashTree` of the dir, not the tarball's sha256,
+  so a machine on its bundled ui never matches a manifest's `layers.ui.hash`, even for the same commit.
+
 ### 6.2 Host (`install.sh --node`)
 
 Same core and ui layers, written to `~/.local/share/bizzi-node/core/<id>/`. `bizzi-node` points at
@@ -410,11 +444,43 @@ client), the `updater` service in `deploy/docker-compose.yml` (profile `updater`
 ### 6.4 Phones (Android)
 
 - **ui**: the app downloads the ui layer from the hub and points its WebView at it (Capacitor's
-  `WebView.setServerBasePath` / `persistServerBasePath`, to verify), falling back to the bundled ui.
+  `WebView.setServerBasePath` / `persistServerBasePath`; built below), falling back to the bundled ui.
   The `shellApi` rules apply to the native bridge too.
 - **shell**: the hub serves the APK from the newest CI release; the app offers to install it (Android
   asks for "install unknown apps" once, and every APK update needs a tap). Same signing key as today, so
   it installs over the old one.
+
+**Built (2026-12-08): ui layers on Android and the native API level.** Not wired into an update flow
+yet; the update client calls `window.bizziNative.ui`. Code: `apps/mobile/src/bridge/ui.ts` (the facade
+and the "came up" signal) and `apps/mobile/android/app/src/main/java/dev/bizzi/app/` (`BizziUiPlugin`,
+`UiLayerStore`, `UiLayerTar`, `BridgeInjector`, `MainActivity`). Tests: `apps/mobile/test/native.test.ts`
+and `bundle.test.ts` (node), and `android/app/src/test/…/UiLayerStoreTest.java` (JUnit, run by the release
+workflow's android job). Verified on an emulator (API 37): staging over HTTP, activation with the
+route and localStorage kept, persistence across launches, the `shellApi` gate, revert, prune, and both
+fallbacks below.
+
+- **API**: `window.bizziNative.shellApi` (`NATIVE_API` in `src/bridge/bridge.ts` = `BizziUiPlugin.NATIVE_API`,
+  1). On Android, `window.bizziNative.ui` has `stage({ id, url, headers?, shellApi })` (the plugin
+  downloads, checks the sha256 and unpacks), `activate(id)`, `revert()`, `prune()` and `state()`. Rejections
+  carry the desktop's codes, plus `download-failed` and `io`. iOS has `shellApi` but no `ui`.
+- **Layout** under `<files>/ui/`, as on the desktop, with `state.properties` instead of `state.json` (adds
+  `trial`). A layer is the plain `packages/ui/dist`, so staging adds the APK's own `native-bridge.js`
+  and its `<script>` tag (`BridgeInjector`, a Java copy of `scripts/inject.ts`). The bridge in a staged ui
+  is always the shell's own.
+- **Pointing the WebView at it** (verified in Capacitor 8's source): while running,
+  `bridge.getLocalServer().hostFiles(dir)` (or `hostAssets("public")` for the bundled ui) and a
+  `webView.reload()`, which keeps the URL. For later launches, the `CapWebViewSettings/serverBasePath`
+  preference, which the WebView plugin's `persistServerBasePath` writes and `Bridge` applies at start-up.
+  `MainActivity` sets it in `BizziUiPlugin.prepareLaunch` before `super.onCreate`. Capacitor clears it by
+  itself after an APK update, and the store also goes back to the bundled ui then.
+- **Fallback**: after `#root` gets content, `native-bridge.js` calls the plugin's `ready()`. The bundled ui
+  is served again, with the reason recorded, when a downloaded ui doesn't call `ready()` within 20 s of
+  its page starting, when its renderer dies first, or when a newly activated ui's trial is still open at
+  the next launch (the app died before the ui came up). The same happens when its dir is unusable at
+  launch. The WebView listener has to be added on `bridgeBuilder` in `MainActivity`:
+  `Bridge.Builder.create()` replaces the listener list after plugins load.
+- **Not verified on a device**: the renderer-death path (the app process goes down with it, and the next
+  launch falls back), and a real APK update over an active layer.
 
 ### 6.5 Browsers
 

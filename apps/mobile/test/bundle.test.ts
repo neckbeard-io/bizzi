@@ -41,6 +41,7 @@ const HEADERS = [
   { name: 'App', methods: ['getLaunchUrl'], callbacks: ['addListener'] },
   { name: 'SystemBars', methods: ['setStyle'] },
   { name: 'PushNotifications', methods: ['checkPermissions', 'requestPermissions', 'register'], callbacks: ['addListener'] },
+  { name: 'BizziUi', methods: ['getState', 'stage', 'activate', 'revert', 'prune', 'ready'] },
 ];
 
 function fakeNative(opts: { platform?: 'android' | 'ios' | 'web'; respond?: Responder; theme?: string } = {}) {
@@ -50,6 +51,10 @@ function fakeNative(opts: { platform?: 'android' | 'ios' | 'web'; respond?: Resp
   const observers: Array<() => void> = [];
   const root = { dataset: { theme: opts.theme } as Record<string, string | undefined> };
   const warnings: unknown[][] = [];
+  // #root, and fake intervals (the bridge polls for the ui to mount; real ones would keep the test alive).
+  const mountRoot = { childElementCount: 0 };
+  const intervals = new Map<number, () => void>();
+  let nextInterval = 1;
 
   const respond: Responder = opts.respond ?? (() => ({}));
   const capacitor = {
@@ -84,11 +89,13 @@ function fakeNative(opts: { platform?: 'android' | 'ios' | 'web'; respond?: Resp
     URLSearchParams,
     Promise,
     setTimeout,
+    setInterval: (fn: () => void) => (intervals.set(nextInterval, fn), nextInterval++),
+    clearInterval: (id: number) => void intervals.delete(id),
     console: { ...console, warn: (...a: unknown[]) => warnings.push(a), error: (...a: unknown[]) => warnings.push(a) },
     addEventListener: events.addEventListener.bind(events),
     removeEventListener: events.removeEventListener.bind(events),
     dispatchEvent: events.dispatchEvent.bind(events),
-    document: { documentElement: root },
+    document: { documentElement: root, getElementById: (id: string) => (id === 'root' ? mountRoot : null) },
     MutationObserver: class {
       readonly #cb: () => void;
       constructor(cb: () => void) {
@@ -119,6 +126,9 @@ function fakeNative(opts: { platform?: 'android' | 'ios' | 'web'; respond?: Resp
     fire: (key: string, data: unknown) => listeners.get(key)?.(data),
     hasListener: (key: string) => listeners.has(key),
     themeChanged: () => observers.forEach((cb) => cb()),
+    mountRoot,
+    intervalTick: () => [...intervals.values()].forEach((fn) => fn()),
+    intervalCount: () => intervals.size,
   };
 }
 
@@ -244,4 +254,35 @@ test('push stub: off by default, registers and publishes the token when built wi
   on.fire('PushNotifications.registration', { value: 'fcm-token' });
   assert.deepEqual(plain(tokens), [{ platform: 'android', token: 'fcm-token' }]);
   assert.equal(on.bridge!.push.token, 'fcm-token');
+});
+
+test('android: bizziNative.ui reaches the BizziUi plugin, and ready() follows the ui mounting', async () => {
+  const env = fakeNative({ platform: 'android', respond: (c) => (c.method === 'stage' ? { id: 'ab'.repeat(32), shellApi: 1 } : {}) });
+  env.run(await bundle());
+  await tick();
+  const bridge = env.bridge!;
+  assert.equal(bridge.shellApi, 1);
+  env.intervalTick();
+  assert.equal(env.calls.filter((c) => c.plugin === 'BizziUi').length, 0, 'not before #root has content');
+  env.mountRoot.childElementCount = 1;
+  env.intervalTick();
+  env.intervalTick();
+  await tick();
+  assert.deepEqual(env.calls.filter((c) => c.plugin === 'BizziUi').map((c) => c.method), ['ready']);
+  assert.equal(env.intervalCount(), 0);
+  await bridge.ui!.stage({ id: 'ab'.repeat(32), url: 'https://hub/api/updates/blob/ab', headers: { authorization: 'Bearer t' }, shellApi: 1 });
+  await bridge.ui!.activate('ab'.repeat(32));
+  assert.deepEqual(plain(env.calls.filter((c) => c.plugin === 'BizziUi').slice(1)), [
+    { plugin: 'BizziUi', method: 'stage', options: { id: 'ab'.repeat(32), url: 'https://hub/api/updates/blob/ab', headers: { authorization: 'Bearer t' }, shellApi: 1 } },
+    { plugin: 'BizziUi', method: 'activate', options: { id: 'ab'.repeat(32) } },
+  ]);
+});
+
+test('ios: no ui layers, but shellApi is there', async () => {
+  const env = fakeNative({ platform: 'ios' });
+  env.run(await bundle());
+  await tick();
+  assert.equal(env.bridge!.shellApi, 1);
+  assert.equal(env.bridge!.ui, undefined);
+  assert.equal(env.intervalCount(), 0);
 });

@@ -3,6 +3,17 @@
 
 import { parsePairLink } from './deeplink.ts';
 import type { PairLink } from './deeplink.ts';
+import type { NativeUiLayers } from './ui.ts';
+
+/**
+ * The native bridge's API level, exposed as `window.bizziNative.shellApi` (older apps: absent, i.e. 0); the
+ * phone's counterpart of the desktop's `SHELL_API` (docs/fleet-updates.md §6.1, §6.4). Must equal
+ * `BizziUiPlugin.NATIVE_API` (android/…/BizziUiPlugin.java; test/native.test.ts checks). Bump both when the
+ * bridge or a native plugin changes in a way a ui relies on: a ui layer that needs more is never activated.
+ *
+ * 1: `shellApi` itself and `ui` (downloaded ui layers, Android).
+ */
+export const NATIVE_API = 1;
 
 export type NativePlatform = 'ios' | 'android';
 
@@ -20,6 +31,10 @@ export interface BizziNative {
 export interface BizziNativeExtras {
   /** Bridge version, for diagnostics. */
   version: string;
+  /** The bridge's API level (`NATIVE_API`). */
+  shellApi: number;
+  /** Downloaded ui layers (Android only; ui.ts). */
+  ui?: NativeUiLayers;
   /**
    * Return and clear a pairing link that arrived before the UI was listening for `bizzi:pair`
    * (typically: the app was cold-started by tapping a `bizzi://pair` link).
@@ -82,6 +97,7 @@ export interface BridgeDeps {
   scanner: QrScanner;
   takePairLink(): PairLink | null;
   push: { enabled: boolean; token: string | null };
+  ui?: NativeUiLayers;
   /** Text shown in the scanner UI. */
   scanInstructions?: string;
 }
@@ -91,6 +107,7 @@ export function createBizziNative(deps: BridgeDeps): BizziNativeBridge {
   const bridge: BizziNativeBridge = {
     platform: deps.platform,
     version: deps.version,
+    shellApi: NATIVE_API,
     async secureGet(key) {
       assertKey(key);
       const v = await store.getItem(key);
@@ -132,5 +149,6 @@ export function createBizziNative(deps: BridgeDeps): BizziNativeBridge {
     parsePairLink: (text) => parsePairLink(text),
     push: deps.push,
   };
+  if (deps.ui) bridge.ui = deps.ui;
   return bridge;
 }

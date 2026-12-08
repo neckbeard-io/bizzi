@@ -36,10 +36,14 @@ const FALLBACK_HTML = (dir: string) => `<!doctype html><meta charset="utf-8"><ti
 <p>Run <code>npm run build -w @bizzi/ui</code>, or start the Vite dev server and set <code>BIZZI_UI_URL</code>.</p>
 </body>`;
 
-/** Serves `dir` at app://bizzi/. Unknown extension-less paths fall back to index.html (SPA). */
-export function handleAppProtocol(dir: string, csp: () => string): void {
-  const root = normalize(dir + sep);
+/**
+ * Serves `dir` at app://bizzi/. Unknown extension-less paths fall back to index.html (SPA). `dir` may be
+ * a function, read on every request: the active ui layer can change while the app runs (ui-layer/host.ts).
+ */
+export function handleAppProtocol(dirOf: string | (() => string), csp: () => string): void {
   protocol.handle(APP_SCHEME, async (req) => {
+    const dir = typeof dirOf === 'string' ? dirOf : dirOf();
+    const root = normalize(dir + sep);
     const url = new URL(req.url);
     if (url.host !== 'bizzi') return new Response('not found', { status: 404 });
     let rel: string;

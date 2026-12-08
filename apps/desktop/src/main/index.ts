@@ -2,7 +2,7 @@
 // `bizzi://` deep links, and the core supervisor (which runs the core as a separate process).
 // No product logic lives here; the renderer talks to the core directly over WebSocket.
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
@@ -37,6 +37,8 @@ import { appMenu, shellAccelerators } from './menu.ts';
 import { presenceFor, smokeOptions, smokePassed, withRoute, type CheckResult, type SmokeOptions } from './presence.ts';
 import { trayIcon } from './tray.ts';
 import { APP_ORIGIN, handleAppProtocol, registerAppScheme, resolveUiSource, uiEntryUrl } from './ui.ts';
+import { UiLayerHost } from '../ui-layer/host.ts';
+import { UI_REQUEST_FILE, UiLayerStore } from '../ui-layer/store.ts';
 
 const DEEP_LINK_SCHEME = 'bizzi';
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write', 'notifications', 'fullscreen']);
@@ -76,6 +78,31 @@ const logFile = join(dataDir, 'logs', 'core.log');
 const log = createLogger([stderrSink, fileSink(logFile)], { proc: 'desktop' }, (env['BIZZI_LOG_LEVEL'] as LogLevel) || 'info');
 
 const ui = resolveUiSource(env, app.isPackaged, process.resourcesPath, appDir);
+/**
+ * Downloaded ui layers (ui-layer/, docs/fleet-updates.md §6.1): `app://bizzi` serves the active one from
+ * `<dataDir>/ui/<id>/`, else the bundled ui. Not with BIZZI_UI_URL (the Vite dev server) or BIZZI_UI_DIR
+ * (an explicit dir wins). Test builds keep theirs in their own data dir.
+ *
+ * The update client calls `uiHost` (UiLayerApi: stageUi, activateUi, revertUi, pruneUis, activeUiId, state)
+ * from this process; another process can ask through `<dataDir>/ui/request.json` (watchUiRequests).
+ * The active layer's id goes into `desktop-build.json` as `uiId` (writeBuildInfo), so the core reports it
+ * in `MachineInfo.build.uiId`; with none, the bundle's stamp stays.
+ */
+const uiHost: UiLayerHost | null =
+  ui.kind === 'dir' && !env['BIZZI_UI_DIR']
+    ? new UiLayerHost({
+        store: new UiLayerStore({ dataDir, shellApi: SHELL_API, appVersion: app.getVersion() }),
+        bundledDir: ui.dir,
+        reloadWindow: () => reloadWindow(),
+        log: (level, msg, fields) => log.log(level, msg, { component: 'ui-layer', ...fields }),
+        onChange: (active) => {
+          log.log('info', 'active ui', { uiId: active?.id ?? 'bundled' });
+          writeBuildInfo();
+        },
+        ...(Number(env['BIZZI_UI_READY_TIMEOUT_MS']) > 0 ? { readyTimeoutMs: Number(env['BIZZI_UI_READY_TIMEOUT_MS']) } : {}),
+      })
+    : null;
+let uiRequestWatcher: FSWatcher | null = null;
 const uiOrigin = ui.kind === 'dev' ? new URL(ui.url).origin : APP_ORIGIN;
 /** Hubs the user paired with (by origin): the only sites besides the local core the window may connect to. */
 const hubsFile = join(app.getPath('userData'), 'hubs.json');
@@ -211,6 +238,7 @@ function setup(): void {
     const keepCore = bundledCoreId !== null && !stopCoreOnQuit;
     log.log('info', 'quitting', { keepCore });
     updates.stop();
+    uiRequestWatcher?.close();
     (keepCore ? manager.detach() : manager.stop())
       .catch((err: unknown) => log.log('error', 'core stop failed', { error: String(err) }))
       .finally(() => {
@@ -236,7 +264,8 @@ async function onReady(): Promise<void> {
     electron: process.versions.electron,
     packaged: app.isPackaged,
     dataDir,
-    ui: ui.kind === 'dev' ? ui.url : ui.dir,
+    ui: ui.kind === 'dev' ? ui.url : (uiHost?.serveDir() ?? ui.dir),
+    ...(uiHost?.activeUiId() ? { uiId: uiHost.activeUiId() } : {}),
     ...(presence !== 'foreground' ? { presence } : {}),
   });
 
@@ -247,10 +276,12 @@ async function onReady(): Promise<void> {
     if (details.resourceType !== 'mainFrame' && details.resourceType !== 'subFrame') return cb({});
     cb({ responseHeaders: { ...details.responseHeaders, 'Content-Security-Policy': [csp()] } });
   });
-  if (ui.kind === 'dir') handleAppProtocol(ui.dir, csp);
+  if (ui.kind === 'dir') handleAppProtocol(uiHost ? () => uiHost.serveDir() : ui.dir, csp);
+  watchUiRequests();
 
   ipcMain.on(IPC_CHROME, (e, raw: unknown) => {
     if (win === null || e.sender !== win.webContents || originOf(e.senderFrame?.url ?? '') !== uiOrigin) return;
+    uiHost?.pageReady();
     const c = parseChrome(raw);
     if (c) applyChrome(c);
   });
@@ -259,6 +290,7 @@ async function onReady(): Promise<void> {
   const uiLimit = uiLogLimiter();
   ipcMain.on(IPC_LOG, (e, raw: unknown) => {
     if (!trustedSender(e)) return;
+    uiHost?.pageReady();
     const entry = parseUiLog(raw);
     if (!entry) return;
     const verdict = uiLimit();
@@ -270,6 +302,7 @@ async function onReady(): Promise<void> {
   const taken = shellAccelerators(process.platform);
   ipcMain.on(IPC_MENU, (e, raw: unknown) => {
     if (!trustedSender(e)) return;
+    uiHost?.pageReady();
     const menu = parseUiMenu(raw, { mac: isMac, taken });
     if (!menu) {
       log.log('warn', 'ignored an invalid menu from the page');
@@ -339,13 +372,7 @@ async function onReady(): Promise<void> {
   // out-of-date core takes a moment); then it moves onto the connection in place (onCoreStatus).
   createWindow();
   if (updateTarget.method !== 'unsupported') updates.start();
-  // What this app is, for its core's MachineInfo.build (a core kept from an earlier launch picks it up too).
-  try {
-    mkdirSync(dataDir, { recursive: true });
-    writeDesktopBuild(dataDir, { ...readBundleStamp(app.isPackaged ? process.resourcesPath : null), shellVersion: app.getVersion(), shellApi: SHELL_API });
-  } catch (err) {
-    log.log('warn', 'could not write desktop-build.json', { error: String(err) });
-  }
+  writeBuildInfo();
   const conn = await manager.start();
   if (bundledCoreId) {
     try {
@@ -549,11 +576,67 @@ function createWindow(): void {
   });
   // A new page (reload, a newer or older UI) sends its own entries, or none: back to the built-in ones.
   win.webContents.on('did-start-navigation', (details) => {
-    if (details.isMainFrame && !details.isSameDocument) setAppMenu(null);
+    if (!details.isMainFrame || details.isSameDocument) return;
+    setAppMenu(null);
+    uiHost?.pageLoadStarted();
+  });
+  // A downloaded ui that doesn't load falls back to the bundled one (ui-layer/host.ts). -3 is ERR_ABORTED:
+  // a load replaced by another (a reload), not a failure.
+  win.webContents.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
+    if (isMainFrame && code !== -3) uiHost?.pageFailed(`load failed: ${desc} (${code}) ${url}`);
+  });
+  win.webContents.on('render-process-gone', (_e, details) => {
+    log.log('warn', 'renderer gone', { reason: details.reason, exitCode: details.exitCode });
+    uiHost?.pageFailed(`renderer ${details.reason} (exit ${details.exitCode})`);
   });
   if (smoke) smokeTest(win, smoke);
   loadedConn = undefined;
   void win.loadURL(withRoute(uiEntryUrl(ui), smoke?.route ?? null));
+}
+
+/**
+ * What this app is, for its core's MachineInfo.build (a core kept from an earlier launch picks it up too):
+ * written at launch and whenever the active ui layer changes. A downloaded ui's id replaces the bundle's.
+ */
+function writeBuildInfo(): void {
+  try {
+    mkdirSync(dataDir, { recursive: true });
+    const layer = uiHost?.activeUiId();
+    writeDesktopBuild(dataDir, {
+      ...readBundleStamp(app.isPackaged ? process.resourcesPath : null),
+      ...(layer ? { uiId: layer } : {}),
+      shellVersion: app.getVersion(),
+      shellApi: SHELL_API,
+    });
+  } catch (err) {
+    log.log('warn', 'could not write desktop-build.json', { error: String(err) });
+  }
+}
+
+/** Reload the page in place (same URL, so the route stays), e.g. onto another ui layer. */
+function reloadWindow(): void {
+  if (!win || win.isDestroyed()) return;
+  loadedConn = undefined;
+  win.webContents.reloadIgnoringCache();
+}
+
+/**
+ * `<dataDir>/ui/request.json`: another process (a core-side update client) asks to activate or revert a
+ * staged ui. Read once at start and whenever the ui dir changes.
+ */
+function watchUiRequests(): void {
+  if (!uiHost) return;
+  const root = uiHost.root;
+  try {
+    mkdirSync(root, { recursive: true });
+    uiHost.checkRequest();
+    uiRequestWatcher = watch(root, (_event, name) => {
+      if (name === null || name === UI_REQUEST_FILE) uiHost.checkRequest();
+    });
+    uiRequestWatcher.on('error', (err) => log.log('warn', 'ui request watcher failed', { error: String(err) }));
+  } catch (err) {
+    log.log('warn', 'could not watch for ui requests', { error: String(err) });
+  }
 }
 
 function showWindow(): void {
