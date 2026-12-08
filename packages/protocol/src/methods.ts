@@ -66,7 +66,7 @@ import type {
   WidgetValue,
   WorkspaceInfo,
 } from './model.ts';
-import type { FleetBuildInfo, MachineUpdatePrefs, MachineUpdateState, RolloutInfo, UpdateManifest, UpdateTrack } from './fleet.ts';
+import type { FleetBuildInfo, FleetSigningKey, MachineUpdatePrefs, MachineUpdateState, RolloutInfo, UpdateManifest, UpdateTrack } from './fleet.ts';
 
 type Empty = Record<string, never>;
 
@@ -660,16 +660,40 @@ export interface Methods {
   /** The builds the hub holds, each track's target, and recent rollouts. */
   'updates.list': {
     params: Empty;
-    /** `targets`: track → version. */
-    result: { builds: FleetBuildInfo[]; targets: Record<string, string>; rollouts: RolloutInfo[] };
+    /**
+     * `targets`: track → version. `previous`: track → the target before it (what `updates.rollback` goes back to).
+     * `publishers`: machine ids whose node credential may publish fast builds (`updates.publishers.set`).
+     * `hubKey`: the key the hub signs mirrored CI builds with.
+     */
+    result: {
+      builds: FleetBuildInfo[];
+      targets: Record<string, string>;
+      rollouts: RolloutInfo[];
+      previous?: Record<string, string>;
+      publishers?: string[];
+      hubKey?: FleetSigningKey;
+    };
   };
+  /**
+   * Owner devices only: the machines whose node credential may publish fast builds (`npm run fleet:publish`
+   * there). Such a credential may use exactly `machines.list`, `updates.publish`, `updates.rollout` (track
+   * `dev-fast`) and `PUT /api/updates/blob/<hex>` on the hub; nothing else. Replaces the whole list.
+   */
+  'updates.publishers.set': { params: { machineIds: string[] }; result: { publishers: string[] } };
   /**
    * Offer a build (owner devices only). The hub checks the signature and, for fast builds, that `commit` is
    * on `origin/dev`. `missing`: layer hashes to upload (`PUT /api/updates/blob/<hex>`) before a rollout.
    */
   'updates.publish': { params: { manifest: UpdateManifest }; result: { build: FleetBuildInfo; missing: string[] } };
-  /** Make `version` the target of `track` (default: its source's track) and roll it out; `machineIds` limits it. */
-  'updates.rollout': { params: { version: string; track?: UpdateTrack; machineIds?: string[] }; result: { rollout: RolloutInfo } };
+  /**
+   * Make `version` the target of `track` (default: its source's track) and roll it out; `machineIds` limits it.
+   * `canary`: the machine that goes first (default: the publisher's machine for fast builds, else the first
+   * online machine on the track).
+   */
+  'updates.rollout': {
+    params: { version: string; track?: UpdateTrack; machineIds?: string[]; canary?: string };
+    result: { rollout: RolloutInfo };
+  };
   /** Pause or resume a running rollout: machines mid-update finish, no new ones start. */
   'updates.pause': { params: { rolloutId: string; paused: boolean }; result: { rollout: RolloutInfo } };
   /** Make the previous target of `track` the target again and roll it out. */
@@ -682,7 +706,8 @@ export interface Methods {
    * Apply `manifest`: download the machine's layers from the hub, stage them, drain at a safe point, restart
    * onto them, report `update.progress`. Answers once accepted (not when done).
    */
-  'update.apply': { params: { manifest: UpdateManifest }; result: { state: MachineUpdateState } };
+  /** `signer`: the key `manifest.signature` verifies with (the hub vouches for it, fleet-updates.md §7). */
+  'update.apply': { params: { manifest: UpdateManifest; signer?: FleetSigningKey }; result: { state: MachineUpdateState } };
   /** The machine's current or last update, if any. */
   'update.status': { params: Empty; result: { state: MachineUpdateState | null } };
 

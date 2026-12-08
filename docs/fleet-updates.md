@@ -126,6 +126,35 @@ this Mac and is never part of the everyday flow.
   (pinned, offline, needs an app update, needs a new image, failed and rolled back). One
   **Update all**, per-machine **Update** and **Pin**, and **Roll back**.
 
+**Built (2026-12-08): the update server.** Code: `packages/hub/src/fleet*.ts`, tests
+`packages/hub/test/fleet-*.test.ts`.
+
+- **Store**: blobs in `<hub data>/updates/blobs/<hex>`; builds, track targets (with the previous one),
+  rollouts and the publishers list in `hub.db` (`fleet_*` tables). Cap `maxBytes` (CLI
+  `BIZZI_FLEET_MAX_GB`, default 10 GiB). Pruning never drops a track's target or previous target, the
+  build of a running rollout, a pinned machine's version (`pinnedVersion`, else what it runs) or a build
+  younger than an hour; orphan blobs go first, then the oldest other builds, keeping layers still shared.
+- **HTTP**: `GET|HEAD /api/updates/blob/<hex>` for any paired device or node. `PUT` for publishers only,
+  and only for a layer of a build already published (`updates.publish` first); streamed to a temp file,
+  hashed on the way, renamed into place only if hash and size match (400 on mismatch, 413 over the size).
+- **Methods**: `updates.list` (also `previous`, `publishers`, `hubKey`), `updates.publish` (fast builds
+  only; Ed25519 over `manifestSigningBytes`, `keyId` = the caller's device id, checked with its stored
+  key; `commit` must be on `dev` per the GitHub compare API, cached; republishing the same build is a
+  no-op), `updates.rollout` (also `canary`), `updates.pause`, `updates.rollback`, `updates.approve`, and
+  `updates.publishers.set` (owner devices). `update.apply` / `update.status` from a client are refused.
+- **Publishers**: owner devices, plus the node credential of a machine on the publishers list. That
+  credential gets onto `/ws` for exactly `machines.list`, `updates.publish`, `updates.rollout` (fast
+  builds on `dev-fast`) and the blob `PUT`; everything else, `subscribe` included, is refused, and
+  taking the machine off the list cuts an open connection off at the next call.
+- **CI mirror** (CLI default on; `BIZZI_FLEET_MIRROR=0`, `BIZZI_FLEET_MIRROR_MINUTES`, `BIZZI_FLEET_REPO`,
+  `GITHUB_TOKEN`): one poll for the fleet. The newest pre-release and release that carry
+  `fleet-manifest.json` (or `manifest.json`): every asset must match `SHA256SUMS.txt`; layers are
+  `fleet-<hex>`, shells their own asset names (mirrored only for platforms whose desktop app is in the
+  fleet), Node archives from nodejs.org checked against `SHASUMS256.txt` (only the fleet's platforms; others
+  are fetched when a machine needs one). The manifest is signed with the hub's key
+  (`<hub data>/updates/hub-key.json`, `keyId` = the hub's machine id) and becomes the target of `dev` or
+  `stable`; a `dev` release of the commit `dev-fast` is on becomes that track's target too.
+
 ## 5. Rollout
 
 Each machine has an **update track**, set on its machine page:
@@ -160,6 +189,21 @@ A new core is healthy once it listens, has linked to the hub, and reports the ex
 60 s. If not, the node (or the desktop app, for its own core) goes back to the previous core dir, which
 it keeps, and reports `rolled-back` with the new core's last log lines. A failed canary stops the
 rollout. **Roll back** on the Fleet page makes the previous build the target and runs the same rollout.
+
+**Built (2026-12-08): the rollout engine** (`packages/hub/src/fleet.ts`). A rollout takes the machines on
+its track (`MachineInfo.update.track`, default stable); `pinned` ones and those already on the build are
+`skipped`, offline ones stay `queued`. The canary is the one passed in, else the publisher's machine for a
+fast build, else the first online machine (mode `now` before `ask`). It gets `update.apply { manifest,
+signer }` over the node link (`signer`: the key the signature verifies with, the publishing device's or the
+hub's). It is confirmed once it reports `healthy` **and** its `MachineInfo.build.version` is the build's;
+`failed` or `rolled-back` fails the rollout; `skipped` (e.g. `update.apply` answered `unsupported`) passes
+the canary on to the next machine. Then the rest, two at a time (`concurrency`). Mode `ask` shows
+`waiting` until `updates.approve`. A machine sent an update that doesn't come back healthy within 15 min
+(`stepTimeoutMs`) counts as failed. The rollout is `done` when every machine is finished or offline; an
+offline machine, or one that joins the track later, gets the target when it next links. A new rollout on a
+track supersedes a running one. The hub's own step is recorded on `RolloutInfo.hub` (`queued`, "pending")
+and not performed yet. Nodes report `update.progress` on their global channel; the hub folds it in and
+emits `rollout.updated` (download progress at most once a second) and `updates.changed`.
 
 ## 6. Per install kind
 
@@ -311,6 +355,10 @@ A build runs code on every machine, so who may publish matters:
   the hub's key, after checking `SHA256SUMS.txt`), and every layer is checked against its hash before
   anything is staged.
 - The hub checks that a fast build's `commit` is on `origin/dev` (GitHub API) before rolling it out.
+- *Built (2026-12-08):* "nodes acting for them" means the node credentials of machines an owner device
+  put on the publishers list (`updates.publishers.set`), limited to publishing (§4). The hub sends each
+  node the key a manifest verifies with (`update.apply { signer }`): the publishing device's while it isn't
+  revoked, or the hub's own for CI builds (also in `updates.list` `hubKey`).
 - In this model the hub is trusted to say which device keys are valid. That adds no new power: a
   paired device can already open a shell terminal on any machine through the hub. If that changes
   (restricted devices, shared hubs), nodes can pin a publisher key list when they join and require

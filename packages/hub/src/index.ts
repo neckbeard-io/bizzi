@@ -57,3 +57,8 @@ export {
 } from './webpush.ts';
 export { Relay, CLOSE_REVOKED } from './relay.ts';
 export { KnowledgeSync, type KnowledgeSyncOptions } from './knowledge-sync.ts';
+export { Fleet, PUBLISHER_METHODS, FLEET_MANIFEST_ASSETS, parseState, type FleetOptions, type FleetRelay } from './fleet.ts';
+export { BlobStore, BlobTooLargeError } from './fleet-blobs.ts';
+export { manifestBlobs, signManifest, validateManifest, verifyManifest, loadOrCreateHubKey, type HubSigningKey, type ManifestBlob } from './fleet-manifest.ts';
+export { GitHub, DEFAULT_REPO, nodeDistFile, parseSums, type GitHubOptions, type Release, type ReleaseAsset } from './fleet-github.ts';
+export { FleetTable, type BuildRow, type RolloutRecord, type TrackTarget } from './fleet-store.ts';

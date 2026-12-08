@@ -195,6 +195,7 @@ const UNIMPLEMENTED = [
   'updates.pause',
   'updates.rollback',
   'updates.approve',
+  'updates.publishers.set',
   'update.apply',
   'update.status',
   // ---- Web Push (tech-choices.md D9): hub only.

@@ -941,6 +941,15 @@
         "$ref": "#/$defs/result:updates.list"
       }
     },
+    "updates.publishers.set": {
+      "description": "Owner devices only: the machines whose node credential may publish fast builds (`npm run fleet:publish` there). Such a credential may use exactly `machines.list`, `updates.publish`, `updates.rollout` (track `dev-fast`) and `PUT /api/updates/blob/<hex>` on the hub; nothing else. Replaces the whole list.",
+      "params": {
+        "$ref": "#/$defs/params:updates.publishers.set"
+      },
+      "result": {
+        "$ref": "#/$defs/result:updates.publishers.set"
+      }
+    },
     "updates.publish": {
       "description": "Offer a build (owner devices only). The hub checks the signature and, for fast builds, that `commit` is on `origin/dev`. `missing`: layer hashes to upload (`PUT /api/updates/blob/<hex>`) before a rollout.",
       "params": {
@@ -951,7 +960,7 @@
       }
     },
     "updates.rollout": {
-      "description": "Make `version` the target of `track` (default: its source's track) and roll it out; `machineIds` limits it.",
+      "description": "Make `version` the target of `track` (default: its source's track) and roll it out; `machineIds` limits it. `canary`: the machine that goes first (default: the publisher's machine for fast builds, else the first online machine on the track).",
       "params": {
         "$ref": "#/$defs/params:updates.rollout"
       },
@@ -987,7 +996,7 @@
       }
     },
     "update.apply": {
-      "description": "Apply `manifest`: download the machine's layers from the hub, stage them, drain at a safe point, restart onto them, report `update.progress`. Answers once accepted (not when done).",
+      "description": "Apply `manifest`: download the machine's layers from the hub, stage them, drain at a safe point, restart onto them, report `update.progress`. Answers once accepted (not when done). / /** `signer`: the key `manifest.signature` verifies with (the hub vouches for it, fleet-updates.md §7).",
       "params": {
         "$ref": "#/$defs/params:update.apply"
       },
@@ -2441,6 +2450,22 @@
         "source",
         "publishedAt",
         "manifest"
+      ]
+    },
+    "FleetSigningKey": {
+      "description": "A key that signs manifests: a publishing device's (keyId = its device id) or the hub's own, which signs the CI builds it mirrors (keyId = the hub's machine id). Nodes verify `UpdateManifest.signature` with it.",
+      "type": "object",
+      "properties": {
+        "keyId": {
+          "type": "string"
+        },
+        "publicKey": {
+          "$ref": "#/$defs/Ed25519PublicJwk"
+        }
+      },
+      "required": [
+        "keyId",
+        "publicKey"
       ]
     },
     "ForkSessionSpec": {
@@ -4571,6 +4596,7 @@
         "prefs.get",
         "prefs.set",
         "updates.list",
+        "updates.publishers.set",
         "updates.publish",
         "updates.rollout",
         "updates.pause",
@@ -7268,6 +7294,25 @@
               "type": "string"
             },
             "method": {
+              "const": "updates.publishers.set"
+            },
+            "params": {
+              "$ref": "#/$defs/params:updates.publishers.set"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
               "const": "updates.publish"
             },
             "params": {
@@ -7549,6 +7594,10 @@
         "reason": {
           "description": "failed: why (e.g. the canary rolled back).",
           "type": "string"
+        },
+        "hub": {
+          "description": "The hub's own step, which comes last (§5). Not automated yet: recorded as `queued` with a message once the nodes are done. Absent on `dev-fast` rollouts (the hub never takes fast builds).",
+          "$ref": "#/$defs/MachineUpdateState"
         }
       },
       "required": [
@@ -11938,6 +11987,9 @@
       "properties": {
         "manifest": {
           "$ref": "#/$defs/UpdateManifest"
+        },
+        "signer": {
+          "$ref": "#/$defs/FleetSigningKey"
         }
       },
       "required": [
@@ -11998,6 +12050,20 @@
         "manifest"
       ]
     },
+    "params:updates.publishers.set": {
+      "type": "object",
+      "properties": {
+        "machineIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "machineIds"
+      ]
+    },
     "params:updates.rollback": {
       "type": "object",
       "properties": {
@@ -12023,6 +12089,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "canary": {
+          "type": "string"
         }
       },
       "required": [
@@ -13322,7 +13391,7 @@
       "$ref": "#/$defs/Empty"
     },
     "result:updates.list": {
-      "description": "`targets`: track → version.",
+      "description": "`targets`: track → version. `previous`: track → the target before it (what `updates.rollback` goes back to). `publishers`: machine ids whose node credential may publish fast builds (`updates.publishers.set`). `hubKey`: the key the hub signs mirrored CI builds with.",
       "type": "object",
       "properties": {
         "builds": {
@@ -13342,6 +13411,21 @@
           "items": {
             "$ref": "#/$defs/RolloutInfo"
           }
+        },
+        "previous": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "publishers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "hubKey": {
+          "$ref": "#/$defs/FleetSigningKey"
         }
       },
       "required": [
@@ -13377,6 +13461,20 @@
       "required": [
         "build",
         "missing"
+      ]
+    },
+    "result:updates.publishers.set": {
+      "type": "object",
+      "properties": {
+        "publishers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "publishers"
       ]
     },
     "result:updates.rollback": {
