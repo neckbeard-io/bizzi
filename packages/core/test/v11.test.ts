@@ -18,6 +18,13 @@ import { Store } from '../src/store.ts';
 import { FakeAdapter } from '../src/testing/index.ts';
 import { makeNode, record, tempDir, waitFor } from './helpers.ts';
 
+/** The env a start got, without the ids bizzi sets for every agent (BIZZI_SESSION_ID, BIZZI_PARENT_SESSION_ID). */
+function envWithoutIds(env: Record<string, string> | undefined): Record<string, string> | undefined {
+  if (!env) return env;
+  const { BIZZI_SESSION_ID: _s, BIZZI_PARENT_SESSION_ID: _p, ...rest } = env;
+  return rest;
+}
+
 const rejectsWith = (code: string) => (err: unknown) => err instanceof BizziError && err.code === code;
 
 async function setup(t: { after: (fn: () => unknown) => void }, adapters: AgentAdapter[] = [new FakeAdapter()]) {
@@ -597,7 +604,7 @@ test('extensions: handlers, context, env provider, lifecycle and adapter dispose
 
   // Env: prepareStart, then providers in registration order (later wins).
   await idleSession(node, workspace.id);
-  assert.deepEqual(fake.starts[0]?.env, { FROM_PREPARE: '1', SHARED: 'secrets', BIZZI_AGENT: 'claude', ANTHROPIC_API_KEY: 'sk-test' });
+  assert.deepEqual(envWithoutIds(fake.starts[0]?.env), { FROM_PREPARE: '1', SHARED: 'secrets', BIZZI_AGENT: 'claude', ANTHROPIC_API_KEY: 'sk-test' });
 
   // emitSession / emitGlobal.
   const { session: login } = await node.call('agent.login', { agent: 'claude', workspaceId: workspace.id });

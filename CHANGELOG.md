@@ -18,6 +18,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - **Disconnect** in the desktop app now opens the connect screen. Before, it went straight back to this computer, so you couldn't switch to a hub from there.
 - After bizzi restarts, an agent no longer stops to wait for you because a tool call the restart cut off looked like you had declined it. It's told the restart caused it and runs the call again.
 - Opening a session with a long history no longer replays it on screen: no spinner as if it were running, no old replies streaming past. It shows a spinner while the history loads, then opens at the latest message.
+- Helper sessions keep going through restarts other sessions cause. Before, a helper cut off by ten restarts in a row (each other session's install) stopped and waited for a message, even though none of them was its doing.
 
 ## v0.2.0 — 2026-12-05
 

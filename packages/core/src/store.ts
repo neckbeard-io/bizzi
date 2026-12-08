@@ -64,13 +64,23 @@ export interface SessionState {
    * running (it shut down, or was killed and found the turn open or the work listed at load). Once the
    * node is back, `Sessions.resumeInterrupted` sends a continuation so the agent carries on instead of
    * waiting for a message. `at`: when it was cut off. `idle`: the turn had already ended, so only the
-   * background work was cut off. `background`: the work that died with the agent process.
+   * background work was cut off. `background`: the work that died with the agent process. `self`: this
+   * session caused the restart (it ran `install:local`; see `RESTART_CAUSE_FILE`).
    */
-  interruptedTurn?: { at: string; planned?: true; idle?: true; background?: InterruptedWork[] };
+  interruptedTurn?: { at: string; planned?: true; idle?: true; background?: InterruptedWork[]; self?: true };
   /** Automatic resumes after a crash since someone last sent a message; capped so a crash loop can't spin. */
   autoResumes?: number;
-  /** Automatic resumes after a clean stop (`interruptedTurn.planned`) since the last message; capped higher. */
+  /**
+   * Automatic resumes after a clean stop this session caused itself (`interruptedTurn.self`: it ran the
+   * install that restarted bizzi) since the last message; capped, so a turn that restarts bizzi can't loop.
+   */
   plannedResumes?: number;
+  /**
+   * Automatic resumes after clean stops something else caused (another session's install, an update)
+   * since the last message. Only a high backstop: in a fan-out, helpers are cut off by each other's
+   * installs many times and must keep going.
+   */
+  externalResumes?: number;
   /** Cross-machine helper (spec §12.4): the parent's agent and mode, for the permission cap on `session.set`. */
   remoteParent?: { machineId: string; agent: AgentKind; permissionMode?: string };
   /** Last known spend of this session's helpers on other machines, by helper id (counted in its tree). */

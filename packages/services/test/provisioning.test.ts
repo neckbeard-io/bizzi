@@ -8,6 +8,13 @@ import { parseRecipe, RecipeSet } from '@bizzi/provision';
 import { createProvisioningExtension, MemorySecretBackend, SecretStore } from '../src/index.ts';
 import { harness, tempDir, waitFor, type Harness } from './helpers.ts';
 
+/** The env a start got, without the ids bizzi sets for every agent (BIZZI_SESSION_ID, BIZZI_PARENT_SESSION_ID). */
+function envWithoutIds(env: Record<string, string> | undefined): Record<string, string> | undefined {
+  if (!env) return env;
+  const { BIZZI_SESSION_ID: _s, BIZZI_PARENT_SESSION_ID: _p, ...rest } = env;
+  return rest;
+}
+
 // A fake recipe under a real agent name (so it is a valid AgentKind); its steps only echo, sleep
 // and write inside a temp tools dir. Nothing real is ever installed.
 const FAKE_OPENCODE = `
@@ -243,7 +250,7 @@ describe('provisioning extension', () => {
     assert.equal(claude.starts[0]!.env?.OPENAI_API_KEY, undefined);
     await h.node.call('session.create', { workspaceId: workspace.id, agent: 'codex' });
     await waitFor(() => codex.starts.length === 1, 'codex start');
-    assert.deepEqual(codex.starts[0]!.env, { OPENAI_API_KEY: 'sk-openai' });
+    assert.deepEqual(envWithoutIds(codex.starts[0]!.env), { OPENAI_API_KEY: 'sk-openai' });
 
     await h.call(ext, 'agent.deleteSecret', { agent: 'claude', name: 'ANTHROPIC_API_KEY' });
     await h.call(ext, 'agent.deleteSecret', { agent: 'claude', name: 'ANTHROPIC_API_KEY' }); // idempotent

@@ -50,6 +50,7 @@ export {
   type StartHints,
   type RestartOutcome,
 } from './sessions.ts';
+export { RESTART_CAUSE_FILE, RESTART_CAUSE_MAX_AGE_MS, takeRestartCause, type RestartCause } from './restart-cause.ts';
 export { Restarts, installKey, precheckProblem, staleReason, type RestartsDeps } from './restart.ts';
 export { Workspaces, sanitizeBranch } from './workspaces.ts';
 export { AUTO_TITLE_MAX, autoTitle, cleanSuggestedTitle, isPlaceholderTitle, messageText, type TitleSuggester } from './titles.ts';

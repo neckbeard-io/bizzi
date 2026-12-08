@@ -360,6 +360,13 @@ export const MAX_AUTO_RESUMES = 3;
 export const MAX_PLANNED_RESUMES = 10;
 
 /**
+ * The backstop for turns cut off by clean stops something else caused (another session's install, an
+ * update). Fan-outs restart bizzi often (every helper installs after its merge), and a helper nobody
+ * messages must not stall at MAX_PLANNED_RESUMES because of restarts it had nothing to do with.
+ */
+export const MAX_EXTERNAL_RESUMES = 50;
+
+/**
  * A restart stops the agent mid-turn, so a tool call that was still running gets a result the agent
  * itself writes for an interruption. Claude Code words that as the user refusing ("The user doesn't
  * want to take this action right now. STOP…"), which the agent would otherwise obey. Say where it came from.
@@ -1011,9 +1018,13 @@ export class Sessions {
       if (rt.deleted || rt.state.closed || rt.info.status === 'ended' || rt.info.mode !== 'structured' || !rt.adapter) continue;
       // Crashes and clean stops are counted apart: a turn that keeps crashing the node stops soon,
       // one that a run of planned restarts keeps cutting off carries on for longer.
+      // Clean stops count apart by cause: one this session caused (it ran the install) against
+      // MAX_PLANNED_RESUMES, one something else caused only against the high MAX_EXTERNAL_RESUMES.
       const planned = cut.planned === true;
-      const tries = (planned ? rt.state.plannedResumes : rt.state.autoResumes) ?? 0;
-      if (tries >= (planned ? MAX_PLANNED_RESUMES : MAX_AUTO_RESUMES)) {
+      const kind = !planned ? 'autoResumes' : cut.self ? 'plannedResumes' : 'externalResumes';
+      const cap = kind === 'autoResumes' ? MAX_AUTO_RESUMES : kind === 'plannedResumes' ? MAX_PLANNED_RESUMES : MAX_EXTERNAL_RESUMES;
+      const tries = rt.state[kind] ?? 0;
+      if (tries >= cap) {
         this.#append(rt, {
           type: 'error',
           data: {
@@ -1024,13 +1035,12 @@ export class Sessions {
         });
         continue;
       }
-      if (planned) rt.state.plannedResumes = tries + 1;
-      else rt.state.autoResumes = tries + 1;
+      rt.state[kind] = tries + 1;
       this.#persist(rt);
       try {
         await this.#send(rt.info.id, [{ type: 'text', text: continueAfterRestart(cut) }], true);
         resumed.push(rt.info.id);
-        this.#log.log('info', 'resumed an interrupted turn', { sessionId: rt.info.id, attempt: tries + 1, planned });
+        this.#log.log('info', 'resumed an interrupted turn', { sessionId: rt.info.id, attempt: tries + 1, planned, ...(planned ? { self: cut.self === true } : {}) });
       } catch (err) {
         this.#log.log('warn', 'could not resume an interrupted turn', { sessionId: rt.info.id, err });
         if (!this.#closed && !rt.deleted) {
@@ -1049,7 +1059,7 @@ export class Sessions {
    * Remember a structured turn bizzi is about to cut off, or background work the agent left running
    * between turns (it dies with the agent process), for resumeInterrupted.
    */
-  #markInterrupted(rt: Runtime, planned: boolean): void {
+  #markInterrupted(rt: Runtime, planned: boolean, self = false): void {
     if (rt.info.mode !== 'structured' || rt.state.closed) return;
     const work = (rt.info.background ?? []).map((t) => ({ kind: t.kind, description: t.description }));
     const turn = Boolean(rt.state.currentTurnId);
@@ -1059,6 +1069,7 @@ export class Sessions {
       ...(planned ? { planned: true as const } : {}),
       ...(turn ? {} : { idle: true as const }),
       ...(work.length > 0 ? { background: work } : {}),
+      ...(planned && self ? { self: true as const } : {}),
     };
     this.#persist(rt);
   }
@@ -1088,10 +1099,11 @@ export class Sessions {
       rt.state.budgetBlocked = undefined;
       this.#persist(rt);
     }
-    if (!auto && (rt.state.autoResumes || rt.state.plannedResumes || rt.state.interruptedTurn)) {
+    if (!auto && (rt.state.autoResumes || rt.state.plannedResumes || rt.state.externalResumes || rt.state.interruptedTurn)) {
       // Someone is driving the session again: the automatic-resume count starts over.
       rt.state.autoResumes = undefined;
       rt.state.plannedResumes = undefined;
+      rt.state.externalResumes = undefined;
       rt.state.interruptedTurn = undefined;
       this.#persist(rt);
     }
@@ -1468,12 +1480,15 @@ export class Sessions {
     return n;
   }
 
-  /** Stop every adapter session. Session status is left as-is so a restart can resume them. */
-  async close(): Promise<void> {
+  /**
+   * Stop every adapter session. Session status is left as-is so a restart can resume them.
+   * `causedBy`: the session whose own action restarted bizzi (it ran `install:local`), if known.
+   */
+  async close(o: { causedBy?: string } = {}): Promise<void> {
     if (this.#closed) return;
     this.#draining = true;
     // Before stopping: the agent's final turn.completed (interrupted) clears the turn as it goes.
-    for (const rt of this.#byId.values()) this.#markInterrupted(rt, true);
+    for (const rt of this.#byId.values()) this.#markInterrupted(rt, true, rt.info.id === o.causedBy);
     await Promise.all([...this.#byId.values()].map((rt) => this.#stopHandle(rt)));
     for (const rt of this.#byId.values()) {
       clearTimeout(rt.interruptTimer);
@@ -1603,8 +1618,16 @@ export class Sessions {
       rt.injection = { at: new Date().toISOString(), ...(extrasOff ? { off: extrasOff } : {}), parts: report ?? [] };
       const agentEnv = this.#d.agentEnv ? await this.#d.agentEnv(rt.info.agent) : {};
       const opts: StartSessionOptions = { ...extra, sessionId, mode: rt.info.mode, cwd: ws.path };
-      const env = { ...extra.env, ...agentEnv };
-      if (Object.keys(env).length > 0) opts.env = env;
+      // BIZZI_SESSION_ID: lets tools the agent runs say which session they act for (install:local
+      // records it as the restart's cause; see RESTART_CAUSE_FILE).
+      const env: Record<string, string> = {
+        BIZZI_SESSION_ID: rt.info.id,
+        // Helpers know they are one: `install:local` leaves installing to the session that started them.
+        ...(rt.info.spawnedBy ? { BIZZI_PARENT_SESSION_ID: rt.info.spawnedBy } : {}),
+        ...extra.env,
+        ...agentEnv,
+      };
+      opts.env = env;
       this.#deriveBilling(rt, env);
       if (rt.info.model) opts.model = rt.info.model;
       if (rt.info.permissionMode) opts.permissionMode = rt.info.permissionMode;
@@ -2615,6 +2638,7 @@ export class Sessions {
     if (rt.state.interruptedTurn) state.interruptedTurn = rt.state.interruptedTurn;
     if (rt.state.autoResumes) state.autoResumes = rt.state.autoResumes;
     if (rt.state.plannedResumes) state.plannedResumes = rt.state.plannedResumes;
+    if (rt.state.externalResumes) state.externalResumes = rt.state.externalResumes;
     if (rt.state.remoteParent) state.remoteParent = rt.state.remoteParent;
     if (rt.state.remoteSpent) state.remoteSpent = rt.state.remoteSpent;
     this.#d.store.putSession({ info: rt.info, state });
