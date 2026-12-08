@@ -177,6 +177,12 @@ export const NODE_HUB_METHODS = ['machines.list', 'workspaces.list', 'sessions.l
  */
 export const NODE_LOCAL_METHODS = ['hub.status', 'hub.join'] as const;
 
+/**
+ * Applying an update (fleet-updates.md): only the hub itself (over the node link) or the machine's own local
+ * connections may call these. The hub never relays them from a client.
+ */
+export const UPDATE_NODE_METHODS = ['update.apply', 'update.status'] as const;
+
 /** Node-to-node methods the hub forwards to `params.machineId` with `caller` stamped. */
 export const NODE_RELAYED_METHODS = [
   'helper.start',

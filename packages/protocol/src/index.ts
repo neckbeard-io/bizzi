@@ -3,6 +3,7 @@ export * from './bin-path.ts';
 export * from './capabilities.ts';
 export * from './envelope.ts';
 export * from './events.ts';
+export * from './fleet.ts';
 export * from './hub.ts';
 export * from './ids.ts';
 export * from './methods.ts';

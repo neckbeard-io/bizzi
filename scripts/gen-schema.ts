@@ -26,7 +26,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PROTOCOL = join(ROOT, 'packages/protocol');
 const OUT = join(ROOT, 'docs/protocol.schema.json');
 /** The wire protocol. adapter.ts (internal adapter contract) and ids.ts (id helpers) are not on the wire. */
-const WIRE_FILES = ['model.ts', 'capabilities.ts', 'methods.ts', 'events.ts', 'envelope.ts', 'hub.ts'];
+const WIRE_FILES = ['model.ts', 'fleet.ts', 'capabilities.ts', 'methods.ts', 'events.ts', 'envelope.ts', 'hub.ts'];
 /** Maps expanded into per-entry $defs instead of being emitted as objects. */
 const MAPS = { methods: 'Methods', session: 'SessionEventMap', global: 'GlobalEventMap' } as const;
 /** Generic / mapped helpers whose $defs are built from the maps (or that are type-level only). */
