@@ -1,10 +1,12 @@
-// Sandboxed preload: exposes exactly `window.bizzi = { connection, getConnection, onConnection,
-// coreStarting, platform, versions, accentColor, titleBar, isFullScreen, log, setChrome, updates, hubs }`, applies menu
-// navigation (a hash route) to the page's location and passes menu commands on as `bizzi:command` window events.
+// Sandboxed preload: exposes exactly `window.bizzi = { shellApi, connection, getConnection, onConnection,
+// coreStarting, platform, versions, accentColor, titleBar, isFullScreen, log, setChrome, setMenu, updates, hubs }`,
+// applies menu navigation (a hash route) to the page's location and passes menu commands on as `bizzi:command`
+// window events. When this changes in a way the UI relies on, bump SHELL_API (shared/ipc.ts).
 // Nothing else from Electron or Node reaches the page.
 
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_CONNECTION, IPC_FULLSCREEN, IPC_HUB_ALLOW, IPC_HUB_FORGET, IPC_LOG, IPC_NAVIGATE, isConnection, isMenuCommand, isMenuRoute, type BizziConnection, type Bootstrap, type HubAllowResult } from '../shared/ipc.ts';
+import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_CONNECTION, IPC_FULLSCREEN, IPC_HUB_ALLOW, IPC_HUB_FORGET, IPC_LOG, IPC_MENU, IPC_NAVIGATE, SHELL_API, isConnection, isMenuRoute, type BizziConnection, type Bootstrap, type HubAllowResult } from '../shared/ipc.ts';
+import { isCommandId } from '../shared/menu.ts';
 import { IPC_UPDATE_ACTION, IPC_UPDATE_STATE, type UpdateAction, type UpdateState } from '../shared/update.ts';
 
 const boot = (ipcRenderer.sendSync(IPC_BOOTSTRAP) as Bootstrap | null) ?? { connection: null, appVersion: '0.0.0' };
@@ -14,6 +16,8 @@ let connection: BizziConnection | null = boot.connection ? { url: boot.connectio
 const connectionListeners = new Set<(c: BizziConnection) => void>();
 
 contextBridge.exposeInMainWorld('bizzi', {
+  // What this shell's bridge offers (SHELL_API); older shells have none.
+  shellApi: SHELL_API,
   // As the page loaded; `getConnection()` is the current one.
   connection: connection ? { ...connection } : undefined,
   getConnection: (): BizziConnection | undefined => (connection ? { ...connection } : undefined),
@@ -35,6 +39,8 @@ contextBridge.exposeInMainWorld('bizzi', {
   // Only the color fields go over IPC; main validates them again.
   setChrome: (c: { background?: unknown; card?: unknown; sidebar?: unknown; foreground?: unknown; dark?: unknown }) =>
     ipcRenderer.send(IPC_CHROME, { background: c?.background, card: c?.card, sidebar: c?.sidebar, foreground: c?.foreground, dark: c?.dark }),
+  // The UI's menu entries (shared/menu.ts `UiMenu`); main validates them and rebuilds the menu.
+  setMenu: (menu: unknown): void => ipcRenderer.send(IPC_MENU, menu),
   // Self-updater (src/update/): main validates every action and returns the new state.
   updates: {
     get: (): Promise<UpdateState | null> => ipcRenderer.invoke(IPC_UPDATE_ACTION, 'get'),
@@ -64,9 +70,9 @@ ipcRenderer.on(IPC_NAVIGATE, (_e, hash: unknown) => {
   if (isMenuRoute(hash)) (globalThis as unknown as { location: { hash: string } }).location.hash = hash;
 });
 
-// Application menu → UI command (New Workspace, New Session): the UI runs it for the page it shows.
+// Application menu → UI command (a menu entry's command id): the UI runs it for the page it shows.
 ipcRenderer.on(IPC_COMMAND, (_e, command: unknown) => {
-  if (!isMenuCommand(command)) return;
+  if (!isCommandId(command)) return;
   const g = globalThis as unknown as { dispatchEvent(e: unknown): boolean; CustomEvent: new (type: string, init: { detail: string }) => unknown };
   g.dispatchEvent(new g.CustomEvent('bizzi:command', { detail: command }));
 });

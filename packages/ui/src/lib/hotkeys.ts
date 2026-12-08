@@ -80,7 +80,10 @@ export function isStopKey(e: KeyLike & { isComposing?: boolean; defaultPrevented
   return !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
 }
 
-/** Commands the desktop app's menu sends (preload → `bizzi:command` window event). */
+/**
+ * Commands the desktop app's menu sends (preload → `bizzi:command` window event): those in lib/appMenu.ts,
+ * and these six from shells that show their own built-in entries, so keep handling them.
+ */
 export const MENU_COMMANDS: Readonly<Record<string, HotkeyId>> = {
   'new-workspace': 'newWorkspace',
   'new-session': 'newSession',

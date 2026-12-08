@@ -203,6 +203,21 @@ relies on. Rules:
 
 With menus and chrome driven by the ui, most of that ~1/6 becomes ui changes that a fast build delivers.
 
+**Built (2026-12-07): the ui-driven menu and `shellApi` 1.** The ui sends its menu entries with
+`window.bizzi.setMenu(menu)` (renderer → main `bizzi:menu`, fire and forget). `menu` fills sections of the
+shell's frame, `{ file?, edit?, view?, go?, help?: entry[] }`, where an entry is
+`{ label, command | route, accelerator?, registerAccelerator?, enabled?, checked? }` or
+`{ type: 'separator' }`. Main validates it (`parseUiMenu`, `apps/desktop/src/shared/menu.ts`: command ids,
+`#/…` routes, accelerator syntax, size limits; the shell's own keys such as ⇧⌘W or ⌘C stay the shell's) and
+rebuilds the menu. A click on a `route` entry opens it (`bizzi:navigate`); on a `command` entry it sends the
+id back (`bizzi:command`), which the preload re-dispatches as a `bizzi:command` window event. The shell keeps
+the app menu (About, Check for Updates, Settings, Hide, Quit), the Edit roles, reload/zoom/full screen,
+Back/Forward, Close Window, the Window menu and Help's own items. Until the page sends its entries, and for
+older uis that never do, it shows a built-in copy (`DEFAULT_UI_MENU`) whose commands are the six every ui
+keeps handling; a full page load resets to it. The ui's entries live in `packages/ui/src/lib/appMenu.ts`.
+`window.bizzi.shellApi` is `SHELL_API` in `apps/desktop/src/shared/ipc.ts` (1: `setMenu`). Window chrome
+(`setChrome` reporting the layout) is not done yet.
+
 ### 6.2 Host (`install.sh --node`)
 
 Same core and ui layers, written to `~/.local/share/bizzi-node/core/<id>/`. `bizzi-node` points at

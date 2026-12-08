@@ -1,14 +1,17 @@
-// The application menu. Items that open a part of the UI send a hash route to the renderer
-// (`MenuActions.navigate`, applied by the preload), so the menu needs no knowledge of the UI's state.
+// The application menu. The shell owns its frame (app menu, Edit roles, reload/zoom, Back/Forward, Window,
+// Help's own items); the UI's entries (shared/menu.ts: sent by the page over IPC_MENU, or the built-in
+// `DEFAULT_UI_MENU`) fill the File, Edit, View, Go and Help sections. A UI entry either opens a hash route
+// (`MenuActions.navigate`, applied by the preload) or sends its command id back to the page
+// (`MenuActions.command`), so the menu needs no knowledge of the UI's state.
 
 import type { MenuItemConstructorOptions } from 'electron';
-import type { MenuCommand } from '../shared/ipc.ts';
+import { acceleratorKey, DEFAULT_UI_MENU, type MenuSection, type UiMenu, type UiMenuEntry } from '../shared/menu.ts';
 
 export interface MenuActions {
   /** Show the window and open this UI route (`#/…`). */
   navigate(hash: string): void;
   /** Show the window and run a UI command where the page is (`bizzi:command`). */
-  command(name: MenuCommand): void;
+  command(id: string): void;
   back(): void;
   forward(): void;
   showCoreLog(): void;
@@ -17,22 +20,70 @@ export interface MenuActions {
   checkForUpdates(): void;
 }
 
-/** Hash routes the menu opens; the preload accepts only this shape (`isMenuRoute`, shared/ipc.ts). */
-export const MENU_ROUTES = {
-  ask: '#/ask',
-  addWorkspace: '#/workspaces?add=1',
-  devices: '#/settings/devices',
+/** The shell's own hash routes. */
+export const SHELL_ROUTES = {
   settings: '#/settings',
-  updates: '#/settings/updates',
-  machines: '#/machines',
-  inbox: '#/inbox',
-  knowledge: '#/knowledge',
 } as const;
 
-export function appMenu(platform: NodeJS.Platform, a: MenuActions): MenuItemConstructorOptions[] {
+/**
+ * Keys the shell's own items and roles take, as `acceleratorKey`s. UI entries can't have them
+ * (`parseUiMenu`'s `taken`): ⇧⌘W must stay Close Window, ⌘, Settings, ⌘C Copy and so on.
+ */
+export function shellAccelerators(platform: NodeJS.Platform): Set<string> {
+  const mac = platform === 'darwin';
+  const own = [
+    'CmdOrCtrl+,',
+    'CmdOrCtrl+Shift+W',
+    'CmdOrCtrl+[',
+    'CmdOrCtrl+]',
+    // Roles' default keys.
+    'CmdOrCtrl+Z',
+    'CmdOrCtrl+Shift+Z',
+    'CmdOrCtrl+X',
+    'CmdOrCtrl+C',
+    'CmdOrCtrl+V',
+    'CmdOrCtrl+A',
+    'CmdOrCtrl+R',
+    'CmdOrCtrl+Shift+R',
+    'CmdOrCtrl+0',
+    'CmdOrCtrl+Plus',
+    'CmdOrCtrl+=',
+    'CmdOrCtrl+-',
+    'CmdOrCtrl+M',
+    ...(mac
+      ? ['Cmd+Q', 'Cmd+H', 'Cmd+Alt+H', 'Cmd+Alt+I', 'Cmd+Ctrl+F', 'Cmd+Shift+Alt+V']
+      : ['Ctrl+Y', 'Ctrl+Shift+I', 'F11', 'Alt+F4']),
+  ];
+  return new Set(own.map((a) => acceleratorKey(a, mac)));
+}
+
+function renderEntries(entries: readonly UiMenuEntry[] | undefined, a: MenuActions): MenuItemConstructorOptions[] {
+  return (entries ?? []).map((e): MenuItemConstructorOptions => {
+    if ('type' in e) return { type: 'separator' };
+    const route = e.route;
+    const command = e.command;
+    return {
+      label: e.label,
+      ...(e.checked !== undefined ? { type: 'checkbox', checked: e.checked } : {}),
+      ...(e.accelerator ? { accelerator: e.accelerator, ...(e.registerAccelerator === false ? { registerAccelerator: false } : {}) } : {}),
+      ...(e.enabled === false ? { enabled: false } : {}),
+      click: () => (route !== undefined ? a.navigate(route) : command !== undefined ? a.command(command) : undefined),
+    };
+  });
+}
+
+/**
+ * The full menu: the shell's frame with `ui`'s entries in it (`DEFAULT_UI_MENU` until the page sends its
+ * own). `ui` is expected to have gone through `parseUiMenu`.
+ */
+export function appMenu(platform: NodeJS.Platform, a: MenuActions, ui: UiMenu = DEFAULT_UI_MENU): MenuItemConstructorOptions[] {
   const mac = platform === 'darwin';
   const sep: MenuItemConstructorOptions = { type: 'separator' };
-  const settings: MenuItemConstructorOptions = { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => a.navigate(MENU_ROUTES.settings) };
+  const section = (s: MenuSection) => renderEntries(ui[s], a);
+  /** `items` with a separator after (`'after'`) or before them, when there are any. */
+  const block = (items: MenuItemConstructorOptions[], where: 'before' | 'after'): MenuItemConstructorOptions[] =>
+    items.length === 0 ? [] : where === 'after' ? [...items, sep] : [sep, ...items];
+  const settings: MenuItemConstructorOptions = { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => a.navigate(SHELL_ROUTES.settings) };
   const updates: MenuItemConstructorOptions = { label: 'Check for Updates…', click: () => a.checkForUpdates() };
   return [
     ...(mac
@@ -59,22 +110,14 @@ export function appMenu(platform: NodeJS.Platform, a: MenuActions): MenuItemCons
     {
       label: 'File',
       submenu: [
-        // ⌘N / ⌘T / ⌘W are the UI's hotkeys (Settings › Hotkeys, switchable per device): shown here, not
-        // registered, so the keys reach the page and the UI decides; a click runs the command regardless.
-        { label: 'New Workspace…', accelerator: 'CmdOrCtrl+N', registerAccelerator: false, click: () => a.command('new-workspace') },
-        { label: 'New Session', accelerator: 'CmdOrCtrl+T', registerAccelerator: false, click: () => a.command('new-session') },
-        { label: 'New Prompt…', accelerator: 'CmdOrCtrl+Shift+N', click: () => a.navigate(MENU_ROUTES.ask) },
-        { label: 'Pair a Device…', click: () => a.navigate(MENU_ROUTES.devices) },
-        sep,
-        ...(mac ? [] : [settings, sep]),
-        // ⌘W ends the open session (reopenable from the sidebar's Ended group) and closes the window on
-        // other pages; the window itself closes with ⇧⌘W.
-        { label: 'Close Session', accelerator: 'CmdOrCtrl+W', registerAccelerator: false, click: () => a.command('close-session') },
+        // Close Window follows the UI's last group (Close Session in the default entries) on macOS.
+        ...(mac ? section('file') : [...block(section('file'), 'after'), settings, sep]),
+        // The window closes with ⇧⌘W: ⌘W is the UI's (Close Session).
         { role: 'close', label: 'Close Window', accelerator: 'CmdOrCtrl+Shift+W' },
         ...(mac ? [] : [{ role: 'quit', label: 'Quit bizzi' } satisfies MenuItemConstructorOptions]),
       ],
     },
-    // The stock Edit menu plus Find in Session (⌘F, a UI hotkey: shown, not registered, so the page decides).
+    // The stock Edit menu plus the UI's entries (Find in Session).
     {
       role: 'editMenu',
       submenu: [
@@ -85,20 +128,13 @@ export function appMenu(platform: NodeJS.Platform, a: MenuActions): MenuItemCons
         { role: 'copy' },
         { role: 'paste' },
         ...(mac ? ([{ role: 'pasteAndMatchStyle' }, { role: 'delete' }, { role: 'selectAll' }] satisfies MenuItemConstructorOptions[]) : ([{ role: 'delete' }, sep, { role: 'selectAll' }] satisfies MenuItemConstructorOptions[])),
-        sep,
-        { label: 'Find in Session', accelerator: 'CmdOrCtrl+F', registerAccelerator: false, click: () => a.command('find') },
+        ...block(section('edit'), 'before'),
       ],
     },
     {
       label: 'View',
       submenu: [
-        { label: 'Machines', accelerator: 'CmdOrCtrl+1', click: () => a.navigate(MENU_ROUTES.machines) },
-        { label: 'Inbox', accelerator: 'CmdOrCtrl+2', click: () => a.navigate(MENU_ROUTES.inbox) },
-        { label: 'Knowledge', accelerator: 'CmdOrCtrl+3', click: () => a.navigate(MENU_ROUTES.knowledge) },
-        sep,
-        // A UI hotkey like ⌘T: shown, not registered, so the page decides (it can be switched off there).
-        { label: 'Toggle Sidebar by State', accelerator: 'CmdOrCtrl+G', registerAccelerator: false, click: () => a.command('group-by-state') },
-        sep,
+        ...block(section('view'), 'after'),
         { role: 'reload' },
         { role: 'forceReload' },
         { role: 'toggleDevTools' },
@@ -113,8 +149,7 @@ export function appMenu(platform: NodeJS.Platform, a: MenuActions): MenuItemCons
     {
       label: 'Go',
       submenu: [
-        { label: 'Go to…', accelerator: 'CmdOrCtrl+K', registerAccelerator: false, click: () => a.command('quick-switch') },
-        sep,
+        ...block(section('go'), 'after'),
         { label: 'Back', accelerator: 'CmdOrCtrl+[', click: () => a.back() },
         { label: 'Forward', accelerator: 'CmdOrCtrl+]', click: () => a.forward() },
       ],
@@ -127,6 +162,7 @@ export function appMenu(platform: NodeJS.Platform, a: MenuActions): MenuItemCons
     {
       role: 'help',
       submenu: [
+        ...block(section('help'), 'after'),
         { label: 'Show Core Log', click: () => a.showCoreLog() },
         { label: 'Open Data Folder', click: () => a.openDataDir() },
         ...(mac ? [] : [sep, updates, { role: 'about', label: 'About bizzi' } satisfies MenuItemConstructorOptions]),

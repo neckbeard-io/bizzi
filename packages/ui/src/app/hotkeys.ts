@@ -1,10 +1,12 @@
 // App-wide hotkeys (Settings › Hotkeys): the per-device on/off switches, the window keydown listener the
-// shell installs, and the actions. The desktop menu shows the same shortcuts without registering them,
-// so the keys land here; clicking the menu item arrives as a `bizzi:command` window event (preload).
+// shell installs, and the actions. In the desktop app the UI also sends its menu entries (lib/appMenu.ts),
+// which show the same shortcuts without registering them, so the keys land here; clicking a menu entry
+// arrives as a `bizzi:command` window event (preload).
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { selectMachineOnline, selectTargetMachineId } from '@bizzi/client';
 import type { BizziStore } from '@bizzi/client';
 import { preferredProfile } from '@bizzi/protocol';
+import { APP_MENU } from '../lib/appMenu.ts';
 import { MENU_COMMANDS, isMacPlatform, matchHotkey, readHotkeyPrefs } from '../lib/hotkeys.ts';
 import type { HotkeyId, HotkeyPrefs } from '../lib/hotkeys.ts';
 import { defaultAgent, profileSessionParams } from '../lib/newSession.ts';
@@ -171,7 +173,8 @@ function run(id: HotkeyId, store: BizziStore, route: Route): void {
 }
 
 /**
- * The shell's listener: hotkeys switched on in Settings › Hotkeys, and desktop menu commands (always).
+ * The shell's listener: hotkeys switched on in Settings › Hotkeys, and desktop menu commands (always). In the
+ * desktop app it also hands the menu bar the UI's entries.
  * Capture phase, so editors and terminals that handle keys themselves don't swallow ⌘N / ⌘T / ⌘W / ⌘G / ⌘F / ⌘K first.
  */
 export function useGlobalHotkeys(store: BizziStore, route: Route): void {
@@ -199,6 +202,8 @@ export function useGlobalHotkeys(store: BizziStore, route: Route): void {
     };
     window.addEventListener('keydown', onKey, { capture: true });
     window.addEventListener('bizzi:command', onCommand);
+    // The desktop app's menu bar shows these entries (shells before API 1 show their own copy).
+    window.bizzi?.setMenu?.(APP_MENU);
     return () => {
       window.removeEventListener('keydown', onKey, { capture: true });
       window.removeEventListener('bizzi:command', onCommand);

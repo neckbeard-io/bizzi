@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AgentListing } from '@bizzi/protocol';
-import { HOTKEYS, hotkeyLabel, isMacPlatform, isStopKey, matchHotkey, readHotkeyPrefs } from '../src/lib/hotkeys.ts';
+import { APP_MENU, menuCommands } from '../src/lib/appMenu.ts';
+import { HOTKEYS, MENU_COMMANDS, hotkeyLabel, isMacPlatform, isStopKey, matchHotkey, readHotkeyPrefs } from '../src/lib/hotkeys.ts';
 import type { KeyLike } from '../src/lib/hotkeys.ts';
 import { defaultAgent, profileSessionParams, resolveMode } from '../src/lib/newSession.ts';
 import { groupWorkspaces, readCollapsed } from '../src/lib/sidebarTree.ts';
@@ -102,4 +103,15 @@ test('hotkeys: a bare Esc stops the turn; with modifiers, held, mid-IME or alrea
   assert.equal(isStopKey({ ...key('Escape'), isComposing: true }), false);
   assert.equal(isStopKey({ ...key('Escape'), defaultPrevented: true }), false, 'a menu or find bar closed on it');
   assert.equal(isStopKey(key('Enter')), false);
+});
+
+test('desktop menu: every command the UI’s menu sends has a handler; routes are hash routes', () => {
+  for (const c of menuCommands(APP_MENU)) assert.ok(c in MENU_COMMANDS, `no handler for ${c}`);
+  for (const entries of Object.values(APP_MENU)) {
+    for (const e of entries ?? []) {
+      if ('type' in e) continue;
+      assert.ok((e.command === undefined) !== (e.route === undefined), `${e.label}: exactly one of command and route`);
+      if (e.route !== undefined) assert.match(e.route, /^#\//);
+    }
+  }
 });
