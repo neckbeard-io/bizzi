@@ -6,6 +6,9 @@ Entries are added with the change, not reconstructed at release time; the rules 
 
 ## Unreleased
 
+### Fixed
+- The message box's effort chip always shows the effort level: "default effort" until a Claude session reports its level, which now happens at its first tool call instead of the end of its first reply.
+
 ## v0.2.0 — 2026-12-05
 
 ### Added

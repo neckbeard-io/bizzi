@@ -23,6 +23,7 @@ import type {
   CanUseTool,
   ElicitationResult,
   HookCallbackMatcher,
+  HookJSONOutput,
   HookEvent,
   OnElicitation,
   PermissionResult,
@@ -386,25 +387,23 @@ export class ClaudeSession implements AdapterSession {
   }
 
   /**
-   * SDK hooks the session needs. Claude Code doesn't put the applied effort in its init message, but a
-   * main-thread Stop hook carries it, so a session with no effort picked learns the real level after a turn.
+   * SDK hooks the session needs. Claude Code doesn't put the applied effort in its init message, but
+   * main-thread PreToolUse and Stop hooks carry it, so a session with no effort picked learns the real
+   * level at its first tool call, or at the end of its first turn.
    */
   readonly hooks: Partial<Record<HookEvent, HookCallbackMatcher[]>> = {
-    Stop: [
-      {
-        hooks: [
-          (input) => {
-            const level = (input as { effort?: { level?: unknown } | null }).effort?.level;
-            if (!input.agent_id && typeof level === 'string' && level && level !== this.#info.effort) {
-              this.#info.effort = level;
-              this.#emit({ type: 'session.info', data: { effort: level } });
-            }
-            return Promise.resolve({});
-          },
-        ],
-      },
-    ],
+    PreToolUse: [{ hooks: [(input) => this.#learnEffort(input)] }],
+    Stop: [{ hooks: [(input) => this.#learnEffort(input)] }],
   };
+
+  #learnEffort(input: { agent_id?: string }): Promise<HookJSONOutput> {
+    const level = (input as { effort?: { level?: unknown } | null }).effort?.level;
+    if (!input.agent_id && typeof level === 'string' && level && level !== this.#info.effort) {
+      this.#info.effort = level;
+      this.#emit({ type: 'session.info', data: { effort: level } });
+    }
+    return Promise.resolve({});
+  }
 
   // ---------------------------------------------------------------- approvals
 

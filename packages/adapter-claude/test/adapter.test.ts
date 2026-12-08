@@ -531,11 +531,12 @@ test('set(): model, permission mode and effort go through the SDK controls', asy
   await session.stop();
 });
 
-test('the Stop hook reports the applied effort; configured hooks are kept', async () => {
+test('the PreToolUse and Stop hooks report the applied effort; configured hooks are kept', async () => {
   const mine = async () => ({});
   const { session, c, fq } = await setup(() => {}, {}, { sdkOptions: { hooks: { Stop: [{ hooks: [mine] }], PreToolUse: [{ hooks: [mine] }] } } });
   const hooks = fq.options.hooks!;
-  assert.equal(hooks.PreToolUse?.[0]?.hooks[0], mine);
+  assert.equal(hooks.PreToolUse?.length, 2);
+  assert.equal(hooks.PreToolUse?.[1]?.hooks[0], mine);
   assert.equal(hooks.Stop?.length, 2);
   assert.equal(hooks.Stop?.[1]?.hooks[0], mine);
   const stop = hooks.Stop![0]!.hooks[0]!;
@@ -546,6 +547,9 @@ test('the Stop hook reports the applied effort; configured hooks are kept', asyn
   await stop(input({ agent_id: 'sub', effort: { level: 'low' } }), undefined, opts);
   await stop(input({}), undefined, opts);
   assert.deepEqual(c.of('session.info').filter((i) => 'effort' in i), [{ effort: 'xhigh' }]);
+  const pre = hooks.PreToolUse![0]!.hooks[0]!;
+  await pre({ ...(input({ effort: { level: 'high' } }) as object), hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {}, tool_use_id: 't1' } as never, 't1', opts);
+  assert.deepEqual(c.of('session.info').filter((i) => 'effort' in i), [{ effort: 'xhigh' }, { effort: 'high' }]);
   await session.stop();
 });
 
