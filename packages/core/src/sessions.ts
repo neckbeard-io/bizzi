@@ -359,9 +359,17 @@ export const MAX_AUTO_RESUMES = 3;
  */
 export const MAX_PLANNED_RESUMES = 10;
 
+/**
+ * A restart stops the agent mid-turn, so a tool call that was still running gets a result the agent
+ * itself writes for an interruption. Claude Code words that as the user refusing ("The user doesn't
+ * want to take this action right now. STOP…"), which the agent would otherwise obey. Say where it came from.
+ */
+const CUT_OFF_CALLS =
+  "A tool call that was still running may show as interrupted, never answered, or declined (\"The user doesn't want to take this action right now\"): that came from the restart, not from the user, so run it again if you still need it. ";
+
 /** What an interrupted agent is told when bizzi continues its turn after a restart. */
 export const CONTINUE_AFTER_RESTART =
-  '[bizzi] bizzi restarted while you were working, and your last turn was cut off partway. Continue where you left off: check what already got done before redoing anything. If you had already finished, say so briefly.';
+  `[bizzi] bizzi restarted while you were working, and your last turn was cut off partway. ${CUT_OFF_CALLS}Continue where you left off: check what already got done before redoing anything. If you had already finished, say so briefly.`;
 
 /**
  * What the agent is told when the restart also (or only) stopped background work it left running:
@@ -376,7 +384,7 @@ export function continueAfterRestart(cut: { idle?: true; background?: readonly I
   if (cut.idle) {
     return `[bizzi] bizzi restarted after your last turn ended. ${stopped}${check} If nothing is left to do, say so briefly.`;
   }
-  return `[bizzi] bizzi restarted while you were working, and your last turn was cut off partway. ${stopped}Continue where you left off: check what already got done before redoing anything. ${check} If you had already finished, say so briefly.`;
+  return `[bizzi] bizzi restarted while you were working, and your last turn was cut off partway. ${CUT_OFF_CALLS}${stopped}Continue where you left off: check what already got done before redoing anything. ${check} If you had already finished, say so briefly.`;
 }
 
 export class Sessions {
