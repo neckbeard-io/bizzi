@@ -6,6 +6,8 @@
 //   GET /api/updates/blob/<sha256 hex>   download one layer (any paired device or node)
 // Manifests, rollouts and progress move over the protocol (`updates.*`, `update.*`, `update.progress`).
 
+import type { Ed25519PublicJwk } from './hub.ts';
+
 /** Which builds a machine takes (§5). `dev-fast` is only offered once the hub has received a fast build. */
 export type UpdateTrack = 'stable' | 'dev' | 'dev-fast';
 /** When a machine applies its track's target: at the next safe point, after the user says so, or never. */
@@ -146,6 +148,20 @@ export interface RolloutInfo {
   finishedAt?: string;
   /** failed: why (e.g. the canary rolled back). */
   reason?: string;
+  /**
+   * The hub's own step, which comes last (§5). Not automated yet: recorded as `queued` with a message once
+   * the nodes are done. Absent on `dev-fast` rollouts (the hub never takes fast builds).
+   */
+  hub?: MachineUpdateState;
+}
+
+/**
+ * A key that signs manifests: a publishing device's (keyId = its device id) or the hub's own, which signs the
+ * CI builds it mirrors (keyId = the hub's machine id). Nodes verify `UpdateManifest.signature` with it.
+ */
+export interface FleetSigningKey {
+  keyId: string;
+  publicKey: Ed25519PublicJwk;
 }
 
 /** A build the hub holds. */

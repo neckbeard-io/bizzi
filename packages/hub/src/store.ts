@@ -22,6 +22,7 @@ import type {
   WorkspaceInfo,
 } from '@bizzi/protocol';
 import { GLOBAL_CHANNEL } from '@bizzi/protocol';
+import { FleetTable } from './fleet-store.ts';
 import { WebPushTable } from './webpush-service.ts';
 import { RouteStore } from '@bizzi/routing';
 
@@ -188,6 +189,8 @@ export class HubStore {
   readonly webPush: WebPushTable;
   /** One-pane routing rules and recorded decisions (spec §11.2). */
   readonly routes: RouteStore;
+  /** Fleet updates: builds, track targets, rollouts, publishers (fleet-updates.md §4–§5). */
+  readonly fleet: FleetTable;
   readonly #db: DatabaseSync;
   readonly #insertEvent: StatementSync;
   readonly #replay: StatementSync;
@@ -206,6 +209,7 @@ export class HubStore {
     this.prefs = new PrefsTable(this.#db);
     this.webPush = new WebPushTable(this.#db);
     this.routes = new RouteStore(this.#db);
+    this.fleet = new FleetTable(this.#db);
     this.#insertEvent = this.#db.prepare('INSERT OR IGNORE INTO events (ch, seq, ts, type, data) VALUES (?, ?, ?, ?, ?)');
     this.#replay = this.#db.prepare('SELECT ch, seq, ts, type, data FROM events WHERE ch = ? AND seq > ? ORDER BY seq LIMIT ?');
     this.#maxSeq = this.#db.prepare('SELECT MAX(seq) AS seq FROM events WHERE ch = ?');

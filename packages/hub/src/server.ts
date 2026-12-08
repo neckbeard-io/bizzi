@@ -12,6 +12,7 @@ import { WebSocketServer } from 'ws';
 import { Auth, RateLimitedError, type AuthOptions } from './auth.ts';
 import { HubBus } from './bus.ts';
 import { ClientConn } from './client-conn.ts';
+import { Fleet, type FleetOptions } from './fleet.ts';
 import { NodeLink } from './node-link.ts';
 import { NtfySink, Pusher, type PushSink } from './push.ts';
 import { Relay } from './relay.ts';
@@ -52,6 +53,11 @@ export interface HubOptions {
   webPush?:
     | false
     | { subject?: string; ttlSec?: number; debounceMs?: number; minTurnMs?: number; allowInsecureEndpoints?: boolean; fetch?: typeof fetch };
+  /**
+   * Fleet updates (fleet-updates.md §4–§5): blob store, `updates.*`, rollouts. On unless `false`; the CI
+   * release mirror runs only when `mirror` is given.
+   */
+  fleet?: false | FleetOptions;
   /** Called with a freshly issued setup code (default: logged at warn level). */
   onSetupCode?: (code: string, file: string) => void;
 }
@@ -68,10 +74,13 @@ export interface BizziHub {
   /** Path of the setup-code file. */
   readonly setupCodeFile: string;
   readonly relay: Relay;
+  /** Fleet updates, unless turned off. */
+  readonly fleet?: Fleet;
   close(): Promise<void>;
 }
 
 const MAX_BODY = 64 * 1024;
+const BLOB_PREFIX = '/api/updates/blob/';
 /** Bytes a WebSocket may send before its hello succeeds (a hello is a few hundred bytes). */
 const PRE_AUTH_MAX_BYTES = 64 * 1024;
 /** WebSockets still waiting for hello, per client and in total. */
@@ -84,6 +93,7 @@ export async function startHub(opts: HubOptions): Promise<BizziHub> {
   const store = new HubStore(opts.dataDir);
   const setupCodeFile = join(opts.dataDir, 'setup-code');
   let pusher: Pusher | undefined;
+  let fleet: Fleet | undefined;
   try {
     const bus = new HubBus(store, logger.child({ component: 'bus' }));
     const auth = new Auth(store, opts.auth);
@@ -97,6 +107,11 @@ export async function startHub(opts: HubOptions): Promise<BizziHub> {
       router: new Router({ ...opts.router, logger: logger.child({ component: 'router' }) }),
       ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}),
     });
+
+    if (opts.fleet !== false) {
+      fleet = new Fleet({ ...opts.fleet, dataDir: opts.dataDir, store, relay, auth, logger });
+      relay.fleet = fleet;
+    }
 
     const setupCode = auth.issueSetupCode();
     if (setupCode) {
@@ -175,12 +190,16 @@ export async function startHub(opts: HubOptions): Promise<BizziHub> {
       const path = url.pathname;
       if (path.startsWith('/api/')) {
         res.setHeader('access-control-allow-origin', '*');
-        res.setHeader('access-control-allow-headers', 'content-type');
-        res.setHeader('access-control-allow-methods', 'POST, OPTIONS');
+        res.setHeader('access-control-allow-headers', 'content-type, authorization');
+        res.setHeader('access-control-allow-methods', 'GET, POST, PUT, OPTIONS');
         res.setHeader('cache-control', 'no-store');
         if (req.method === 'OPTIONS') {
           res.writeHead(204).end();
           return;
+        }
+        if (path.startsWith(BLOB_PREFIX)) {
+          if (!fleet) return sendJson(res, 404, { error: { code: 'not_found', message: 'fleet updates are off on this hub' } });
+          return fleet.serveBlob(req, res, path.slice(BLOB_PREFIX.length));
         }
         const handler = API[path];
         if (!handler) return sendJson(res, 404, { error: { code: 'not_found', message: `no such endpoint ${path}` } });
@@ -336,6 +355,7 @@ export async function startHub(opts: HubOptions): Promise<BizziHub> {
     logger.log('info', 'hub listening', { url: base, publicUrl: relay.publicUrl });
     let closing: Promise<void> | undefined;
     const p = pusher;
+    const f = fleet;
     return {
       host,
       port: addr.port,
@@ -344,10 +364,12 @@ export async function startHub(opts: HubOptions): Promise<BizziHub> {
       nodeUrl: `${base.replace(/^http/, 'ws')}/ws/node`,
       setupCodeFile,
       relay,
+      ...(fleet ? { fleet } : {}),
       close() {
         closing ??= (async () => {
           clearInterval(pingTimer);
           clearInterval(sweepTimer);
+          f?.close();
           relay.closeAll();
           wss.close();
           await new Promise<void>((done) => {
@@ -361,6 +383,7 @@ export async function startHub(opts: HubOptions): Promise<BizziHub> {
       },
     };
   } catch (err) {
+    fleet?.close();
     await pusher?.close();
     store.close();
     throw err;

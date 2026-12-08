@@ -31,6 +31,9 @@ bizzi hub serve [options]
   logprobs), optionally BIZZI_ROUTER_API_KEY, BIZZI_ROUTER_BODY (JSON) and BIZZI_ROUTER_THRESHOLD.
   Without a URL the hub borrows the classifier of an online node that has one (always-on first);
   BIZZI_ROUTER_VIA=<machine> names the one to try first.
+  Fleet updates: the hub keeps builds in <data-dir>/updates (cap BIZZI_FLEET_MAX_GB, default 10) and
+  mirrors CI releases from GitHub every BIZZI_FLEET_MIRROR_MINUTES (default 10); BIZZI_FLEET_MIRROR=0
+  turns the mirror off, BIZZI_FLEET_REPO (owner/name) and GITHUB_TOKEN change where and how it asks.
   On first start (no devices yet) a setup code is printed to stderr and written to <data-dir>/setup-code.
 
 bizzi hub code [options]
@@ -38,6 +41,24 @@ bizzi hub code [options]
   --name <name>         label for the code
   --ttl <minutes>       validity (default 60)
   --data-dir <dir>      hub data directory (default: $BIZZI_HUB_DATA_DIR or ~/.bizzi-hub)`;
+
+function fleetOptionsFromEnv(): NonNullable<Exclude<HubOptions['fleet'], false>> {
+  const env = process.env;
+  const fleet: NonNullable<Exclude<HubOptions['fleet'], false>> = {};
+  const gb = Number(env.BIZZI_FLEET_MAX_GB);
+  if (env.BIZZI_FLEET_MAX_GB && (!Number.isFinite(gb) || gb <= 0)) throw new UsageError(`invalid BIZZI_FLEET_MAX_GB: ${env.BIZZI_FLEET_MAX_GB}`);
+  if (gb > 0) fleet.maxBytes = Math.round(gb * 1024 ** 3);
+  const github: NonNullable<typeof fleet.github> = {};
+  if (env.BIZZI_FLEET_REPO) github.repo = env.BIZZI_FLEET_REPO;
+  if (env.GITHUB_TOKEN) github.token = env.GITHUB_TOKEN;
+  fleet.github = github;
+  if (env.BIZZI_FLEET_MIRROR !== '0') {
+    const minutes = Number(env.BIZZI_FLEET_MIRROR_MINUTES || 10);
+    if (!Number.isFinite(minutes) || minutes < 1) throw new UsageError(`invalid BIZZI_FLEET_MIRROR_MINUTES: ${env.BIZZI_FLEET_MIRROR_MINUTES}`);
+    fleet.mirror = { intervalMs: minutes * 60_000 };
+  }
+  return fleet;
+}
 
 export function defaultHubDataDir(): string {
   return process.env.BIZZI_HUB_DATA_DIR || join(os.homedir(), '.bizzi-hub');
@@ -111,6 +132,7 @@ async function hubServe(argv: string[], version: string): Promise<void> {
     opts.ntfy = { url: process.env.BIZZI_NTFY_URL };
     if (process.env.BIZZI_NTFY_TOKEN) opts.ntfy.token = process.env.BIZZI_NTFY_TOKEN;
   }
+  opts.fleet = fleetOptionsFromEnv();
   if (process.env.BIZZI_WEBPUSH === '0') opts.webPush = false;
   else if (process.env.BIZZI_VAPID_SUBJECT) opts.webPush = { subject: process.env.BIZZI_VAPID_SUBJECT };
   try {

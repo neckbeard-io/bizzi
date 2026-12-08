@@ -11,6 +11,7 @@ import {
   NODE_LOCAL_METHODS,
   NODE_RELAYED_METHODS,
   NO_CAPABILITIES,
+  UPDATE_NODE_METHODS,
   PROTOCOL_VERSION,
   newId,
   sessionChannel,
@@ -65,6 +66,18 @@ export interface WebPushHandler {
 const NODE_HUB = new Set<string>(NODE_HUB_METHODS);
 const NODE_RELAYED = new Set<string>(NODE_RELAYED_METHODS);
 const NODE_LOCAL = new Set<string>(NODE_LOCAL_METHODS);
+const UPDATE_NODE = new Set<string>(UPDATE_NODE_METHODS);
+
+/** Fleet updates (fleet.ts); absent until the server sets it. */
+export interface FleetHandler {
+  handle(device: DeviceRow, method: string, params: Record<string, unknown>): Promise<unknown>;
+  /** A node's `update.progress`. */
+  progress(machineId: string, state: unknown): void;
+  machineOnline(machineId: string): void;
+  machineChanged(machineId: string): void;
+  /** A node credential of a machine on the publishers list (may use PUBLISHER_METHODS on /ws). */
+  isPublisher(device: DeviceRow): boolean;
+}
 /** Hub-side forwarding timeouts for node-to-node work that can take a while. */
 const RELAY_TIMEOUT_MS: Record<string, number> = { 'helper.start': 120_000, 'fork.prepare': 60_000, 'fork.receive': 300_000 };
 /** Device requests that wait on a person at the machine: a macOS prompt is answered there (spec §8.2). */
@@ -100,6 +113,8 @@ export class Relay {
   publicUrl?: string;
   /** Web Push (`push.*`), set by the server when enabled. */
   webPush?: WebPushHandler;
+  /** Fleet updates (`updates.*`, update.progress), set by the server. */
+  fleet?: FleetHandler;
   readonly #links = new Map<string, LinkHandle>();
   readonly #clients = new Set<ClientHandle>();
   readonly #nodeCursors = new Map<string, number>();
@@ -187,6 +202,8 @@ export class Relay {
     this.#nodeCursors.set(link.machineId, this.store.nodeCursor(link.machineId));
     this.logger.log('info', 'machine online', { machineId: link.machineId, name: machine.name });
     this.#emitMachine(link.machineId);
+    const fleet = this.fleet;
+    if (fleet) setImmediate(() => this.#links.get(link.machineId) === link && fleet.machineOnline(link.machineId));
   }
 
   detachLink(link: LinkHandle): void {
@@ -225,6 +242,18 @@ export class Relay {
         this.store.putMachine({ info, deviceId: link.deviceId, lastSeenAt: row?.lastSeenAt ?? new Date().toISOString() });
         const view = this.machineView(machineId);
         if (view) body = { type: 'machine.updated', data: { machine: view } };
+        if (this.fleet) afterCommit = () => this.fleet?.machineChanged(machineId);
+        break;
+      }
+      case 'update.progress': {
+        // Always this machine's own update, whatever the event says.
+        const state = ev.data?.state;
+        if (!state || typeof state !== 'object') {
+          body = undefined;
+          break;
+        }
+        body = { type: 'update.progress', data: { state: { ...state, machineId } } };
+        afterCommit = () => this.fleet?.progress(machineId, state);
         break;
       }
       case 'workspace.created':
@@ -387,6 +416,11 @@ export class Relay {
     }
     if (NODE_RELAYED.has(method)) throw new BizziError('unauthorized', `${method} is node-to-node; it only comes from a linked node`);
     if (NODE_LOCAL.has(method)) throw new BizziError('unauthorized', `${method} only works on the machine itself, not through the hub`);
+    if (UPDATE_NODE.has(method)) throw new BizziError('unauthorized', `${method} only comes from the hub's rollouts or the machine itself, never relayed`);
+    if (method.startsWith('updates.')) {
+      if (!this.fleet) throw new BizziError('unsupported', 'fleet updates are off on this hub');
+      return this.fleet.handle(device, method, p);
+    }
     switch (method) {
       case 'hello':
         return this.helloResult();

@@ -5,6 +5,7 @@
 import { BizziError, PROTOCOL_VERSION, type ChannelEvent, type ErrorObject, type Logger, type ServerMsg } from '@bizzi/protocol';
 import { WebSocket, type RawData } from 'ws';
 import { REPLAY_PAGE } from './bus.ts';
+import { PUBLISHER_METHODS } from './fleet.ts';
 import type { ClientHandle, Relay } from './relay.ts';
 import type { DeviceRow } from './store.ts';
 
@@ -35,6 +36,8 @@ export class ClientConn implements ClientHandle {
   readonly #o: ClientConnOptions;
   #log: Logger;
   #device?: DeviceRow;
+  /** A publisher machine's node credential: only these methods (fleet.ts PUBLISHER_METHODS). */
+  #only?: ReadonlySet<string>;
   #alive = true;
   #closed = false;
   readonly #subs = new Map<string, ChannelSub>();
@@ -142,7 +145,14 @@ export class ClientConn implements ClientHandle {
     }
     // A machine's credential only opens its own node link (/ws/node). Accepted here, it would let whoever
     // holds it (e.g. any agent running on that machine) drive sessions and terminals on every other machine.
-    if (device.kind !== 'device') return this.#reject(id, 'this credential belongs to a machine; machines connect on /ws/node');
+    // The one exception: a machine on the fleet publishers list may publish builds (`npm run fleet:publish`),
+    // and nothing else.
+    if (device.kind !== 'device') {
+      if (device.kind !== 'node' || !this.#relay.fleet?.isPublisher(device)) {
+        return this.#reject(id, 'this credential belongs to a machine; machines connect on /ws/node');
+      }
+      this.#only = PUBLISHER_METHODS;
+    }
     clearTimeout(this.#helloTimer);
     this.#o.onAuthenticated?.();
     this.#device = device;
@@ -156,6 +166,9 @@ export class ClientConn implements ClientHandle {
 
   async #handle(id: string, method: string, params: unknown): Promise<void> {
     try {
+      if (this.#only && (!this.#only.has(method) || !this.#relay.fleet?.isPublisher(this.device))) {
+        throw new BizziError('unauthorized', `a machine credential may only publish fleet builds here, not call ${method}`);
+      }
       let result: unknown;
       if (method === 'subscribe') result = this.#subscribe(params);
       else if (method === 'unsubscribe') result = this.#unsubscribe(params);
