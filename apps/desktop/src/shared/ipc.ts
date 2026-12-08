@@ -1,8 +1,19 @@
 // IPC between renderer (preload) and main: a one-shot synchronous read of the bootstrap data the
 // preload exposes as `window.bizzi`, the core's connection whenever it changes, the theme's chrome
-// colors after each theme change, and menu navigation. The renderer talks to the core directly over ws.
+// colors after each theme change, the UI's menu entries, and menu navigation and commands. The renderer
+// talks to the core directly over ws.
 
 import type { TitleBar } from './chrome.ts';
+
+/**
+ * The shell's API level, exposed as `window.bizzi.shellApi` (older shells: absent, i.e. 0). Bump it when
+ * the preload or IPC changes in a way the UI or core relies on (a new bridge method, a changed payload),
+ * so a newer UI on an older shell can tell what it may use (docs/fleet-updates.md §6.1). The UI still
+ * feature-detects each bridge method; this is for what detection can't see.
+ *
+ * 1: `setMenu` (the UI sends its menu entries, IPC_MENU), and `shellApi` itself.
+ */
+export const SHELL_API = 1;
 
 export const IPC_BOOTSTRAP = 'bizzi:bootstrap';
 /**
@@ -16,10 +27,16 @@ export const IPC_CHROME = 'bizzi:chrome';
 /** Main → renderer: a UI hash route (`#/inbox`) picked from the application menu; the preload sets it. */
 export const IPC_NAVIGATE = 'bizzi:navigate';
 /**
- * Main → renderer: a menu command the UI runs where it is (`MENU_COMMANDS`); the preload re-dispatches it
- * as a `bizzi:command` window event. Same actions as the UI's hotkeys (Settings › Hotkeys).
+ * Main → renderer: the command id of a menu item the UI runs where it is (`UiMenuItem.command`, a
+ * `isCommandId`); the preload re-dispatches it as a `bizzi:command` window event.
  */
 export const IPC_COMMAND = 'bizzi:command';
+/**
+ * Renderer → main, fire and forget: the UI's menu entries (`UiMenu`, shared/menu.ts, validated in main with
+ * `parseUiMenu`). Sent on load and whenever they change; replaces the shell's built-in ones until the
+ * page navigates away or reloads.
+ */
+export const IPC_MENU = 'bizzi:menu';
 /**
  * Main → renderer: the window entered (`true`) or left (`false`) full screen. The preload keeps it for
  * `window.bizzi.isFullScreen()` and re-dispatches a `bizzi:fullscreen` window event, so the UI can drop
@@ -101,13 +118,6 @@ export function uiLogLimiter(max = 300, windowMs = 10_000, now: () => number = D
     count++;
     return 'log';
   };
-}
-
-export const MENU_COMMANDS = ['new-workspace', 'new-session', 'close-session', 'group-by-state', 'find', 'quick-switch'] as const;
-export type MenuCommand = (typeof MENU_COMMANDS)[number];
-
-export function isMenuCommand(v: unknown): v is MenuCommand {
-  return typeof v === 'string' && (MENU_COMMANDS as readonly string[]).includes(v);
 }
 
 /** A route the renderer may be sent to from the menu: a UI hash route (`#/…`), no scheme or host. */

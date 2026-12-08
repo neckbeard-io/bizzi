@@ -2,6 +2,7 @@ import { hubHttpBase } from '@bizzi/client';
 import type { HubCredentials } from '@bizzi/client';
 import type { MachineRole } from '@bizzi/protocol';
 import { loadJson, loadString, remove, saveJson, saveString } from './storage.ts';
+import type { DesktopMenu } from './appMenu.ts';
 import type { UpdateBridge } from './updates.ts';
 
 export interface ConnectionTarget {
@@ -25,8 +26,16 @@ export interface ChromeColors {
   dark: boolean;
 }
 
-/** Exposed by the desktop preload script. */
+/**
+ * Exposed by the desktop preload script. Shells differ in age (the UI can update without the app), so
+ * every member is optional: feature-detect it (`window.bizzi?.setMenu?.(…)`) and work without it.
+ */
 export interface BizziBridge {
+  /**
+   * The desktop shell's API level (apps/desktop/src/shared/ipc.ts `SHELL_API`); absent on shells before 1.
+   * For what feature detection can't see, such as a payload a method accepts. 1: `setMenu`.
+   */
+  shellApi?: number;
   /** The desktop's core as the page loaded. It changes when the core restarts: use `desktopConnection()`. */
   connection?: { url: string; token?: string };
   /** Desktop app: the core's current connection. */
@@ -48,6 +57,8 @@ export interface BizziBridge {
   isFullScreen?: () => boolean;
   /** Send the theme's chrome colors to the desktop shell after each theme change. */
   setChrome?: (c: ChromeColors) => void;
+  /** Desktop app (shell API 1+): the UI's entries in the menu bar (lib/appMenu.ts). Older shells show their own. */
+  setMenu?: (menu: DesktopMenu) => void;
   /** System accent color (`rrggbbaa`, macOS/Windows) for the Device theme. */
   accentColor?: string;
   /** The desktop app's self-updater (Settings › Updates). */

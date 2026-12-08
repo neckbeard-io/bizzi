@@ -70,11 +70,21 @@ that origin (CORS).
 Single-instance lock. On macOS a menu bar icon (the bee, a template image) stays up; closing the
 window hides it (and the Dock icon), and Quit exits. Windows and Linux get the color bee in the tray.
 
-The application menu (`src/main/menu.ts`) is bizzi's own: the bizzi app menu on macOS (About,
-Settings… ⌘,, Hide, Quit), File (New Prompt… ⌘N, Add Workspace… ⇧⌘N, Pair a Device…), Edit, View
-(Machines ⌘1, Inbox ⌘2, Knowledge ⌘3, reload, zoom, full screen), Go (Back ⌘[, Forward ⌘]), Window
-and Help (Show Core Log, Open Data Folder). Items that open part of the UI send a hash route
-(`#/inbox`) over `bizzi:navigate`; the preload sets it only if it is a `#/…` route.
+The application menu (`src/main/menu.ts`) is bizzi's own. The shell owns its frame: the bizzi app menu on
+macOS (About, Check for Updates…, Settings… ⌘,, Hide, Quit), the Edit roles, reload, zoom and full screen,
+Go's Back ⌘[ and Forward ⌘], Close Window ⇧⌘W, the Window menu and Help's Show Core Log and Open Data
+Folder. The entries for UI features (New Workspace… ⌘N, New Session ⌘T, Close Session ⌘W, Find in Session
+⌘F, Machines ⌘1, Go to… ⌘K, …) come from the UI: it sends them with `window.bizzi.setMenu` over
+`bizzi:menu` (`UiMenu`, `src/shared/menu.ts`; the UI's copy is `packages/ui/src/lib/appMenu.ts`), and main
+validates them and rebuilds the menu. Until a page sends its entries, and for older UIs that never do, the
+shell shows `DEFAULT_UI_MENU`. An entry either opens a hash route (`#/inbox`, sent over `bizzi:navigate`;
+the preload sets it only if it is a `#/…` route) or sends its command id back over `bizzi:command`, which
+the preload re-dispatches as a `bizzi:command` window event. So a menu entry for a new UI feature is a UI
+change, not a new app.
+
+`window.bizzi.shellApi` (`SHELL_API` in `src/shared/ipc.ts`) is the shell's API level: bump it when the
+preload or IPC changes in a way the UI or core relies on. The UI feature-detects each bridge member and
+keeps working on older shells (docs/fleet-updates.md §6.1).
 
 Icons: `assets/icon.svg` and `assets/tray.svg` are the sources. `npm run icons -w @bizzi/desktop`
 (rsvg-convert, and iconutil on macOS) renders `assets/*.png` (runtime: tray, window and dev Dock
