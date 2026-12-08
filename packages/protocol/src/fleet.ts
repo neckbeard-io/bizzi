@@ -1,0 +1,192 @@
+// Fleet updates through the hub (docs/fleet-updates.md): builds as content-addressed layers, update tracks
+// per machine, rollouts the hub runs. Wire types plus a few helpers shared by the hub, nodes and clients.
+//
+// Blobs (layer tarballs) move over HTTP on the hub, with the usual bearer token (device or node):
+//   PUT /api/updates/blob/<sha256 hex>   upload one layer (owner devices; body = the bytes, checked against the hash)
+//   GET /api/updates/blob/<sha256 hex>   download one layer (any paired device or node)
+// Manifests, rollouts and progress move over the protocol (`updates.*`, `update.*`, `update.progress`).
+
+/** Which builds a machine takes (§5). `dev-fast` is only offered once the hub has received a fast build. */
+export type UpdateTrack = 'stable' | 'dev' | 'dev-fast';
+/** When a machine applies its track's target: at the next safe point, after the user says so, or never. */
+export type UpdateMode = 'now' | 'ask' | 'pinned';
+
+export const UPDATE_TRACKS: readonly UpdateTrack[] = ['stable', 'dev', 'dev-fast'];
+
+/** A core platform: `<os>-<arch>` as Node names them. Linux means glibc. */
+export type PlatformKey = 'darwin-arm64' | 'darwin-x64' | 'linux-arm64' | 'linux-x64' | 'win32-arm64' | 'win32-x64';
+/** A shell (app) build: a desktop platform, or the Android APK. */
+export type ShellKey = PlatformKey | 'android';
+
+export const PLATFORM_KEYS: readonly PlatformKey[] = ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-arm64', 'win32-x64'];
+
+/** A layer artifact, addressed by content. `hash` is `sha256:<64 hex>`. */
+export interface BlobRef {
+  hash: string;
+  size: number;
+}
+
+/** Where a build came from: a CI release (mirrored by the hub) or `fleet:publish` from a clean `origin/dev`. */
+export type BuildSource = 'ci' | 'fast';
+
+export interface BuildProvenance {
+  source: BuildSource;
+  /** Fast builds: the machine and device that published it. */
+  machineId?: string;
+  deviceId?: string;
+  /** CI builds: the GitHub release tag. */
+  release?: string;
+  builtAt: string;
+}
+
+/** A build: manifest plus layers (§3.1). Signed over `manifestSigningBytes`. */
+export interface UpdateManifest {
+  format: 1;
+  /** CI: `X.Y.Z` / `X.Y.Z-dev.N`. Fast: `X.Y.Z-fast.<commit>`. */
+  version: string;
+  /** Always a commit on `origin/dev` (or `main` for stable releases). Full sha. */
+  commit: string;
+  provenance: BuildProvenance;
+  /** Wire protocol version the core speaks (`PROTOCOL_VERSION`). */
+  protocol: string;
+  /** The shell API level the ui and core need at least (§6.1). */
+  shellApi: number;
+  /** The container image level the core needs at least (§6.3). */
+  image: number;
+  layers: {
+    ui: BlobRef;
+    core: {
+      /** Platform-independent sources (packages/* minus ui, apps/cli, root package files). */
+      src: BlobRef;
+      /** Production `node_modules` per platform (keys: `PlatformKey`); reused while `lockHash` is unchanged. */
+      deps: Record<string, BlobRef>;
+      /** sha256 of package-lock.json, so a machine knows whether its deps still fit. */
+      lockHash: string;
+      /** The Node runtime per platform (keys: `PlatformKey`). */
+      node: { version: string; dists: Record<string, BlobRef> };
+    };
+    /** CI builds only: the app per platform (keys: `ShellKey`; `file` is the release asset name, e.g. `bizzi-0.2.1-macos-arm64.zip`). */
+    shell?: Record<string, BlobRef & { file: string }>;
+  };
+  /** Ed25519 over `manifestSigningBytes(manifest)`: a publishing device's key, or the hub's for CI builds. */
+  signature?: { keyId: string; sig: string };
+}
+
+/** What a machine runs right now (reported in `MachineInfo.build`). */
+export interface MachineBuild {
+  version: string;
+  commit?: string;
+  source?: BuildSource | 'local' | 'unknown';
+  platform?: PlatformKey;
+  /** Content hash of the running core (src + deps + node). */
+  coreId?: string;
+  /** Content hash of the ui the machine serves to its own windows. */
+  uiId?: string;
+  /** Desktop and phone apps: the shell's API level and version. */
+  shellApi?: number;
+  shellVersion?: string;
+  /** Containers: the image level (`BIZZI_IMAGE_LEVEL`). */
+  image?: number;
+}
+
+/** A machine's update settings (set with `machine.set { update }`, stored by the machine). */
+export interface MachineUpdatePrefs {
+  track: UpdateTrack;
+  mode: UpdateMode;
+  /** With mode `pinned`: the version it stays on (absent: whatever it runs now). */
+  pinnedVersion?: string;
+}
+
+export const DEFAULT_UPDATE_PREFS: MachineUpdatePrefs = { track: 'stable', mode: 'now' };
+
+export type UpdateStage =
+  | 'queued'
+  | 'downloading'
+  | 'staged'
+  /** Mode `ask`: waiting for the user to say go. */
+  | 'waiting'
+  | 'draining'
+  | 'restarting'
+  | 'healthy'
+  | 'rolled-back'
+  | 'failed'
+  /** The build needs a newer app (shellApi) than this machine has; the core may still have been updated. */
+  | 'needs-shell'
+  /** The build needs a newer container image than this machine runs. */
+  | 'needs-image'
+  /** Pinned, offline or already on it. */
+  | 'skipped';
+
+/** One machine's part in an update (emitted as `update.progress`). */
+export interface MachineUpdateState {
+  machineId: string;
+  /** The build being applied. */
+  version: string;
+  stage: UpdateStage;
+  message?: string;
+  /** downloading: bytes so far / total. */
+  progress?: { done: number; total: number };
+  /** failed / rolled-back: the tail of the new core's output. */
+  log?: string;
+  at: string;
+}
+
+export type RolloutState = 'running' | 'paused' | 'done' | 'failed';
+
+/** A rollout of one build to the machines on one track (§5): canary first, the hub last. */
+export interface RolloutInfo {
+  id: string;
+  version: string;
+  track: UpdateTrack;
+  state: RolloutState;
+  /** The machine that goes first; nothing else moves until it is healthy. */
+  canary?: string;
+  machines: MachineUpdateState[];
+  startedAt: string;
+  finishedAt?: string;
+  /** failed: why (e.g. the canary rolled back). */
+  reason?: string;
+}
+
+/** A build the hub holds. */
+export interface FleetBuildInfo {
+  version: string;
+  commit: string;
+  source: BuildSource;
+  publishedAt: string;
+  /** Fast builds: the device that published it. */
+  publishedBy?: string;
+  manifest: UpdateManifest;
+}
+
+/** The node platform key for `process.platform` / `process.arch`, or undefined for one bizzi doesn't build. */
+export function platformKey(os: string, arch: string): PlatformKey | undefined {
+  const k = `${os}-${arch}`;
+  return (PLATFORM_KEYS as readonly string[]).includes(k) ? (k as PlatformKey) : undefined;
+}
+
+/** `sha256:<hex>` → `<hex>` (blob URLs and file names use the bare hex). */
+export function blobHex(hash: string): string {
+  return hash.startsWith('sha256:') ? hash.slice(7) : hash;
+}
+
+export function isBlobHash(hash: string): boolean {
+  return /^sha256:[0-9a-f]{64}$/.test(hash);
+}
+
+/** The bytes a manifest's signature covers: canonical JSON (sorted keys) of the manifest without `signature`. */
+export function manifestSigningBytes(manifest: UpdateManifest): Uint8Array {
+  const { signature: _signature, ...rest } = manifest;
+  return new TextEncoder().encode(canonicalJson(rest));
+}
+
+function canonicalJson(v: unknown): string {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v);
+  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(',')}]`;
+  const o = v as Record<string, unknown>;
+  return `{${Object.keys(o)
+    .filter((k) => o[k] !== undefined)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`)
+    .join(',')}}`;
+}

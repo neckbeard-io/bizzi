@@ -932,6 +932,78 @@
         "$ref": "#/$defs/result:prefs.set"
       }
     },
+    "updates.list": {
+      "description": "The builds the hub holds, each track's target, and recent rollouts.",
+      "params": {
+        "$ref": "#/$defs/params:updates.list"
+      },
+      "result": {
+        "$ref": "#/$defs/result:updates.list"
+      }
+    },
+    "updates.publish": {
+      "description": "Offer a build (owner devices only). The hub checks the signature and, for fast builds, that `commit` is on `origin/dev`. `missing`: layer hashes to upload (`PUT /api/updates/blob/<hex>`) before a rollout.",
+      "params": {
+        "$ref": "#/$defs/params:updates.publish"
+      },
+      "result": {
+        "$ref": "#/$defs/result:updates.publish"
+      }
+    },
+    "updates.rollout": {
+      "description": "Make `version` the target of `track` (default: its source's track) and roll it out; `machineIds` limits it.",
+      "params": {
+        "$ref": "#/$defs/params:updates.rollout"
+      },
+      "result": {
+        "$ref": "#/$defs/result:updates.rollout"
+      }
+    },
+    "updates.pause": {
+      "description": "Pause or resume a running rollout: machines mid-update finish, no new ones start.",
+      "params": {
+        "$ref": "#/$defs/params:updates.pause"
+      },
+      "result": {
+        "$ref": "#/$defs/result:updates.pause"
+      }
+    },
+    "updates.rollback": {
+      "description": "Make the previous target of `track` the target again and roll it out.",
+      "params": {
+        "$ref": "#/$defs/params:updates.rollback"
+      },
+      "result": {
+        "$ref": "#/$defs/result:updates.rollback"
+      }
+    },
+    "updates.approve": {
+      "description": "A machine in mode `ask`: go ahead with the waiting update (`approve: false` skips this version).",
+      "params": {
+        "$ref": "#/$defs/params:updates.approve"
+      },
+      "result": {
+        "$ref": "#/$defs/result:updates.approve"
+      }
+    },
+    "update.apply": {
+      "description": "Apply `manifest`: download the machine's layers from the hub, stage them, drain at a safe point, restart onto them, report `update.progress`. Answers once accepted (not when done).",
+      "params": {
+        "$ref": "#/$defs/params:update.apply"
+      },
+      "result": {
+        "$ref": "#/$defs/result:update.apply"
+      }
+    },
+    "update.status": {
+      "description": "The machine's current or last update, if any.",
+      "params": {
+        "$ref": "#/$defs/params:update.status"
+      },
+      "result": {
+        "$ref": "#/$defs/result:update.status"
+      }
+    },
     "push.config": {
       "description": "The hub's VAPID public key (base64url), the `applicationServerKey` for `pushManager.subscribe`.",
       "params": {
@@ -1254,6 +1326,24 @@
         "description": "A workspace's user fields changed (`workspace.set`): the whole new record.",
         "data": {
           "$ref": "#/$defs/global:workspace.updated"
+        }
+      },
+      "update.progress": {
+        "description": "A machine's update moved on (emitted by the machine; the hub folds it into its rollout).",
+        "data": {
+          "$ref": "#/$defs/global:update.progress"
+        }
+      },
+      "rollout.updated": {
+        "description": "Hub only: a rollout started, moved on or finished.",
+        "data": {
+          "$ref": "#/$defs/global:rollout.updated"
+        }
+      },
+      "updates.changed": {
+        "description": "Hub only: a build arrived or a track's target changed.",
+        "data": {
+          "$ref": "#/$defs/global:updates.changed"
         }
       }
     }
@@ -1830,6 +1920,22 @@
         "budgetless"
       ]
     },
+    "BlobRef": {
+      "description": "A layer artifact, addressed by content. `hash` is `sha256:<64 hex>`.",
+      "type": "object",
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "size": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "hash",
+        "size"
+      ]
+    },
     "BrowseEntry": {
       "description": "A directory offered by the workspace picker (`fs.browse` / `fs.complete` / `fs.suggest`). Only directories and symlinks that resolve to directories are ever listed.",
       "type": "object",
@@ -1875,6 +1981,40 @@
         "name",
         "path",
         "kind"
+      ]
+    },
+    "BuildProvenance": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/BuildSource"
+        },
+        "machineId": {
+          "description": "Fast builds: the machine and device that published it.",
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "release": {
+          "description": "CI builds: the GitHub release tag.",
+          "type": "string"
+        },
+        "builtAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "builtAt"
+      ]
+    },
+    "BuildSource": {
+      "description": "Where a build came from: a CI release (mirrored by the hub) or `fleet:publish` from a clean `origin/dev`.",
+      "type": "string",
+      "enum": [
+        "ci",
+        "fast"
       ]
     },
     "ChallengeRequest": {
@@ -2270,6 +2410,38 @@
     },
     "EventMsg": {
       "$ref": "#/$defs/ChannelEvent"
+    },
+    "FleetBuildInfo": {
+      "description": "A build the hub holds.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/BuildSource"
+        },
+        "publishedAt": {
+          "type": "string"
+        },
+        "publishedBy": {
+          "description": "Fast builds: the device that published it.",
+          "type": "string"
+        },
+        "manifest": {
+          "$ref": "#/$defs/UpdateManifest"
+        }
+      },
+      "required": [
+        "version",
+        "commit",
+        "source",
+        "publishedAt",
+        "manifest"
+      ]
     },
     "ForkSessionSpec": {
       "description": "The session a fork starts on the target machine.",
@@ -2675,6 +2847,51 @@
               "$ref": "#/$defs/global:workspace.updated"
             }
           }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "data"
+          ],
+          "properties": {
+            "type": {
+              "const": "update.progress"
+            },
+            "data": {
+              "$ref": "#/$defs/global:update.progress"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "data"
+          ],
+          "properties": {
+            "type": {
+              "const": "rollout.updated"
+            },
+            "data": {
+              "$ref": "#/$defs/global:rollout.updated"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "data"
+          ],
+          "properties": {
+            "type": {
+              "const": "updates.changed"
+            },
+            "data": {
+              "$ref": "#/$defs/global:updates.changed"
+            }
+          }
         }
       ]
     },
@@ -2696,7 +2913,10 @@
         "prefs.updated",
         "pipeline.updated",
         "pipeline.removed",
-        "workspace.updated"
+        "workspace.updated",
+        "update.progress",
+        "rollout.updated",
+        "updates.changed"
       ]
     },
     "HelperChangedFile": {
@@ -3847,6 +4067,56 @@
         "token"
       ]
     },
+    "MachineBuild": {
+      "description": "What a machine runs right now (reported in `MachineInfo.build`).",
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BuildSource"
+            },
+            {
+              "const": "local"
+            },
+            {
+              "const": "unknown"
+            }
+          ]
+        },
+        "platform": {
+          "$ref": "#/$defs/PlatformKey"
+        },
+        "coreId": {
+          "description": "Content hash of the running core (src + deps + node).",
+          "type": "string"
+        },
+        "uiId": {
+          "description": "Content hash of the ui the machine serves to its own windows.",
+          "type": "string"
+        },
+        "shellApi": {
+          "description": "Desktop and phone apps: the shell's API level and version.",
+          "type": "number"
+        },
+        "shellVersion": {
+          "type": "string"
+        },
+        "image": {
+          "description": "Containers: the image level (`BIZZI_IMAGE_LEVEL`).",
+          "type": "number"
+        }
+      },
+      "required": [
+        "version"
+      ]
+    },
     "MachineInfo": {
       "type": "object",
       "properties": {
@@ -3912,6 +4182,14 @@
         },
         "bizziVersion": {
           "type": "string"
+        },
+        "build": {
+          "description": "Exactly what it runs: build version, commit, core/ui ids, shell and image levels (fleet-updates.md). Absent from older nodes.",
+          "$ref": "#/$defs/MachineBuild"
+        },
+        "update": {
+          "description": "Its update track and mode (`machine.set { update }`). Absent: `DEFAULT_UPDATE_PREFS`.",
+          "$ref": "#/$defs/MachineUpdatePrefs"
         },
         "lastSeenAt": {
           "description": "Set by the hub: last time the machine's node was connected.",
@@ -4072,6 +4350,74 @@
         }
       }
     },
+    "MachineUpdatePrefs": {
+      "description": "A machine's update settings (set with `machine.set { update }`, stored by the machine).",
+      "type": "object",
+      "properties": {
+        "track": {
+          "$ref": "#/$defs/UpdateTrack"
+        },
+        "mode": {
+          "$ref": "#/$defs/UpdateMode"
+        },
+        "pinnedVersion": {
+          "description": "With mode `pinned`: the version it stays on (absent: whatever it runs now).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "track",
+        "mode"
+      ]
+    },
+    "MachineUpdateState": {
+      "description": "One machine's part in an update (emitted as `update.progress`).",
+      "type": "object",
+      "properties": {
+        "machineId": {
+          "type": "string"
+        },
+        "version": {
+          "description": "The build being applied.",
+          "type": "string"
+        },
+        "stage": {
+          "$ref": "#/$defs/UpdateStage"
+        },
+        "message": {
+          "type": "string"
+        },
+        "progress": {
+          "description": "downloading: bytes so far / total.",
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "number"
+            },
+            "total": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "done",
+            "total"
+          ]
+        },
+        "log": {
+          "description": "failed / rolled-back: the tail of the new core's output.",
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "machineId",
+        "version",
+        "stage",
+        "at"
+      ]
+    },
     "McpServerState": {
       "description": "One MCP server a session's agent has loaded (`session.info.mcpServers`), as the agent reports it. Display only: bizzi doesn't configure these yet (spec §6.8). Servers come from the agent's own config plus the ones bizzi injects (`bizzi: true`).",
       "type": "object",
@@ -4224,6 +4570,14 @@
         "theme.delete",
         "prefs.get",
         "prefs.set",
+        "updates.list",
+        "updates.publish",
+        "updates.rollout",
+        "updates.pause",
+        "updates.rollback",
+        "updates.approve",
+        "update.apply",
+        "update.status",
         "push.config",
         "push.register",
         "push.unregister",
@@ -4739,6 +5093,18 @@
       "required": [
         "text",
         "status"
+      ]
+    },
+    "PlatformKey": {
+      "description": "A core platform: `<os>-<arch>` as Node names them. Linux means glibc.",
+      "type": "string",
+      "enum": [
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-arm64",
+        "linux-x64",
+        "win32-arm64",
+        "win32-x64"
       ]
     },
     "PowerSource": {
@@ -6883,6 +7249,158 @@
               "type": "string"
             },
             "method": {
+              "const": "updates.list"
+            },
+            "params": {
+              "$ref": "#/$defs/params:updates.list"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "updates.publish"
+            },
+            "params": {
+              "$ref": "#/$defs/params:updates.publish"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "updates.rollout"
+            },
+            "params": {
+              "$ref": "#/$defs/params:updates.rollout"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "updates.pause"
+            },
+            "params": {
+              "$ref": "#/$defs/params:updates.pause"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "updates.rollback"
+            },
+            "params": {
+              "$ref": "#/$defs/params:updates.rollback"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "updates.approve"
+            },
+            "params": {
+              "$ref": "#/$defs/params:updates.approve"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "update.apply"
+            },
+            "params": {
+              "$ref": "#/$defs/params:update.apply"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "update.status"
+            },
+            "params": {
+              "$ref": "#/$defs/params:update.status"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
               "const": "push.config"
             },
             "params": {
@@ -6994,6 +7512,61 @@
         "when-idle",
         "ask",
         "manual"
+      ]
+    },
+    "RolloutInfo": {
+      "description": "A rollout of one build to the machines on one track (§5): canary first, the hub last.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "track": {
+          "$ref": "#/$defs/UpdateTrack"
+        },
+        "state": {
+          "$ref": "#/$defs/RolloutState"
+        },
+        "canary": {
+          "description": "The machine that goes first; nothing else moves until it is healthy.",
+          "type": "string"
+        },
+        "machines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MachineUpdateState"
+          }
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "finishedAt": {
+          "type": "string"
+        },
+        "reason": {
+          "description": "failed: why (e.g. the canary rolled back).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "track",
+        "state",
+        "machines",
+        "startedAt"
+      ]
+    },
+    "RolloutState": {
+      "type": "string",
+      "enum": [
+        "running",
+        "paused",
+        "done",
+        "failed"
       ]
     },
     "RouteCandidate": {
@@ -8349,6 +8922,17 @@
         "failed"
       ]
     },
+    "ShellKey": {
+      "description": "A shell (app) build: a desktop platform, or the Android APK.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PlatformKey"
+        },
+        {
+          "const": "android"
+        }
+      ]
+    },
     "StopReason": {
       "type": "string",
       "enum": [
@@ -8432,6 +9016,152 @@
         "other"
       ]
     },
+    "UpdateManifest": {
+      "description": "A build: manifest plus layers (§3.1). Signed over `manifestSigningBytes`.",
+      "type": "object",
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "version": {
+          "description": "CI: `X.Y.Z` / `X.Y.Z-dev.N`. Fast: `X.Y.Z-fast.<commit>`.",
+          "type": "string"
+        },
+        "commit": {
+          "description": "Always a commit on `origin/dev` (or `main` for stable releases). Full sha.",
+          "type": "string"
+        },
+        "provenance": {
+          "$ref": "#/$defs/BuildProvenance"
+        },
+        "protocol": {
+          "description": "Wire protocol version the core speaks (`PROTOCOL_VERSION`).",
+          "type": "string"
+        },
+        "shellApi": {
+          "description": "The shell API level the ui and core need at least (§6.1).",
+          "type": "number"
+        },
+        "image": {
+          "description": "The container image level the core needs at least (§6.3).",
+          "type": "number"
+        },
+        "layers": {
+          "type": "object",
+          "properties": {
+            "ui": {
+              "$ref": "#/$defs/BlobRef"
+            },
+            "core": {
+              "type": "object",
+              "properties": {
+                "src": {
+                  "description": "Platform-independent sources (packages/* minus ui, apps/cli, root package files).",
+                  "$ref": "#/$defs/BlobRef"
+                },
+                "deps": {
+                  "description": "Production `node_modules` per platform (keys: `PlatformKey`); reused while `lockHash` is unchanged.",
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/$defs/BlobRef"
+                  }
+                },
+                "lockHash": {
+                  "description": "sha256 of package-lock.json, so a machine knows whether its deps still fit.",
+                  "type": "string"
+                },
+                "node": {
+                  "description": "The Node runtime per platform (keys: `PlatformKey`).",
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "string"
+                    },
+                    "dists": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "$ref": "#/$defs/BlobRef"
+                      }
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "dists"
+                  ]
+                }
+              },
+              "required": [
+                "src",
+                "deps",
+                "lockHash",
+                "node"
+              ]
+            },
+            "shell": {
+              "description": "CI builds only: the app per platform (keys: `ShellKey`; `file` is the release asset name, e.g. `bizzi-0.2.1-macos-arm64.zip`).",
+              "type": "object",
+              "additionalProperties": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/BlobRef"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "file": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "file"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "ui",
+            "core"
+          ]
+        },
+        "signature": {
+          "description": "Ed25519 over `manifestSigningBytes(manifest)`: a publishing device's key, or the hub's for CI builds.",
+          "type": "object",
+          "properties": {
+            "keyId": {
+              "type": "string"
+            },
+            "sig": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "keyId",
+            "sig"
+          ]
+        }
+      },
+      "required": [
+        "format",
+        "version",
+        "commit",
+        "provenance",
+        "protocol",
+        "shellApi",
+        "image",
+        "layers"
+      ]
+    },
+    "UpdateMode": {
+      "description": "When a machine applies its track's target: at the next safe point, after the user says so, or never.",
+      "type": "string",
+      "enum": [
+        "now",
+        "ask",
+        "pinned"
+      ]
+    },
     "UpdatePolicy": {
       "description": "spec §7 / updates.md §6.",
       "type": "string",
@@ -8439,6 +9169,32 @@
         "auto",
         "notify",
         "pinned"
+      ]
+    },
+    "UpdateStage": {
+      "type": "string",
+      "enum": [
+        "queued",
+        "downloading",
+        "staged",
+        "waiting",
+        "draining",
+        "restarting",
+        "healthy",
+        "rolled-back",
+        "failed",
+        "needs-shell",
+        "needs-image",
+        "skipped"
+      ]
+    },
+    "UpdateTrack": {
+      "description": "Which builds a machine takes (§5). `dev-fast` is only offered once the hub has received a fast build.",
+      "type": "string",
+      "enum": [
+        "stable",
+        "dev",
+        "dev-fast"
       ]
     },
     "Usage": {
@@ -8999,6 +9755,17 @@
         "prefs"
       ]
     },
+    "global:rollout.updated": {
+      "type": "object",
+      "properties": {
+        "rollout": {
+          "$ref": "#/$defs/RolloutInfo"
+        }
+      },
+      "required": [
+        "rollout"
+      ]
+    },
     "global:session.created": {
       "type": "object",
       "properties": {
@@ -9034,6 +9801,32 @@
       },
       "required": [
         "session"
+      ]
+    },
+    "global:update.progress": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/MachineUpdateState"
+        }
+      },
+      "required": [
+        "state"
+      ]
+    },
+    "global:updates.changed": {
+      "type": "object",
+      "properties": {
+        "targets": {
+          "description": "track → version",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "targets"
       ]
     },
     "global:widget.removed": {
@@ -10315,6 +11108,22 @@
                   "type": "boolean"
                 }
               }
+            },
+            "update": {
+              "description": "Update track and mode (fleet-updates.md §5); changes only the given fields.",
+              "type": "object",
+              "properties": {
+                "track": {
+                  "$ref": "#/$defs/UpdateTrack"
+                },
+                "mode": {
+                  "$ref": "#/$defs/UpdateMode"
+                },
+                "pinnedVersion": {
+                  "description": "With mode `pinned`: the version it stays on (absent: whatever it runs now).",
+                  "type": "string"
+                }
+              }
             }
           }
         }
@@ -11122,6 +11931,102 @@
       },
       "required": [
         "ch"
+      ]
+    },
+    "params:update.apply": {
+      "type": "object",
+      "properties": {
+        "manifest": {
+          "$ref": "#/$defs/UpdateManifest"
+        }
+      },
+      "required": [
+        "manifest"
+      ]
+    },
+    "params:update.status": {
+      "$ref": "#/$defs/Empty"
+    },
+    "params:updates.approve": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/MachineTarget"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "string"
+            },
+            "approve": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "version",
+            "approve"
+          ]
+        }
+      ]
+    },
+    "params:updates.list": {
+      "$ref": "#/$defs/Empty"
+    },
+    "params:updates.pause": {
+      "type": "object",
+      "properties": {
+        "rolloutId": {
+          "type": "string"
+        },
+        "paused": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "rolloutId",
+        "paused"
+      ]
+    },
+    "params:updates.publish": {
+      "type": "object",
+      "properties": {
+        "manifest": {
+          "$ref": "#/$defs/UpdateManifest"
+        }
+      },
+      "required": [
+        "manifest"
+      ]
+    },
+    "params:updates.rollback": {
+      "type": "object",
+      "properties": {
+        "track": {
+          "$ref": "#/$defs/UpdateTrack"
+        }
+      },
+      "required": [
+        "track"
+      ]
+    },
+    "params:updates.rollout": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "track": {
+          "$ref": "#/$defs/UpdateTrack"
+        },
+        "machineIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "version"
       ]
     },
     "params:usage.list": {
@@ -12383,6 +13288,118 @@
     },
     "result:unsubscribe": {
       "$ref": "#/$defs/Empty"
+    },
+    "result:update.apply": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/MachineUpdateState"
+        }
+      },
+      "required": [
+        "state"
+      ]
+    },
+    "result:update.status": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MachineUpdateState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state"
+      ]
+    },
+    "result:updates.approve": {
+      "$ref": "#/$defs/Empty"
+    },
+    "result:updates.list": {
+      "description": "`targets`: track → version.",
+      "type": "object",
+      "properties": {
+        "builds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FleetBuildInfo"
+          }
+        },
+        "targets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "rollouts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RolloutInfo"
+          }
+        }
+      },
+      "required": [
+        "builds",
+        "targets",
+        "rollouts"
+      ]
+    },
+    "result:updates.pause": {
+      "type": "object",
+      "properties": {
+        "rollout": {
+          "$ref": "#/$defs/RolloutInfo"
+        }
+      },
+      "required": [
+        "rollout"
+      ]
+    },
+    "result:updates.publish": {
+      "type": "object",
+      "properties": {
+        "build": {
+          "$ref": "#/$defs/FleetBuildInfo"
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "build",
+        "missing"
+      ]
+    },
+    "result:updates.rollback": {
+      "type": "object",
+      "properties": {
+        "rollout": {
+          "$ref": "#/$defs/RolloutInfo"
+        }
+      },
+      "required": [
+        "rollout"
+      ]
+    },
+    "result:updates.rollout": {
+      "type": "object",
+      "properties": {
+        "rollout": {
+          "$ref": "#/$defs/RolloutInfo"
+        }
+      },
+      "required": [
+        "rollout"
+      ]
     },
     "result:usage.list": {
       "type": "object",

@@ -20,6 +20,7 @@ import type {
   UserPrefs,
   WorkspaceInfo,
 } from './model.ts';
+import type { MachineUpdateState, RolloutInfo } from './fleet.ts';
 
 export type ToolKind = 'shell' | 'read' | 'edit' | 'write' | 'search' | 'web' | 'mcp' | 'task' | 'other';
 
@@ -217,6 +218,13 @@ export interface GlobalEventMap {
   // ---- identity color and icon (spec §11.1 "Identity color")
   /** A workspace's user fields changed (`workspace.set`): the whole new record. */
   'workspace.updated': { workspace: WorkspaceInfo };
+  // ---- fleet updates (docs/fleet-updates.md)
+  /** A machine's update moved on (emitted by the machine; the hub folds it into its rollout). */
+  'update.progress': { state: MachineUpdateState };
+  /** Hub only: a rollout started, moved on or finished. */
+  'rollout.updated': { rollout: RolloutInfo };
+  /** Hub only: a build arrived or a track's target changed. */
+  'updates.changed': { /** track → version */ targets: Record<string, string> };
 }
 
 export type SessionEventType = keyof SessionEventMap;

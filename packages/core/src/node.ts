@@ -182,6 +182,15 @@ const UNIMPLEMENTED = [
   'pipeline.gate',
   'pipeline.cancel',
   'pipeline.delete',
+  // ---- fleet updates (docs/fleet-updates.md): updates.* are hub only; update.* come with the update client.
+  'updates.list',
+  'updates.publish',
+  'updates.rollout',
+  'updates.pause',
+  'updates.rollback',
+  'updates.approve',
+  'update.apply',
+  'update.status',
   // ---- Web Push (tech-choices.md D9): hub only.
   'push.config',
   'push.register',

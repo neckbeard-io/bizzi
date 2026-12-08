@@ -1,6 +1,7 @@
 // Domain objects exchanged over the protocol. Hierarchy: Machine > Workspace > Session.
 
 import type { ToolKind } from './events.ts';
+import type { MachineBuild, MachineUpdatePrefs } from './fleet.ts';
 
 // 'api': plain model API chat without tools (spec §6.5 item 1, @bizzi/adapter-api).
 export type AgentKind = 'claude' | 'codex' | 'opencode' | 'agy' | 'shell' | 'api';
@@ -63,6 +64,10 @@ export interface MachineInfo {
   online: boolean;
   roles: MachineRole[];
   bizziVersion: string;
+  /** Exactly what it runs: build version, commit, core/ui ids, shell and image levels (fleet-updates.md). Absent from older nodes. */
+  build?: MachineBuild;
+  /** Its update track and mode (`machine.set { update }`). Absent: `DEFAULT_UPDATE_PREFS`. */
+  update?: MachineUpdatePrefs;
   /** Set by the hub: last time the machine's node was connected. */
   lastSeenAt?: string;
   /**

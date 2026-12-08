@@ -66,6 +66,7 @@ import type {
   WidgetValue,
   WorkspaceInfo,
 } from './model.ts';
+import type { FleetBuildInfo, MachineUpdatePrefs, MachineUpdateState, RolloutInfo, UpdateManifest, UpdateTrack } from './fleet.ts';
 
 type Empty = Record<string, never>;
 
@@ -131,7 +132,14 @@ export interface Methods {
    * `keepAwake` changes the given keep-awake fields (spec §8.1). Emits `machine.updated`.
    */
   'machine.set': {
-    params: MachineTarget & { tags?: string[]; description?: string; color?: LabelColor | ''; keepAwake?: Partial<KeepAwakeSettings> };
+    params: MachineTarget & {
+      tags?: string[];
+      description?: string;
+      color?: LabelColor | '';
+      keepAwake?: Partial<KeepAwakeSettings>;
+      /** Update track and mode (fleet-updates.md §5); changes only the given fields. */
+      update?: Partial<MachineUpdatePrefs>;
+    };
     result: { machine: MachineInfo };
   };
   /** The macOS privacy permissions agents on this machine have, and which are missing (spec §8.2). */
@@ -647,6 +655,36 @@ export interface Methods {
   /** User-wide preferences (theme choice, density); hub-local like themes.*. `prefs.set` merges and emits `prefs.updated`. */
   'prefs.get': { params: Empty; result: { prefs: UserPrefs } };
   'prefs.set': { params: { prefs: Partial<UserPrefs> }; result: { prefs: UserPrefs } };
+
+  // ---- fleet updates (docs/fleet-updates.md, types in fleet.ts). Hub only; blobs go over HTTP (fleet.ts).
+  /** The builds the hub holds, each track's target, and recent rollouts. */
+  'updates.list': {
+    params: Empty;
+    /** `targets`: track → version. */
+    result: { builds: FleetBuildInfo[]; targets: Record<string, string>; rollouts: RolloutInfo[] };
+  };
+  /**
+   * Offer a build (owner devices only). The hub checks the signature and, for fast builds, that `commit` is
+   * on `origin/dev`. `missing`: layer hashes to upload (`PUT /api/updates/blob/<hex>`) before a rollout.
+   */
+  'updates.publish': { params: { manifest: UpdateManifest }; result: { build: FleetBuildInfo; missing: string[] } };
+  /** Make `version` the target of `track` (default: its source's track) and roll it out; `machineIds` limits it. */
+  'updates.rollout': { params: { version: string; track?: UpdateTrack; machineIds?: string[] }; result: { rollout: RolloutInfo } };
+  /** Pause or resume a running rollout: machines mid-update finish, no new ones start. */
+  'updates.pause': { params: { rolloutId: string; paused: boolean }; result: { rollout: RolloutInfo } };
+  /** Make the previous target of `track` the target again and roll it out. */
+  'updates.rollback': { params: { track: UpdateTrack }; result: { rollout: RolloutInfo } };
+  /** A machine in mode `ask`: go ahead with the waiting update (`approve: false` skips this version). */
+  'updates.approve': { params: MachineTarget & { version: string; approve: boolean }; result: Empty };
+
+  // ---- applying an update on a machine (UPDATE_NODE_METHODS: from the hub over the node link, or locally)
+  /**
+   * Apply `manifest`: download the machine's layers from the hub, stage them, drain at a safe point, restart
+   * onto them, report `update.progress`. Answers once accepted (not when done).
+   */
+  'update.apply': { params: { manifest: UpdateManifest }; result: { state: MachineUpdateState } };
+  /** The machine's current or last update, if any. */
+  'update.status': { params: Empty; result: { state: MachineUpdateState | null } };
 
   // ---- Web Push (tech-choices.md D9; hub only, paired devices)
   /** The hub's VAPID public key (base64url), the `applicationServerKey` for `pushManager.subscribe`. */
