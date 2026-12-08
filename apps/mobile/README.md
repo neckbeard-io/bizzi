@@ -12,6 +12,7 @@ apps/mobile/
     bridge.ts             the contract + createBizziNative() (pure, unit-tested)
     deeplink.ts           bizzi://pair parsing + pending-link inbox (pure)
     theme.ts  push.ts     status-bar style from data-theme; push registration stub
+    ui.ts                 window.bizziNative.ui: downloaded ui layers (Android, BizziUiPlugin.java)
   scripts/
     stage.ts              packages/ui/dist -> www/ + native-bridge.js + <script> injection
     inject.ts             the index.html rewrite (pure)
