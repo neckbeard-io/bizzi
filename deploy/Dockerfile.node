@@ -42,6 +42,14 @@ COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/
 COPY deploy/docker/entrypoint.sh /usr/local/bin/bizzi-entrypoint
 RUN chmod 0755 /usr/local/bin/bizzi-entrypoint
 
+# Image level (docs/fleet-updates.md §6.3): fleet updates swap the core on the /data volume without
+# pulling a new image, so a core can only rely on what this image provides. Bump it (by 1, here only:
+# the hub image inherits it) when the image changes something a core relies on: OS packages, the tools
+# agents use, the entrypoint, or the supervisor contract (packages/core/src/overlay/contract.ts). A
+# build that needs a higher level than a container has asks for a new image instead of overlaying.
+ENV BIZZI_IMAGE_LEVEL=1
+LABEL io.github.neckbeard-io.bizzi.image-level="1"
+
 # ---- node: the core ------------------------------------------------------------------------
 FROM base AS node
 
@@ -65,8 +73,11 @@ RUN if [ -f apps/cli/package.json ]; then \
     fi \
  && npm cache clean --force
 
+# The entrypoint runs `… serve` commands under the core supervisor, which runs this core (/app) or one
+# a fleet update put in /data/core/<id>/ (packages/core/src/overlay/supervisor.ts).
 ENV NODE_ENV=production \
     BIZZI_DATA_DIR=/data \
+    BIZZI_IMAGE_CORE_DIR=/app \
     BIZZI_CONTAINER=1 \
     DISPLAY=:99
 

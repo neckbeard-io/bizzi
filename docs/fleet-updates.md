@@ -246,6 +246,48 @@ install. Two parts:
 Only bizzi-updater gets the Docker socket, never the node itself, so agents in the container stay
 sandboxed.
 
+**Built (2026-12-07): the supervisor, the switching contract and the image level.** Not wired into an
+update flow yet; the update client calls the helper. Code: `packages/core/src/overlay/`
+(`contract.ts`, `supervisor.ts`, `switch.ts`), tests in `packages/core/test/overlay.test.ts`.
+
+- **Start.** `deploy/docker/entrypoint.sh` runs any `node … serve` command (node and hub) as
+  `node /app/packages/core/src/overlay/supervisor.ts <command>`. The supervisor always runs from the
+  image (`/app`), never from an overlay. `BIZZI_SUPERVISOR=0` runs the command directly, as before.
+- **Layout** under `/data/core` (`BIZZI_CORE_ROOT`): `<id>/core/` is a core tree laid out like `/app`,
+  `<id>/node/bin/node` is an optional Node runtime (without it the image's `node` runs), and
+  `<id>/.complete` is written last. Ids are 8–64 lowercase hex characters, like the desktop's core ids.
+  `current` is a symlink to the current dir, for people looking around; `state.json` is what counts.
+- **Which core runs.** `state.json` `current` when that dir is complete and has the command's entry
+  file, else `previous`, else the image's core. The command's working dir becomes `<id>/core`. The
+  core gets `BIZZI_SUPERVISED=1`, `BIZZI_CORE_ROOT` and `BIZZI_CORE_ID` (`image` for the baked core).
+- **Switching.** The core stages `<id>/` (`stageCore`: temp dir, then rename), writes
+  `candidate.json` `{ core, requestedAt, reason? }` (`requestCoreSwitch`), drains, and exits with
+  **75** (`CORE_SWITCH_EXIT_CODE`). Exit 75 without a candidate just restarts the same core. Any other
+  exit drops a leftover `candidate.json`. A candidate found at start-up (the container stopped
+  between the request and the restart) is honoured.
+- **Health.** Every start gets **60 s** (`BIZZI_CORE_HEALTH_TIMEOUT` seconds) to answer
+  `GET /healthz` with 2xx on the command's `--host`/`--port` (`127.0.0.1:7777`; `BIZZI_HEALTH_URL`
+  overrides) while the process is alive. This is the local half of §5.1. Linking to the hub and
+  reporting the expected `build` is for the update client to check.
+- **Outcomes.** If the candidate is healthy, it becomes `current`, the old one becomes `previous`
+  (`null` = image), and other dirs are pruned, along with `<id>.tmp-*` leftovers older than an hour.
+  If it exits or isn't healthy in time, the supervisor sends SIGTERM, then SIGKILL after 15 s, starts
+  `current` again, and records `lastFailure`. A `current` that fails at start-up falls back to
+  `previous`, then to the image. A trial cut off by `docker stop` (or still marked in `state.json` at
+  start-up) counts as failed and isn't retried. The image's core has nothing to fall back to, so it
+  just restarts with a backoff (1 s doubling to 30 s).
+- **`state.json`**, written only by the supervisor, atomically:
+  `{ current, previous, trial: { core, startedAt } | null, lastFailure: { core, at, reason, exitCode,
+  signal, output } | null, lastSwitch: { from, to, at } | null, updatedAt }`. `output` is the last
+  60 lines the core printed. `readCoreState()` reads it for `update.progress` (`rolled-back`).
+- **Signals.** SIGTERM/SIGINT are forwarded to the core (every time, so a second one hurries the
+  drain) and supervision ends with the core's exit code. A core that exits on its own is restarted.
+- **Image level.** `BIZZI_IMAGE_LEVEL=1` (env) and the label `io.github.neckbeard-io.bizzi.image-level`,
+  set in `Dockerfile.node` and inherited by the hub image. Bump it when the image changes something a
+  core relies on, including this contract.
+- **Not yet:** the hub container's ui layer (the hub still serves `/app/ui`), reporting
+  `BIZZI_IMAGE_LEVEL` and `state.json` in `MachineInfo`, bizzi-updater.
+
 ### 6.4 Phones (Android)
 
 - **ui**: the app downloads the ui layer from the hub and points its WebView at it (Capacitor's

@@ -6,7 +6,7 @@ Layout from [topology.md §2.2](../docs/topology.md) and [tech-choices D8/D11](.
 |---|---|
 | `Dockerfile.node` | Debian slim (trixie) + Node 26 + the core + base toolset: git, curl, ca-certificates, python3, build-essential, ripgrep, Xvfb, tini, gosu |
 | `Dockerfile.hub` | `FROM` the node image, runs `bizzi hub serve`, and serves the built web UI at `/` |
-| `docker/entrypoint.sh` | PUID/PGID handling, chown of `/data` + `/home/bizzi`, Xvfb on `:99` (node only), then `gosu bizzi …` |
+| `docker/entrypoint.sh` | PUID/PGID handling, chown of `/data` + `/home/bizzi`, Xvfb on `:99` (node only), then `gosu bizzi …`, through the core supervisor for `serve` commands |
 | `Dockerfile.*.dockerignore` | per-Dockerfile ignore files (BuildKit); the build context is the repo root |
 | `docker-compose.yml` | `hub`, `node`, and `dind` (profile `containers`) |
 | `.env.example` | settings; copy to `.env` |
@@ -103,7 +103,8 @@ This file covers the last two.
   exec`, never stored in the container. If the node can't read `/certs/client/key.pem`, make it readable
   for `PUID` (dind creates it as root).
 - **Upgrades:** `docker compose pull && docker compose up -d` (or `--build`). On SIGTERM the node
-  drains for up to `stop_grace_period` (2 min). Events produced while the hub is down or restarting
+  drains for up to `stop_grace_period` (2 min). Fleet updates will also replace the core in place,
+  without a new image (see [Core updates without a new image](#core-updates-without-a-new-image)). Events produced while the hub is down or restarting
   stay in the node's log and are uploaded when the link comes back, with no gaps or duplicates.
 - **More tools:** write a small Dockerfile `FROM bizzi/node` + `RUN apt-get install …` and point
   `node.build` at it. Per-user installs (ADEs, `mise` toolchains, logins) go on the `node-home` volume
@@ -195,6 +196,33 @@ includes `@bizzi/hub`), and native addons compile in the image against Node 26. 
 1.2 GB, almost all of it the base toolset (build-essential, python3, Xvfb). If the UI build stage fails in a
 local build, the hub image is still built and serves the API only; release builds
 (`BIZZI_REQUIRE_UI=1`) fail instead.
+
+## Core updates without a new image
+
+Both images start the core through a small supervisor (`packages/core/src/overlay/supervisor.ts`,
+run by the entrypoint for every `node … serve` command). Fleet updates use it to swap the core
+inside a running container instead of recreating it ([fleet-updates.md §6.3](../docs/fleet-updates.md#63-container-node-and-hub-first-class)):
+
+- It runs the core from `/data/core/<id>/core` when a fleet update installed one and it came up
+  healthy, else the core baked into the image (`/app`). `/data/core/state.json` says which one
+  (`current`, `previous`, and `lastFailure` with the tail of a failed core's output). `/data/core/current`
+  is a symlink to it.
+- A new core is installed next to the running one, which then exits with code 75. The supervisor
+  starts the new core. If that core doesn't answer `/healthz` within 60 s, the supervisor stops it and
+  starts the previous core again. The previous core dir is kept for a rollback; older ones are deleted.
+- If a core crashes, the supervisor restarts it. `docker stop` still drains: SIGTERM/SIGINT go to the
+  core, and the container exits when the core does.
+- `docker compose logs` shows the core's output as before, plus `bizzi-supervisor:` lines.
+- Settings: `BIZZI_SUPERVISOR=0` runs the command directly (always the image's core, no in-place
+  updates). `BIZZI_CORE_HEALTH_TIMEOUT` (seconds, default 60) and `BIZZI_HEALTH_URL` (default from
+  `--port`) tune the health check.
+- To go back to the image's core by hand: `docker compose exec -u bizzi node rm /data/core/state.json`,
+  then `docker compose restart node`.
+- **Image level.** Each image carries `BIZZI_IMAGE_LEVEL` (env, starting at 1) and the label
+  `io.github.neckbeard-io.bizzi.image-level`. It goes up when the image changes something a core relies
+  on (OS packages, tools agents use, the entrypoint or this supervisor). A core that needs a higher
+  level than the container has needs a new image (`docker compose pull && docker compose up -d`).
+  Check yours with `docker inspect -f '{{ index .Config.Labels "io.github.neckbeard-io.bizzi.image-level" }}' <image>`.
 
 ## Reverse proxy
 
