@@ -11,6 +11,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - Docker installs can add the optional **bizzi-updater** sidecar (`COMPOSE_PROFILES=updater`, see deploy/README.md). When a release needs a newer image, the hub can ask it to pull that image and recreate the hub and node containers with the same settings. If a new container doesn't come up healthy, the updater switches back to the old one. Only the sidecar gets the Docker socket, never the node your agents run in.
 
 ### Changed
+- The Android and iOS apps now wear the bizzi bee icon, the same as the desktop app, on the home screen and on the launch screen, instead of a placeholder "b".
 - The hub's log now records who asked for each pairing code (device, kind and name, never the code) and, for every newly paired device or machine, whose code it used and where it connected from. So you can trace any machine on your hub back to the device that let it in.
 
 ### Fixed

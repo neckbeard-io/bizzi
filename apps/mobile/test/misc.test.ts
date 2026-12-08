@@ -4,7 +4,8 @@ import { inflateSync } from 'node:zlib';
 import { barStyleForTheme } from '../src/bridge/theme.ts';
 import { registerPush } from '../src/bridge/push.ts';
 import type { PushPlugin } from '../src/bridge/push.ts';
-import { encodePng, renderIcon } from '../scripts/icons.ts';
+import { readFileSync } from 'node:fs';
+import { ICON_SVG, adaptiveBackground, adaptiveForeground, decodePng, encodePng, iconParts, opaquePng, splash } from '../scripts/icons.ts';
 
 test('barStyleForTheme', () => {
   assert.equal(barStyleForTheme('dark'), 'DARK');
@@ -45,19 +46,38 @@ test('registerPush: does not register when denied', async () => {
   assert.deepEqual(calls, ['check']);
 });
 
-test('placeholder icon: valid PNG of the right size, opaque for iOS', () => {
-  const size = 48;
-  const png = encodePng(size, size, renderIcon(size, 'square', true), 3);
+test('icons: built from the desktop icon, the tile mapped onto the visible part of an adaptive icon', () => {
+  const parts = iconParts(readFileSync(ICON_SVG, 'utf8'));
+  assert.deepEqual(parts.tile, { x: 100, y: 100, size: 824 });
+  assert.match(parts.art, /stinger/);
+  assert.doesNotMatch(parts.art, /url\(#tile\)/, 'the art leaves the tile out');
+  // 108dp canvas, 72dp visible: the tile spans the middle two thirds.
+  assert.match(adaptiveForeground(parts), /viewBox="-106 -106 1236 1236"/);
+  assert.doesNotMatch(adaptiveForeground(parts), /url\(#tile/);
+  assert.match(adaptiveBackground(parts), /fill="url\(#tileUser\)"/);
+  // splash: the tile spans half the shorter side, centered
+  assert.match(splash(parts, 400, 800), /viewBox="-312 -1136 1648 3296"/);
+  assert.throws(() => iconParts('<svg></svg>'));
+});
+
+test('icons: PNG round trip, alpha dropped for iOS', () => {
+  const size = 5;
+  const rgba = Buffer.alloc(size * size * 4);
+  for (let i = 0; i < rgba.length; i++) rgba[i] = (i * 37) & 0xff;
+  const png = encodePng(size, size, rgba, 4);
   assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  assert.equal(png.readUInt32BE(16), size);
-  assert.equal(png.readUInt32BE(20), size);
-  assert.equal(png[25], 2, 'RGB, no alpha channel');
-  const idatLen = png.readUInt32BE(33);
-  assert.equal(png.toString('ascii', 37, 41), 'IDAT');
-  const raw = inflateSync(png.subarray(41, 41 + idatLen));
-  assert.equal(raw.length, (size * 3 + 1) * size);
-  // round icons are transparent in the corners
-  const round = renderIcon(size, 'circle');
-  assert.equal(round[3], 0);
-  assert.equal(round[((size / 2) * size + size / 2) * 4 + 3], 255);
+  assert.deepEqual(decodePng(png).pixels, rgba);
+  const opaque = opaquePng(png);
+  assert.equal(opaque[25], 2, 'RGB, no alpha channel');
+  const rgb = decodePng(opaque);
+  assert.equal(rgb.channels, 3);
+  assert.deepEqual([...rgb.pixels.subarray(0, 6)], [...rgba.subarray(0, 3), ...rgba.subarray(4, 7)]);
+});
+
+test('icons: decodes the committed (filtered) PNGs', () => {
+  const file = new URL('../android/app/src/main/res/mipmap-mdpi/ic_launcher_background.png', import.meta.url);
+  const { width, height, channels, pixels } = decodePng(readFileSync(file));
+  assert.deepEqual([width, height, channels], [108, 108, 3]);
+  // the gradient runs from light indigo (top left) to dark (bottom right)
+  assert.ok(pixels[2]! > pixels[pixels.length - 1]!);
 });
