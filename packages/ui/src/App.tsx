@@ -23,8 +23,10 @@ export function App(): ReactNode {
       const c = desktopConnection();
       if (!c) return;
       const t = resolveInitialTarget({ ...loadStartupEnv(), bridge: { ...window.bizzi, connection: c } });
+      // Only the first start waits: a later Disconnect must land on the connect screen, not bounce
+      // straight back onto this computer's core.
+      setWaitForCore(false);
       if (t) setTarget(t);
-      else setWaitForCore(false);
     };
     go(); // it may have come up between the first render and this effect
     return window.bizzi?.onConnection?.(go);
