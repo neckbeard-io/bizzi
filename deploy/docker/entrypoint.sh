@@ -6,6 +6,10 @@
 #  - starts a virtual X display (Xvfb on $DISPLAY) for headed browsers/GUI tools, unless BIZZI_XVFB=0.
 #  - then execs the command (node: `node apps/cli/src/main.ts serve ...`, hub: `... hub serve ...`) as
 #    `bizzi` via gosu. BIZZI_TOKEN, BIZZI_PAIR_CODE and the rest of the environment pass through unchanged.
+#  - a `node … serve` command runs under the core supervisor (packages/core/src/overlay/supervisor.ts):
+#    it runs the core from /data/core/<id>/ when a fleet update installed one and it is healthy, else
+#    the image's core, restarts it when it exits, and forwards SIGTERM/SIGINT so `docker stop` drains.
+#    BIZZI_SUPERVISOR=0 runs the command directly instead (image core only, no in-place updates).
 set -eu
 
 PUID="${PUID:-1000}"
@@ -52,4 +56,15 @@ if [ "${BIZZI_XVFB:-1}" != "0" ] && command -v Xvfb >/dev/null 2>&1; then
   export DISPLAY="$display"
 fi
 
-run_as "$@"
+supervise=0
+if [ "${BIZZI_SUPERVISOR:-1}" != "0" ] && [ "$#" -gt 1 ] && [ "$(basename "$1")" = "node" ]; then
+  for arg in "$@"; do
+    if [ "$arg" = "serve" ]; then supervise=1; break; fi
+  done
+fi
+
+if [ "$supervise" = "1" ]; then
+  run_as node /app/packages/core/src/overlay/supervisor.ts "$@"
+else
+  run_as "$@"
+fi

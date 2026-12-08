@@ -25,6 +25,8 @@ RUN (npm ci --no-audit --no-fund --workspace @bizzi/ui && npm run build --worksp
      && echo "warning: UI build failed; the hub will serve the API only" >&2 && mkdir -p packages/ui/dist)
 
 # ---- hub --------------------------------------------------------------------------------------
+# Inherits the node image's entrypoint, core supervisor and BIZZI_IMAGE_LEVEL (bump it in
+# Dockerfile.node, also for changes made here that a core relies on).
 FROM ${BIZZI_NODE_IMAGE}
 
 ENV BIZZI_ROLE=hub \

@@ -136,3 +136,13 @@ export {
   type OverviewWaiting,
   type PeekResult,
 } from './history.ts';
+// Container images: switching the core in place (docs/fleet-updates.md §6.3). The supervisor itself
+// (overlay/supervisor.ts) runs straight from the image and isn't exported.
+export {
+  CORE_SWITCH_EXIT_CODE,
+  HEALTH_TIMEOUT_MS as CORE_HEALTH_TIMEOUT_MS,
+  readCoreState,
+  type CoreFailure,
+  type CoreState,
+} from './overlay/contract.ts';
+export { cancelCoreSwitch, requestCoreSwitch, stageCore, supervisedCoreRoot } from './overlay/switch.ts';

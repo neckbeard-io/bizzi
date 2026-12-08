@@ -27,8 +27,9 @@ services:
       PUID: ${PUID:-1000}
       PGID: ${PGID:-1000}
       TZ: ${TZ:-UTC}
+      BIZZI_SUPERVISOR: ${BIZZI_SUPERVISOR:-1}  # see the node service
     volumes:
-      - hub-data:/data                      # hub.db (devices, tokens, event-log replica), setup-code
+      - hub-data:/data                      # hub.db (devices, tokens, event-log replica), setup-code, core/
     networks: [proxy, internal]             # SWAG/Caddy reaches it on `proxy`; no published ports
     # ports: ["7777:7777"]                  # only for a first try without a reverse proxy
 
@@ -60,6 +61,9 @@ services:
       PUID: ${PUID:-1000}                   # run as your host user, so bind-mounted files stay yours
       PGID: ${PGID:-1000}
       TZ: ${TZ:-UTC}
+      # In-place core updates (README "Core updates without a new image"): the entrypoint's supervisor
+      # runs the core from /data/core/<id>/ when a fleet update installed one. 0 = always the image's core.
+      BIZZI_SUPERVISOR: ${BIZZI_SUPERVISOR:-1}
       # Container workspaces (topology.md §7): with `--profile containers` set BIZZI_DOCKER_HOST=tcp://dind:2376
       # in .env. Only the node's docker CLI uses these; agents never see a Docker daemon.
       BIZZI_DOCKER_HOST: ${BIZZI_DOCKER_HOST:-}
@@ -69,7 +73,7 @@ services:
       # Agent logins inside container workspaces: the node forwards CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY,
       # OPENAI_API_KEY and CODEX_API_KEY when set here, or per agent via the secrets store (README).
     volumes:
-      - node-data:/data                     # node sqlite (event log = outbox), hub-credential.json
+      - node-data:/data                     # node sqlite (event log = outbox), hub-credential.json, core/
       - node-home:/home/bizzi               # ADE installs + logins (~/.claude, ~/.codex, ...)
       - ${BIZZI_WORKSPACES:-/srv/bizzi/workspaces}:/workspaces   # visible and editable on the host
       - dind-certs:/certs:ro                # dind's TLS client certs (empty without the profile)
