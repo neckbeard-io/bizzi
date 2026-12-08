@@ -15,6 +15,18 @@ export const MACHINE: MachineInfo = {
   online: true,
   roles: ['node'],
   bizziVersion: '0.0.1-mock',
+  install: 'desktop',
+  // A local build of the newest dev commit, ahead of the dev track (fleet-updates.md §8.1).
+  build: {
+    version: '0.2.1-local.202612071530',
+    commit: '535ae0234044cc1e1de06057fc24e3a46c5041c2',
+    source: 'local',
+    platform: 'darwin-arm64',
+    coreId: '2d4154410187ae37',
+    uiId: '9c1e5b2a7f04d8e3',
+    shellVersion: '0.2.1-local.202612071530',
+  },
+  update: { track: 'dev', mode: 'now' },
   // Held awake on the power adapter while a turn runs (spec §8.1).
   keepAwake: { supported: true, settings: { mode: 'turns', onBattery: false }, active: true, since: new Date(Date.now() - 4 * 60_000).toISOString(), turns: 1, background: 0, power: 'ac' },
 };
@@ -33,6 +45,10 @@ export const SERVER: MachineInfo = {
   online: false,
   roles: ['node'],
   bizziVersion: '0.0.1',
+  install: 'container',
+  // Drifted behind the dev track while offline.
+  build: { version: '0.2.1-dev.5', commit: '4d876a7c1e0f9b2a3d5e6f708192a3b4c5d6e7f8', source: 'ci', platform: 'linux-x64', image: 2 },
+  update: { track: 'dev', mode: 'now' },
   // No keep-awake backend on Linux yet: the setting shows as unavailable.
   keepAwake: { supported: false, settings: { mode: 'turns', onBattery: false }, active: false, turns: 0, background: 0 },
 };
@@ -52,6 +68,17 @@ export const MINI: MachineInfo = {
   online: true,
   roles: ['node'],
   bizziVersion: '0.0.1-mock',
+  install: 'desktop',
+  build: {
+    version: '0.2.1-dev.8',
+    commit: '17759e9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e',
+    source: 'ci',
+    platform: 'darwin-arm64',
+    coreId: '7a3f09c2e4b18d65',
+    uiId: '1b2c3d4e5f607182',
+    shellVersion: '0.2.1-dev.8',
+  },
+  update: { track: 'dev', mode: 'ask' },
   keepAwake: { supported: true, settings: { mode: 'turns_and_background', onBattery: true }, active: true, since: new Date(Date.now() - 25 * 60_000).toISOString(), turns: 0, background: 1, power: 'ac' },
 };
 
@@ -76,6 +103,7 @@ export const HUB_MACHINE: MachineInfo = {
   online: true,
   roles: ['hub'],
   bizziVersion: '0.0.1-mock',
+  build: { version: '0.2.0', commit: 'b3840c5d6e7f8091a2b3c4d5e6f708192a3b4c5d', source: 'ci', platform: 'linux-x64', uiId: '0f1e2d3c4b5a6978', image: 2 },
 };
 
 export const HUB_ORIGIN = 'https://hub.example.com';

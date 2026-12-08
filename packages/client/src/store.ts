@@ -26,6 +26,7 @@ import type {
   LabelColor,
   Logger,
   MachineInfo,
+  MachineUpdatePrefs,
   MachineRole,
   MachineTarget,
   MethodParams,
@@ -1454,7 +1455,15 @@ export class BizziStore {
    * Set a machine's tags, description, identity color (knowledge.md §9, spec §11.1) and/or keep-awake
    * setting (spec §8.1); `machine.updated` follows.
    */
-  async setMachine(params: { machineId?: string | null; tags?: string[]; description?: string; color?: LabelColor | ''; keepAwake?: Partial<KeepAwakeSettings> }): Promise<MachineInfo> {
+  async setMachine(params: {
+    machineId?: string | null;
+    tags?: string[];
+    description?: string;
+    color?: LabelColor | '';
+    keepAwake?: Partial<KeepAwakeSettings>;
+    /** Update track and mode (fleet-updates.md §5). */
+    update?: Partial<MachineUpdatePrefs>;
+  }): Promise<MachineInfo> {
     const { machineId, ...rest } = params;
     const { machine } = await this.client.request('machine.set', { ...this.target(machineId), ...rest });
     // Keep the hub's view of presence; only the user fields changed.
@@ -1466,11 +1475,26 @@ export class BizziStore {
       if (machine.color) next.color = machine.color;
       else delete next.color;
       if (machine.keepAwake) next.keepAwake = machine.keepAwake;
+      if (machine.update) next.update = machine.update;
+      if (machine.build) next.build = machine.build;
     }
     const p: Partial<BizziState> = { machines: { ...this.state.machines, [machine.id]: next } };
     if (this.state.machine?.id === machine.id) p.machine = next;
     this.patch(p);
     return next;
+  }
+
+  /**
+   * The hub's builds and each track's target (`updates.list`, fleet-updates.md §4), or null when the hub
+   * doesn't answer it (an older hub, or a node connection): the Fleet page then compares within the fleet.
+   */
+  async listUpdates(): Promise<MethodResult<'updates.list'> | null> {
+    if (this.state.role !== 'hub') return null;
+    try {
+      return await this.client.request('updates.list', {});
+    } catch {
+      return null;
+    }
   }
 
   async setOrchestrationSettings(params: { machineId?: string | null; workspaceId?: string; settings: Partial<OrchestrationSettings> }): Promise<OrchestrationSettings> {

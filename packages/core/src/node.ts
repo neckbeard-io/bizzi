@@ -3,6 +3,7 @@
 import {
   AGENT_KINDS,
   BizziError,
+  DEFAULT_UPDATE_PREFS,
   GLOBAL_CHANNEL,
   PROTOCOL_VERSION,
   newId,
@@ -13,6 +14,7 @@ import {
   type GlobalEventBody,
   type LabelColor,
   type Logger,
+  type MachineBuild,
   type MachineInfo,
   type MethodName,
   type MethodParams,
@@ -36,8 +38,10 @@ import {
   parseLabelIcon,
   parseMachineDescription,
   parseMachineTags,
+  parseUpdatePrefs,
   parseWorkspaceName,
   readMachineUserFields,
+  readUpdatePrefs,
   type MachineUserFields,
 } from './machine.ts';
 import { parseBudget } from './budget.ts';
@@ -131,6 +135,8 @@ export interface NodeOptions {
   permissions?: PermissionsBackend;
   /** Keep-awake linger after the last work ends (default 90 s; tests shorten it). */
   keepAwakeLingerMs?: number;
+  /** What this machine runs (`MachineInfo.build`, build.ts `machineBuild`); default: just the version. */
+  build?: MachineBuild;
 }
 
 /** Protocol methods the core doesn't implement; they answer `unsupported` unless an extension claims them. */
@@ -273,6 +279,8 @@ const PROMPT_HINT_MAX = 4000;
 const MACHINE_USER_META = 'machineUser';
 /** Meta key for the keep-awake setting (spec §8.1). */
 const KEEP_AWAKE_META = 'keepAwake';
+/** Meta key for the machine's update track and mode (fleet-updates.md §5). */
+const UPDATE_PREFS_META = 'updatePrefs';
 
 export interface Subscription {
   lastSeq: number;
@@ -314,6 +322,8 @@ export interface BizziNode {
   /** Stop accepting new turns; wait up to timeoutMs for in-flight turns. Resolves true if all finished. */
   drain(timeoutMs: number): Promise<boolean>;
   readonly draining: boolean;
+  /** Replace `machine.build` (e.g. the desktop app relaunched as a newer version); emits machine.updated when it changed. */
+  setBuild(build: MachineBuild): void;
   /** Stop extensions and adapters, dispose adapters and close the database. Idempotent. */
   close(): Promise<void>;
 }
@@ -334,6 +344,9 @@ export async function createNode(opts: NodeOptions): Promise<BizziNode> {
     }
     const machine = buildMachineInfo({ id: machineId, name: opts.machineName, version: opts.version });
     applyMachineUserFields(machine, readMachineUserFields(store.getMeta(MACHINE_USER_META)));
+    machine.build = opts.build ? { ...opts.build } : { version: opts.version };
+    const updatePrefs = readUpdatePrefs(store.getMeta(UPDATE_PREFS_META));
+    if (updatePrefs) machine.update = updatePrefs;
     for (const ext of opts.extensions ?? []) ext.describeMachine?.(machine);
     const publishMachine = (): void => {
       const machineJson = JSON.stringify(machine);
@@ -568,6 +581,30 @@ class Node implements BizziNode {
     return this.sessions.waitForTurns(timeoutMs);
   }
 
+  setBuild(build: MachineBuild): void {
+    this.machine.build = { ...build };
+    if (this.#store.isOpen) this.#publishMachine();
+  }
+
+  #publishMachine(): void {
+    const machineJson = JSON.stringify(this.machine);
+    if (this.#store.getMeta('machineInfo') !== machineJson) {
+      this.#store.setMeta('machineInfo', machineJson);
+      this.bus.append(GLOBAL_CHANNEL, { type: 'machine.updated', data: { machine: this.#machineCopy() } });
+    }
+  }
+
+  #machineCopy(): MachineInfo {
+    const m = this.machine;
+    return {
+      ...m,
+      tags: [...m.tags],
+      ...(m.keepAwake ? { keepAwake: { ...m.keepAwake } } : {}),
+      ...(m.build ? { build: { ...m.build } } : {}),
+      ...(m.update ? { update: { ...m.update } } : {}),
+    };
+  }
+
   close(): Promise<void> {
     this.#closing ??= (async () => {
       try {
@@ -656,19 +693,20 @@ class Node implements BizziNode {
         const color = p.color === undefined ? cur.color : parseLabelColor(p.color);
         if (color) next.color = color;
         const keepAwake = p.keepAwake === undefined ? undefined : parseKeepAwakeSettings(p.keepAwake, this.keepAwake.settings);
+        const update = p.update === undefined ? undefined : parseUpdatePrefs(p.update, this.machine.update ?? DEFAULT_UPDATE_PREFS);
         this.#store.setMeta(MACHINE_USER_META, JSON.stringify(next));
         applyMachineUserFields(this.machine, next);
+        if (update) {
+          this.#store.setMeta(UPDATE_PREFS_META, JSON.stringify(update));
+          this.machine.update = update;
+        }
         if (keepAwake) {
           this.#store.setMeta(KEEP_AWAKE_META, JSON.stringify(keepAwake));
           // Publishes machine.updated (with the user fields above) when the state changes.
           this.keepAwake.setSettings(keepAwake);
         }
-        const machineJson = JSON.stringify(this.machine);
-        if (this.#store.getMeta('machineInfo') !== machineJson) {
-          this.#store.setMeta('machineInfo', machineJson);
-          this.bus.append(GLOBAL_CHANNEL, { type: 'machine.updated', data: { machine: { ...this.machine } } });
-        }
-        return { machine: { ...this.machine, tags: [...this.machine.tags], ...(this.machine.keepAwake ? { keepAwake: { ...this.machine.keepAwake } } : {}) } };
+        this.#publishMachine();
+        return { machine: this.#machineCopy() };
       },
       'machine.permissions': async () => ({ permissions: this.permissions ? await this.permissions.check() : unsupportedPermissions(this.machine.os) }),
       'machine.permission.request': async (p) => {

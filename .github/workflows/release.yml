@@ -283,7 +283,10 @@ jobs:
           file: deploy/Dockerfile.node
           platforms: linux/amd64,linux/arm64
           push: true
-          build-args: BIZZI_VERSION=${{ env.VERSION }}
+          build-args: |
+            BIZZI_VERSION=${{ env.VERSION }}
+            BIZZI_COMMIT=${{ github.sha }}
+            BIZZI_BUILD_SOURCE=ci
           tags: |
             ${{ env.NODE_IMAGE }}:${{ env.VERSION }}
             ${{ env.NODE_IMAGE }}:${{ env.MOVING }}

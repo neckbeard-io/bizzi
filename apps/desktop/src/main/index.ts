@@ -20,11 +20,12 @@ import {
 } from 'electron';
 import type { LogLevel } from '@bizzi/protocol';
 import { createLogger, fileSink, stderrSink } from '../core/log.ts';
+import { readBundleStamp, writeDesktopBuild } from '../core/build-info.ts';
 import { ensureCoreCopy, pruneCoreCopies, readCoreId } from '../core/copy.ts';
 import { CoreManager, type CoreStatus } from '../core/manager.ts';
 import { coreNodeArgs, resolveCoreEntry, resolveCoreRuntime, resolveDataDir, testBuildFor } from '../core/runtime.ts';
 import { DEFAULT_CHROME, overlayFor, parseChrome, titleBarFor, windowChromeOptions, type ChromeColors } from '../shared/chrome.ts';
-import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_CONNECTION, IPC_FULLSCREEN, IPC_HUB_ALLOW, IPC_HUB_FORGET, IPC_LOG, IPC_MENU, IPC_NAVIGATE, connectionChanged, isMenuRoute, parseUiLog, uiLogLimiter, type BizziConnection, type Bootstrap } from '../shared/ipc.ts';
+import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_CONNECTION, IPC_FULLSCREEN, IPC_HUB_ALLOW, IPC_HUB_FORGET, IPC_LOG, IPC_MENU, IPC_NAVIGATE, SHELL_API, connectionChanged, isMenuRoute, parseUiLog, uiLogLimiter, type BizziConnection, type Bootstrap } from '../shared/ipc.ts';
 import { isCommandId, parseUiMenu, type UiMenu } from '../shared/menu.ts';
 import { initialBounds, parseWindowState, type WindowState } from '../shared/window-state.ts';
 import { IPC_UPDATE_ACTION, IPC_UPDATE_STATE, parseUpdateAction } from '../shared/update.ts';
@@ -338,6 +339,13 @@ async function onReady(): Promise<void> {
   // out-of-date core takes a moment); then it moves onto the connection in place (onCoreStatus).
   createWindow();
   if (updateTarget.method !== 'unsupported') updates.start();
+  // What this app is, for its core's MachineInfo.build (a core kept from an earlier launch picks it up too).
+  try {
+    mkdirSync(dataDir, { recursive: true });
+    writeDesktopBuild(dataDir, { ...readBundleStamp(app.isPackaged ? process.resourcesPath : null), shellVersion: app.getVersion(), shellApi: SHELL_API });
+  } catch (err) {
+    log.log('warn', 'could not write desktop-build.json', { error: String(err) });
+  }
   const conn = await manager.start();
   if (bundledCoreId) {
     try {

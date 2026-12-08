@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import type { Duplex } from 'node:stream';
-import { BizziError, type Logger, type PairResponse } from '@bizzi/protocol';
+import { BizziError, type Logger, type MachineBuild, type PairResponse } from '@bizzi/protocol';
 import { Router, type RouterOptions } from '@bizzi/routing';
 import { WebSocketServer } from 'ws';
 import { Auth, RateLimitedError, type AuthOptions } from './auth.ts';
@@ -28,6 +28,8 @@ export interface HubOptions {
   publicUrl?: string;
   logger?: Logger;
   version: string;
+  /** What the hub runs (`MachineInfo.build` in its hello; fleet-updates.md §4). Default: just the version. */
+  build?: MachineBuild;
   auth?: AuthOptions;
   /** Timeout for requests forwarded to a node (default 60 s). */
   requestTimeoutMs?: number;
@@ -91,6 +93,7 @@ export async function startHub(opts: HubOptions): Promise<BizziHub> {
       auth,
       logger,
       version: opts.version,
+      ...(opts.build ? { build: opts.build } : {}),
       router: new Router({ ...opts.router, logger: logger.child({ component: 'router' }) }),
       ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}),
     });

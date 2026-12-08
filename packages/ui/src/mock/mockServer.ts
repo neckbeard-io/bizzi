@@ -2,7 +2,7 @@
 // It speaks the real wire protocol through a WebSocket-like object, so the client code path is the same.
 // By default it plays a hub with two machines (this laptop online, server-a offline); `role: 'node'`
 // makes it a single node instead.
-import { BizziError, GLOBAL_CHANNEL, KEEP_AWAKE_MODES, LABEL_COLORS, PROTOCOL_VERSION, isLabelColor, isLabelIcon, isMachineTag, normalizePairingCode, parseChannel, sessionChannel, titleFromText } from '@bizzi/protocol';
+import { BizziError, DEFAULT_UPDATE_PREFS, GLOBAL_CHANNEL, KEEP_AWAKE_MODES, UPDATE_TRACKS, LABEL_COLORS, PROTOCOL_VERSION, isLabelColor, isLabelIcon, isMachineTag, normalizePairingCode, parseChannel, sessionChannel, titleFromText } from '@bizzi/protocol';
 import type {
   AgentKind,
   ApprovalDecisionKind,
@@ -17,6 +17,7 @@ import type {
   KeepAwakeSettings,
   KeepAwakeState,
   MachineInfo,
+  MachineUpdatePrefs,
   MachineRole,
   MethodName,
   NativeSession,
@@ -570,6 +571,16 @@ export class MockCore implements MockHost {
           if (ka.active) ka.since = cur.since ?? new Date().toISOString();
           else delete ka.since;
           next.keepAwake = ka;
+        }
+        if (p.update !== undefined) {
+          const u = p.update as Partial<MachineUpdatePrefs>;
+          const cur = m.update ?? DEFAULT_UPDATE_PREFS;
+          const prefs: MachineUpdatePrefs = { track: u.track ?? cur.track, mode: u.mode ?? cur.mode };
+          if (!UPDATE_TRACKS.includes(prefs.track)) throw new BizziError('bad_request', `update.track must be one of ${UPDATE_TRACKS.join(', ')}`);
+          if (!['now', 'ask', 'pinned'].includes(prefs.mode)) throw new BizziError('bad_request', 'update.mode must be one of now, ask, pinned');
+          const pinned = u.pinnedVersion === undefined ? cur.pinnedVersion : u.pinnedVersion || undefined;
+          if (pinned) prefs.pinnedVersion = pinned;
+          next.update = prefs;
         }
         this.machineMap.set(m.id, next);
         this.emit(GLOBAL_CHANNEL, { type: 'machine.updated', data: { machine: { ...next } } });

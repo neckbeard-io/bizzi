@@ -319,6 +319,13 @@ A build runs code on every machine, so who may publish matters:
 ## 8. Phases
 
 1. **See the fleet**: `MachineInfo.build`, the Fleet page with versions and drift. Useful on its own.
+   *Built (2026-12-07).* Builds stamp `build.json` (version, commit, source, ui id) next to the core:
+   `apps/desktop/scripts/stage.ts` for desktop and host installs (`install:local` marks it `local`, CI
+   `ci`), `deploy/Dockerfile.node` for the images. The desktop app passes its own build, shell version and API
+   level (`SHELL_API`) and ui id to its core in `<data dir>/desktop-build.json`; the hub hashes the ui it serves; containers
+   add `BIZZI_IMAGE_LEVEL` (`@bizzi/core` `build.ts`). Track and mode are stored by each node
+   (`machine.set { update }`). The Fleet page (Settings › Fleet) compares each machine with its track's
+   target from `updates.list`, or with the newest CI version on the fleet when the hub doesn't answer it.
 2. **Hub-delivered CI releases**: layer assets in `release.yml`, the hub mirror, desktop and host
    apply core and ui layers, shells through the hub, canary, health, rollback, **Update all**.
 3. **Fast builds**: `fleet:publish`, per-platform `deps`, the "Dev, fast" track, the workflow change

@@ -63,6 +63,11 @@ ARG BIZZI_VERSION=
 RUN if [ -n "$BIZZI_VERSION" ]; then \
       node -e 'const f="apps/cli/package.json",fs=require("fs"),p=JSON.parse(fs.readFileSync(f));p.version=process.argv[1];fs.writeFileSync(f,JSON.stringify(p,null,2)+"\n")' "$BIZZI_VERSION"; \
     fi
+# What this image is (MachineInfo.build, @bizzi/core build.ts): /app/build.json with the version, commit and
+# source. release.yml passes BIZZI_COMMIT and BIZZI_BUILD_SOURCE=ci; local builds report "unknown".
+ARG BIZZI_COMMIT=
+ARG BIZZI_BUILD_SOURCE=unknown
+RUN node -e 'const fs=require("fs"),[c,s]=process.argv.slice(1),b={version:JSON.parse(fs.readFileSync("apps/cli/package.json")).version,source:s};if(c)b.commit=c;fs.writeFileSync("build.json",JSON.stringify(b,null,2)+"\n")' "$BIZZI_COMMIT" "$BIZZI_BUILD_SOURCE"
 # Production deps only. Native addons (node-pty, ...) build here against Node 26 with build-essential.
 # Installs just the CLI's dependency tree when apps/cli exists, everything else otherwise.
 RUN if [ -f apps/cli/package.json ]; then \

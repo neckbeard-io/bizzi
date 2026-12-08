@@ -19,6 +19,8 @@ import { LABEL_COLOR_NAME } from '../lib/labels.ts';
 import { agentActions, hasUpdate } from '../lib/provision.ts';
 import { AGENT_LABEL, BILLING_HINT, BILLING_LABEL, RESTART_POLICY_LABEL, UPDATE_POLICY_LABEL, pendingUpdatesLabel } from '../lib/states.ts';
 import { KeepAwakePanel } from './settings/KeepAwakePanel.tsx';
+import { UpdateControls } from './settings/FleetSettings.tsx';
+import { MODE_LABEL, TRACK_LABEL, runningVersion, shortCommit, updatePrefs } from '../lib/fleet.ts';
 import { OrchestrationPanel } from './settings/OrchestrationPanel.tsx';
 import { PermissionsPanel } from './settings/PermissionsPanel.tsx';
 import { JobProgress } from './provision/JobProgress.tsx';
@@ -118,6 +120,20 @@ export function MachineView(props: { machineId?: string }): ReactNode {
         <>
           <SectionTitle>Machine settings · keep awake</SectionTitle>
           <KeepAwakePanel machine={machine} online={online} />
+        </>
+      ) : null}
+
+      {machine && !(machine.roles.includes('hub') && !machine.roles.includes('node')) ? (
+        <>
+          <SectionTitle>Machine settings · updates</SectionTitle>
+          <Card className="p-4">
+            <UpdateControls machine={machine} />
+            {hub ? (
+              <button type="button" className="mt-2 text-xs text-accent-text hover:underline" onClick={() => navigate({ name: 'settings', section: 'fleet' })}>
+                See the whole fleet →
+              </button>
+            ) : null}
+          </Card>
         </>
       ) : null}
 
@@ -262,7 +278,15 @@ function MachineCard(props: { machine: MachineInfo; online: boolean }): ReactNod
           )}
         </Fact>
         {m.roles.includes('hub') ? <Fact label="Hub">this machine is the hub</Fact> : null}
-        <Fact label="Version">{m.bizziVersion}</Fact>
+        <Fact label="Version">
+          <span title={m.build?.commit}>
+            {runningVersion(m)}
+            {m.build?.commit ? <span className="font-mono text-xs text-muted"> · {shortCommit(m.build.commit)}</span> : null}
+          </span>
+        </Fact>
+        <Fact label="Updates">
+          {TRACK_LABEL[updatePrefs(m).track]} · {MODE_LABEL[updatePrefs(m).mode]}
+        </Fact>
       </div>
       <MachinePurpose machine={m} online={props.online} />
     </Card>
