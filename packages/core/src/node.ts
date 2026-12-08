@@ -58,6 +58,7 @@ import { History, type HistorySearchParams } from './history.ts';
 import { Store } from './store.ts';
 import { themesExtension } from './themes.ts';
 import { DEFAULT_MAX_BYTES, fsList, fsRead, gitDiff, gitStatus } from './tools.ts';
+import { takeRestartCause } from './restart-cause.ts';
 import { UsageTracker, usageExtension } from './usage.ts';
 import { Workspaces } from './workspaces.ts';
 
@@ -430,6 +431,7 @@ export async function createNode(opts: NodeOptions): Promise<BizziNode> {
     const browser = new FsBrowser({ ...opts.browse, workspaces: () => workspaces.list() });
     node = new Node(opts.version, machine, logger, store, bus, registry, workspaces, sessions, orchestration, restarts, browser);
     node.hub = hub;
+    node.dataDir = opts.dataDir;
     node.keepAwake = keepAwake;
     if (opts.permissions) node.permissions = opts.permissions;
     node.forks = new Forks({ sessions, workspaces, registry, bus, hub, machine, dataDir: opts.dataDir, logger });
@@ -508,6 +510,8 @@ class Node implements BizziNode {
   keepAwake!: KeepAwake;
   history!: History;
   permissions?: PermissionsBackend;
+  /** The node's data dir (where `install:local` leaves `RESTART_CAUSE_FILE`). */
+  dataDir?: string;
   readonly #browser: FsBrowser;
   readonly #store: Store;
   readonly #handlers: Record<DispatchMethod, Handler>;
@@ -619,7 +623,9 @@ class Node implements BizziNode {
         this.keepAwake?.close();
         this.orchestration.close();
         this.restarts.close();
-        await this.sessions.close();
+        const cause = takeRestartCause(this.dataDir);
+        if (cause) this.logger.log('info', 'restart cause', { reason: cause.reason, ...(cause.sessionId ? { sessionId: cause.sessionId } : {}) });
+        await this.sessions.close(cause?.sessionId ? { causedBy: cause.sessionId } : {});
         await Promise.all(
           this.registry.adapters.map(async (a) => {
             if (!a.dispose) return;

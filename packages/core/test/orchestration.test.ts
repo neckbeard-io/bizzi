@@ -6,6 +6,13 @@ import { clampPermission, createNode, type BizziNode } from '../src/index.ts';
 import { FakeAdapter, defaultScript } from '../src/testing/index.ts';
 import { makeNode, record, tempDir, waitFor } from './helpers.ts';
 
+/** The env a start got, without the ids bizzi sets for every agent (BIZZI_SESSION_ID, BIZZI_PARENT_SESSION_ID). */
+function envWithoutIds(env: Record<string, string> | undefined): Record<string, string> | undefined {
+  if (!env) return env;
+  const { BIZZI_SESSION_ID: _s, BIZZI_PARENT_SESSION_ID: _p, ...rest } = env;
+  return rest;
+}
+
 async function setup(t: import('node:test').TestContext, adapters?: AgentAdapter[]) {
   const tmp = tempDir();
   const node = await makeNode(join(tmp.path, 'data'), adapters);
@@ -443,7 +450,7 @@ test('extensions contribute prepareStart hooks, merged after NodeOptions.prepare
   const { session } = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
   await idle(node, session.id);
   const opts = fake.starts[0]!;
-  assert.deepEqual(opts.env, { A: '1', B: '2' });
+  assert.deepEqual(envWithoutIds(opts.env), { A: '1', B: '2' });
   assert.equal(opts.systemPromptAppend, 'first\n\nsecond');
   assert.deepEqual(Object.keys(opts.mcpServers ?? {}), ['one', 'two']);
 });
@@ -475,7 +482,7 @@ test("bizzi's additions switched off everywhere or on this machine: no prompt te
 
   await node.call('prefs.set', { prefs: { sessionExtras: false } });
   const everywhere = await start();
-  assert.deepEqual(everywhere.env, { A: '1' });
+  assert.deepEqual(envWithoutIds(everywhere.env), { A: '1' });
   assert.equal(everywhere.systemPromptAppend, undefined);
   assert.equal(everywhere.mcpServers, undefined);
 

@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { sessionChannel, type AgentAdapter, type ChannelEvent } from '@bizzi/protocol';
 import { createNode } from '../src/node.ts';
-import { CONTINUE_AFTER_RESTART, MAX_AUTO_RESUMES, MAX_PLANNED_RESUMES, continueAfterRestart } from '../src/sessions.ts';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { RESTART_CAUSE_FILE, takeRestartCause } from '../src/restart-cause.ts';
+import { CONTINUE_AFTER_RESTART, MAX_AUTO_RESUMES, MAX_EXTERNAL_RESUMES, MAX_PLANNED_RESUMES, continueAfterRestart } from '../src/sessions.ts';
 import { Store } from '../src/store.ts';
 import { FakeAdapter } from '../src/testing/index.ts';
 import { tempDir, waitFor } from './helpers.ts';
@@ -101,6 +104,11 @@ test(`after ${MAX_AUTO_RESUMES} automatic resumes after crashes in a row, bizzi 
   assert.equal(after.listSessions().find((r) => r.info.id === busy)?.state.autoResumes, undefined);
 });
 
+/** What `install:local` leaves in the data dir before it restarts bizzi from inside a session. */
+function causedBy(dataDir: string, sessionId: string, at = new Date()): void {
+  writeFileSync(join(dataDir, RESTART_CAUSE_FILE), JSON.stringify({ reason: 'install:local', sessionId, at: at.toISOString() }));
+}
+
 test('clean stops have their own, higher cap: crash resumes do not hold back a planned restart', async (t) => {
   const dir = tempDir();
   t.after(dir.cleanup);
@@ -114,6 +122,8 @@ test('clean stops have their own, higher cap: crash resumes do not hold back a p
   await waitFor(() => n2.sessions.get(busy).session.status === 'idle');
   await n2.call('session.send', { sessionId: busy, input: [{ type: 'text', text: '/approve deploy' }] });
   await waitFor(() => n2.sessions.get(busy).session.status === 'waiting_approval');
+  // This session ran the install that restarts bizzi: its own restarts count against the planned cap.
+  causedBy(dir.path, busy);
   await n2.close();
   // That send reset the counts; put the session back at the planned cap.
   setState(dir.path, busy, { plannedResumes: MAX_PLANNED_RESUMES });
@@ -159,7 +169,8 @@ test('background work a shutdown stopped between turns: the agent is told after 
   const store = new Store(dir.path);
   t.after(() => store.close());
   const row = store.listSessions().find((r) => r.info.id === id);
-  assert.equal(row?.state.plannedResumes, 1, 'counted as a clean stop');
+  assert.equal(row?.state.externalResumes, 1, 'counted as a clean stop someone else caused');
+  assert.equal(row?.state.plannedResumes, undefined);
 });
 
 test('background work still listed at load (the node was killed) gets the same nudge, counted as a crash', async (t) => {
@@ -229,4 +240,89 @@ test('the continue message says a cut-off tool call was the restart, not the use
   }
   // After the turn ended nothing was cut off mid-call, so the idle variant doesn't mention it.
   assert.doesNotMatch(continueAfterRestart({ idle: true, background: [{ kind: 'shell', description: 'x' }] }), /not from the user/);
+});
+
+test('restarts another session caused only count against the high backstop, so a fan-out helper keeps going', async (t) => {
+  const dir = tempDir();
+  t.after(dir.cleanup);
+  const { busy } = await interruptedRun(dir.path);
+  // Far past the planned cap, but those restarts were someone else's.
+  setState(dir.path, busy, { plannedResumes: MAX_PLANNED_RESUMES, externalResumes: MAX_PLANNED_RESUMES + 5 });
+  const fake2 = new FakeAdapter();
+  const n2 = await node(dir.path, [fake2]);
+  t.after(() => n2.close());
+  await waitFor(() => turnsStarted(n2.bus.replay(sessionChannel(busy))).includes(CONTINUE_AFTER_RESTART), 5000, 'the helper to continue');
+  await waitFor(() => n2.sessions.get(busy).session.status === 'idle');
+  await n2.close();
+  const after = new Store(dir.path);
+  t.after(() => after.close());
+  const state = after.listSessions().find((r) => r.info.id === busy)?.state;
+  assert.equal(state?.externalResumes, MAX_PLANNED_RESUMES + 6);
+  assert.equal(state?.plannedResumes, MAX_PLANNED_RESUMES, 'its own count is untouched');
+});
+
+test('the backstop still stops a session cut off by others MAX_EXTERNAL_RESUMES times in a row', async (t) => {
+  const dir = tempDir();
+  t.after(dir.cleanup);
+  const { busy } = await interruptedRun(dir.path);
+  setState(dir.path, busy, { externalResumes: MAX_EXTERNAL_RESUMES });
+  const fake2 = new FakeAdapter();
+  const n2 = await node(dir.path, [fake2]);
+  t.after(() => n2.close());
+  await waitFor(() => n2.bus.replay(sessionChannel(busy)).find((e) => e.type === 'error' && (e.data as { code?: string }).code === 'resume_skipped'));
+  assert.equal(fake2.starts.length, 0);
+});
+
+test('close() marks only the session that caused the restart as self-caused', async (t) => {
+  const dir = tempDir();
+  t.after(dir.cleanup);
+  const n1 = await node(dir.path, [new FakeAdapter()]);
+  const { workspace } = await n1.call('workspace.create', { path: dir.path + '/ws', create: true });
+  const ids: string[] = [];
+  for (let i = 0; i < 2; i++) ids.push((await n1.call('session.create', { workspaceId: workspace.id, agent: 'claude' })).session.id);
+  await waitFor(() => n1.sessions.list().every((s) => s.status === 'idle'));
+  for (const id of ids) {
+    await n1.call('session.send', { sessionId: id, input: [{ type: 'text', text: '/approve deploy' }] });
+    await waitFor(() => n1.sessions.get(id).session.status === 'waiting_approval');
+  }
+  causedBy(dir.path, ids[0]!);
+  await n1.close();
+  const store = new Store(dir.path);
+  t.after(() => store.close());
+  const cut = (id: string) => store.listSessions().find((r) => r.info.id === id)?.state.interruptedTurn;
+  assert.equal(cut(ids[0]!)?.self, true);
+  assert.equal(cut(ids[0]!)?.planned, true);
+  assert.equal(cut(ids[1]!)?.self, undefined);
+  assert.equal(cut(ids[1]!)?.planned, true);
+});
+
+test('agents get their session id, and helpers their parent id, in the environment', async (t) => {
+  const dir = tempDir();
+  t.after(dir.cleanup);
+  const fake = new FakeAdapter();
+  const n = await node(dir.path, [fake]);
+  t.after(() => n.close());
+  const { workspace } = await n.call('workspace.create', { path: dir.path + '/ws', create: true });
+  const { session } = await n.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
+  await waitFor(() => fake.starts.length === 1);
+  assert.equal(fake.starts[0]!.env?.BIZZI_SESSION_ID, session.id);
+  assert.equal(fake.starts[0]!.env?.BIZZI_PARENT_SESSION_ID, undefined);
+});
+
+test('the restart cause is read once, and ignored when stale or malformed', () => {
+  const dir = tempDir();
+  try {
+    const now = Date.parse('2026-12-08T09:00:00Z');
+    causedBy(dir.path, 's_ABC', new Date(now - 60_000));
+    assert.deepEqual(takeRestartCause(dir.path, now), { reason: 'install:local', at: '2026-12-08T08:59:00.000Z', sessionId: 's_ABC' });
+    assert.equal(takeRestartCause(dir.path, now), undefined, 'removed after reading');
+    causedBy(dir.path, 's_ABC', new Date(now - 11 * 60_000));
+    assert.equal(takeRestartCause(dir.path, now), undefined, 'stale');
+    writeFileSync(join(dir.path, RESTART_CAUSE_FILE), '{"reason":"install:local","sessionId":"../x","at":"2026-12-08T09:00:00Z"}');
+    assert.equal(takeRestartCause(dir.path, now)?.sessionId, undefined, 'a malformed id is dropped');
+    writeFileSync(join(dir.path, RESTART_CAUSE_FILE), 'not json');
+    assert.equal(takeRestartCause(dir.path, now), undefined);
+  } finally {
+    dir.cleanup();
+  }
 });

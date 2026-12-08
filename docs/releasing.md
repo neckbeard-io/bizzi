@@ -154,6 +154,8 @@ npm run install:local -- --skip-ui    # reuse packages/ui/dist
 npm run install:local -- --rollback   # put back the bundle the last install replaced
 ```
 
+It skips itself, unless `--force`, when run from a helper session (`BIZZI_PARENT_SESSION_ID` set: the session that started the fan-out installs at a checkpoint) or when nothing the app runs changed since the installed build's commit (`core/build.json`; only docs, tests, CI, deploy or release scripts changed; `scripts/release/app-paths.ts`). Before restarting the app it records the session it ran in (`BIZZI_SESSION_ID`) in `~/.bizzi/restart-cause.json`, so only that session's cut-off turn counts against the strict resume cap (updates.md).
+
 It takes about 20 s. It builds only the signed `bizzi.app`, with no `.zip` or `.dmg` (`build-desktop.ts
 --app-only`), and checks that the packaged core starts. Then a detached script waits `--delay`
 seconds (default 5), quits the app, and swaps the bundle. Quitting gives running turns up to 30 s

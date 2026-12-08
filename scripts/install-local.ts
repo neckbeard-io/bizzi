@@ -31,6 +31,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { cleanNpmScriptEnv } from '@bizzi/protocol';
+import { affectsApp } from './release/app-paths.ts';
 import { bumpPatch, closedVersion } from './release/changelog.ts';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
@@ -49,6 +50,7 @@ const { values } = parseArgs({
     'skip-ui': { type: 'boolean' },
     'no-launch': { type: 'boolean' },
     rollback: { type: 'boolean' },
+    force: { type: 'boolean' },
   },
 });
 
@@ -70,6 +72,23 @@ const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 let staged: string;
 let stageDir: string;
 let label: string;
+
+// Restarting bizzi cuts off every running turn in every session, so install only when it brings
+// something: not from a helper (the session that started a fan-out installs once at a checkpoint) and
+// not when nothing the app runs changed since the installed build. --force overrides both.
+if (!values.rollback && !values.force) {
+  const parent = process.env.BIZZI_PARENT_SESSION_ID;
+  if (parent && !values.target) {
+    log(`skipped: this runs in a helper session (started by ${parent}). The session that started the fan-out installs once its work is merged; pass --force to install anyway.`);
+    process.exit(0);
+  }
+  const installed = installedCommit(target);
+  const changed = installed ? changedSince(installed) : undefined;
+  if (changed && changed.every((f) => !affectsApp(f))) {
+    log(`skipped: nothing the app runs changed since the installed build (${installed!.slice(0, 7)}${changed.length ? `; only ${changed.length} file(s) in docs, tests, CI or scripts` : ''}). Pass --force to install anyway.`);
+    process.exit(0);
+  }
+}
 
 if (values.rollback) {
   if (!existsSync(backup)) die(`nothing to roll back to (${backup} doesn't exist)`);
@@ -157,6 +176,14 @@ writeFileSync(scriptPath, script, { mode: 0o755 });
 // Without npm's script environment (npm_*, INIT_CWD, this checkout's node_modules/.bin on PATH):
 // `open` hands the caller's environment to the app, and the app hands it to its core and to every
 // agent session. Each install from inside bizzi would otherwise stack another layer of it.
+// Who is restarting bizzi: the core reads this while shutting down, so this session's own cut-off
+// turn counts against the strict resume cap and everyone else's only against the backstop
+// (packages/core/src/restart-cause.ts). Only for the installed app, not a --target scratch copy.
+if (!values.target) {
+  const sessionId = process.env.BIZZI_SESSION_ID;
+  const cause = { reason: values.rollback ? 'install:local --rollback' : 'install:local', at: new Date(Date.now() + delay * 1000).toISOString(), ...(sessionId ? { sessionId } : {}) };
+  writeFileSync(join(home, '.bizzi', 'restart-cause.json'), JSON.stringify(cause) + '\n', { mode: 0o600 });
+}
 spawn('/bin/bash', [scriptPath], { detached: true, stdio: 'ignore', env: cleanNpmScriptEnv(process.env).env }).unref();
 
 log(`staged ${label}`);
@@ -168,5 +195,27 @@ function appVersion(app: string): string {
     return sh('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', join(app, 'Contents', 'Info.plist')]);
   } catch {
     return 'the previous bundle';
+  }
+}
+
+/** The commit the installed app was built from (`core/build.json`, MachineInfo.build), if it says. */
+function installedCommit(app: string): string | undefined {
+  try {
+    const b = JSON.parse(readFileSync(join(app, 'Contents', 'Resources', 'core', 'build.json'), 'utf8')) as { commit?: unknown };
+    return typeof b.commit === 'string' && /^[0-9a-f]{7,40}$/.test(b.commit) ? b.commit : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Files that differ between `commit` and the working tree (committed or not); undefined if git can't tell. */
+function changedSince(commit: string): string[] | undefined {
+  try {
+    const committed = sh('git', ['diff', '--name-only', commit, 'HEAD']);
+    const local = sh('git', ['status', '--porcelain']);
+    const files = [...committed.split('\n'), ...local.split('\n').map((l) => l.slice(3))].filter(Boolean);
+    return [...new Set(files)];
+  } catch {
+    return undefined;
   }
 }
