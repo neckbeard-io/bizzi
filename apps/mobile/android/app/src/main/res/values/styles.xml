@@ -18,5 +18,7 @@
 
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="android:background">@drawable/splash</item>
+        <!-- Android 12+ launch screen: the launcher icon on the dark end of its gradient (scripts/icons.ts). -->
+        <item name="windowSplashScreenBackground">#1E1B4B</item>
     </style>
 </resources>

@@ -17,7 +17,7 @@ apps/mobile/
     inject.ts             the index.html rewrite (pure)
     bundle-bridge.ts      esbuild IIFE bundle of src/bridge/install.ts
     check-ios.ts          compile check of the iOS side without a simulator runtime
-    icons.ts              placeholder icon (resources/icon.png, iOS AppIcon, Android mipmaps)
+    icons.ts              app icons + splash screens from the desktop icon (apps/desktop/assets/icon.svg)
   ios/                    Xcode project (Swift Package Manager, no CocoaPods)
   android/                Gradle project
   test/                   node:test
@@ -259,10 +259,11 @@ gives dark icons.
 
 ## App icon
 
-`npm run icons -w @bizzi/mobile` draws a placeholder (a white "b" on #5B3DF5) into
-`resources/icon.png`, the iOS AppIcon and the Android mipmaps (legacy, round and adaptive
-foreground). For a real design, replace `resources/icon.png` (1024×1024) and run
-`npx @capacitor/assets generate`.
+`npm run icons -w @bizzi/mobile` renders the phone app's icons from the desktop app icon,
+`apps/desktop/assets/icon.svg` (the bee on an indigo tile), so every bizzi app looks the same. It
+writes the Android launcher mipmaps (legacy, round, and an adaptive icon whose background is the
+tile's gradient and whose foreground is the bee), the iOS AppIcon and the Android and iOS splash
+screens. The outputs are committed; re-run it after icon.svg changes. Needs `rsvg-convert` (librsvg).
 
 ## Push (scaffold, off by default)
 
