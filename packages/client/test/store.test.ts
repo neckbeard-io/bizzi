@@ -188,6 +188,53 @@ test('replayed session and workspace history does not override the loaded lists'
   assert.equal(store.getState().sessions.s_1?.status, 'running');
 });
 
+test('opening a session applies its replayed history at once, not frame by frame', async (t) => {
+  const { server, store, client, scheduler } = await setup(t);
+  const ch = sessionChannel('s_1');
+  server.push(ch, { type: 'turn.started', data: { turnId: 't_1', input: [{ type: 'text', text: 'hi' }] } });
+  server.push(ch, { type: 'message.delta', data: { messageId: 'a', role: 'assistant', text: 'Hel' } });
+  server.push(ch, { type: 'message.completed', data: { messageId: 'a', role: 'assistant', text: 'Hello' } });
+  server.push(ch, { type: 'turn.completed', data: { turnId: 't_1', stopReason: 'end_turn' } } as never);
+  // The first half of the replay arrives; the rest is still on its way.
+  server.replayUpTo = 2;
+  await store.openSession('s_1');
+  await waitFor(() => client.lastSeq(ch) === 2);
+  assert.equal(client.catchingUp(ch), true);
+  scheduler.flush();
+  assert.equal(store.getState().timelines.s_1?.order.length, 0, 'nothing shown mid-replay');
+  assert.equal(store.getState().sessions.s_1?.status, 'idle', 'an old turn does not show the session running');
+
+  for (const ev of server.logs.get(ch)!.slice(2)) server.sendRaw(ev);
+  await waitFor(() => client.lastSeq(ch) === 4);
+  assert.equal(client.catchingUp(ch), false);
+  scheduler.flush();
+  const tl = store.getState().timelines.s_1;
+  const msg = tl?.items['msg:a'];
+  assert.ok(msg?.kind === 'message' && msg.text === 'Hello');
+  assert.equal(store.getState().sessions.s_1?.status, 'idle');
+
+  // Live events after the replay apply on the next frame as before.
+  server.push(ch, { type: 'turn.started', data: { turnId: 't_2', input: [{ type: 'text', text: 'again' }] } });
+  await waitFor(() => client.lastSeq(ch) === 5);
+  scheduler.flush();
+  assert.equal(store.getState().sessions.s_1?.status, 'running');
+});
+
+test('closing a session mid-replay applies what it already received', async (t) => {
+  const { server, store, client, scheduler } = await setup(t);
+  const ch = sessionChannel('s_1');
+  server.push(ch, { type: 'message.completed', data: { messageId: 'a', role: 'assistant', text: 'one' } });
+  server.push(ch, { type: 'message.completed', data: { messageId: 'b', role: 'assistant', text: 'two' } });
+  server.replayUpTo = 1;
+  await store.openSession('s_1');
+  await waitFor(() => client.lastSeq(ch) === 1);
+  scheduler.flush();
+  assert.equal(store.getState().timelines.s_1?.order.length, 0);
+  await store.closeSession('s_1');
+  scheduler.flush();
+  assert.ok(store.getState().timelines.s_1?.items['msg:a']);
+});
+
 test('login sessions and hidden workspaces stay out of the lists', async (t) => {
   const server = await FakeServer.start();
   const login: SessionInfo = { ...SESSION, id: 's_login', workspaceId: 'w_home', mode: 'terminal', title: 'Log in to claude', purpose: 'login' };

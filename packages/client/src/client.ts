@@ -375,6 +375,7 @@ export class BizziClient {
     const st = this.channels.get(ch);
     if (!st) return;
     st.lastSeq = 0;
+    st.replayEnd = 0;
     st.pending.clear();
   }
 
@@ -388,6 +389,12 @@ export class BizziClient {
    */
   replayEnd(ch: string): number {
     return this.channels.get(ch)?.replayEnd ?? 0;
+  }
+
+  /** Whether `ch` is subscribed and still receiving the replay its last subscribe started. */
+  catchingUp(ch: string): boolean {
+    const st = this.channels.get(ch);
+    return !!st && st.wanted && st.lastSeq < st.replayEnd;
   }
 
   isSubscribed(ch: string): boolean {

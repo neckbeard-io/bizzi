@@ -335,6 +335,8 @@ export class BizziStore {
       client.onGap((g) => this.patch({ gaps: { ...this.state.gaps, [g.ch]: g } })),
       client.onReset((ch) => {
         const p = parseChannel(ch);
+        // Events buffered from the old log don't belong on the new one.
+        this.buffer = this.buffer.filter((ev) => ev.ch !== ch);
         if (p?.kind === 'session') this.patchTimeline(p.sessionId, emptyTimeline(p.sessionId));
         if (p?.kind === 'session') this.terminal.clear(p.sessionId);
       }),
@@ -386,8 +388,7 @@ export class BizziStore {
   flush(): void {
     this.cancelFlush?.();
     this.cancelFlush = null;
-    const events = this.buffer;
-    this.buffer = [];
+    const events = this.takeReady();
     if (events.length > 0) this.applyEvents(events);
     if (this.notifyPending) {
       this.notifyPending = false;
@@ -401,6 +402,30 @@ export class BizziStore {
         }
       }
     }
+  }
+
+  /**
+   * Take the buffered events that can be applied now. A session channel that is still replaying its
+   * history (opening it, or catching up after a reconnect) stays buffered until the replay is complete:
+   * applied frame by frame, it would walk the view through every old turn on the way, with the
+   * session briefly shown running and its old replies streaming past.
+   */
+  private takeReady(): ChannelEvent[] {
+    const all = this.buffer;
+    this.buffer = [];
+    if (all.length === 0) return all;
+    let ready: ChannelEvent[] | null = null;
+    const catchingUp = new Map<string, boolean>();
+    for (let i = 0; i < all.length; i++) {
+      const ev = all[i]!;
+      let held = catchingUp.get(ev.ch);
+      if (held === undefined) catchingUp.set(ev.ch, (held = ev.ch !== GLOBAL_CHANNEL && this.client.catchingUp(ev.ch)));
+      if (held) {
+        if (!ready) ready = all.slice(0, i);
+        this.buffer.push(ev);
+      } else if (ready) ready.push(ev);
+    }
+    return ready ?? all;
   }
 
   private schedule(): void {
@@ -1181,9 +1206,11 @@ export class BizziStore {
   }
 
   private dropSession(sessionId: string): void {
+    const ch = sessionChannel(sessionId);
     const wasOpen = this.opened.delete(sessionId);
-    if (wasOpen) this.client.unsubscribe(sessionChannel(sessionId)).catch(() => {});
-    this.client.resetChannel(sessionChannel(sessionId));
+    if (wasOpen) this.client.unsubscribe(ch).catch(() => {});
+    this.client.resetChannel(ch);
+    this.buffer = this.buffer.filter((ev) => ev.ch !== ch);
     this.terminal.clear(sessionId);
     const s = this.state;
     if (!(sessionId in s.sessions) && !(sessionId in s.timelines) && !(sessionId in s.loginSessions)) return;
@@ -1242,6 +1269,8 @@ export class BizziStore {
   async closeSession(sessionId: string): Promise<void> {
     if (!this.opened.delete(sessionId)) return;
     await this.client.unsubscribe(sessionChannel(sessionId));
+    // Events held back while the channel was catching up can be applied now.
+    if (this.buffer.length > 0) this.schedule();
   }
 
   isOpen(sessionId: string): boolean {

@@ -40,6 +40,8 @@ export class FakeServer {
   helloRole: MachineRole | undefined = undefined;
   /** Extra events replayed on subscribe below `since` (simulates a sloppy server; client must dedupe). */
   replayOverlap = 0;
+  /** Replay only up to this seq on subscribe (the reply still reports the log's last seq): a replay still in flight. */
+  replayUpTo: number | null = null;
   /** Methods that never get a response. */
   readonly blackhole = new Set<string>();
   readonly handlers = new Map<string, Handler>();
@@ -120,7 +122,10 @@ export class FakeServer {
         const since = (params.since as number | undefined) ?? 0;
         conn.subs.add(ch);
         const log = this.logs.get(ch) ?? [];
-        for (const ev of log) if (ev.seq > since - this.replayOverlap) ws.send(JSON.stringify(ev));
+        for (const ev of log) {
+          if (this.replayUpTo !== null && ev.seq > this.replayUpTo) break;
+          if (ev.seq > since - this.replayOverlap) ws.send(JSON.stringify(ev));
+        }
         return reply({ ch, lastSeq: log.at(-1)?.seq ?? 0 });
       }
       if (req.method === 'unsubscribe') {
