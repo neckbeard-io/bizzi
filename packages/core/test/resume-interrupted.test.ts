@@ -220,3 +220,13 @@ test('a rename, a close and a fresh-start mark survive a restart', async (t) => 
   assert.equal(rows.get(renamed.id)?.state.titleByUser, true, 'agent titles keep away from a renamed session');
   assert.equal(rows.get(stopped.id)?.state.closed, true, 'the close marker is stored, not inferred');
 });
+
+test('the continue message says a cut-off tool call was the restart, not the user declining', () => {
+  for (const text of [CONTINUE_AFTER_RESTART, continueAfterRestart({ background: [{ kind: 'agent', description: 'Review the diff' }] })]) {
+    assert.match(text, /^\[bizzi\] bizzi restarted while you were working, and your last turn was cut off partway\. /);
+    assert.match(text, /not from the user/);
+    assert.match(text, /The user doesn't want to take this action right now/);
+  }
+  // After the turn ended nothing was cut off mid-call, so the idle variant doesn't mention it.
+  assert.doesNotMatch(continueAfterRestart({ idle: true, background: [{ kind: 'shell', description: 'x' }] }), /not from the user/);
+});
