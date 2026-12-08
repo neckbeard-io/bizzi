@@ -91,6 +91,8 @@ export interface PairResult {
   replaced: DeviceRow[];
   /** The setup code was used. */
   setup: boolean;
+  /** Who created the code: a device id, or `cli` for `bizzi hub code`. */
+  createdBy?: string;
 }
 
 export class Auth {
@@ -179,7 +181,9 @@ export class Auth {
       const replaced = machineId ? this.#store.nodeDevicesFor(machineId) : [];
       for (const old of replaced) this.#store.revokeDevice(old.id);
       this.#store.insertDevice(device);
-      return { device, replaced: replaced.map((d) => ({ ...d, revoked: true })), setup: code.setup };
+      const result: PairResult = { device, replaced: replaced.map((d) => ({ ...d, revoked: true })), setup: code.setup };
+      if (code.createdBy) result.createdBy = code.createdBy;
+      return result;
     });
   }
 

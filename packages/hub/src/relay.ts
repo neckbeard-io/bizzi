@@ -394,6 +394,8 @@ export class Relay {
         const opts: { name?: string; createdBy: string } = { createdBy: device.id };
         if (typeof p.name === 'string' && p.name.trim()) opts.name = p.name.trim().slice(0, 100);
         const { code, expiresAt } = this.auth.createPairingCode(kind, opts);
+        // Never the code itself: only who asked for one, for what, and until when.
+        this.logger.log('info', 'pairing code created', { kind, name: opts.name, by: device.id, byName: device.name, expiresAt });
         const base = this.publicUrl ?? ctx.baseUrl ?? '';
         return { code, expiresAt, pairUrl: `${base}/#/pair?code=${encodeURIComponent(code)}` };
       }
