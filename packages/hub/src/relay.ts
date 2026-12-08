@@ -21,6 +21,7 @@ import {
   type GlobalEvent,
   type GlobalEventBody,
   type Logger,
+  type MachineBuild,
   type MachineInfo,
   type SessionInfo,
   type WidgetValue,
@@ -77,6 +78,8 @@ export interface RelayOptions {
   auth: Auth;
   logger: Logger;
   version: string;
+  /** What the hub runs (fleet-updates.md §4). Default: just the version. */
+  build?: MachineBuild;
   /** Public base URL (https://bizzi.example.com), used for pairUrl / clientUrl. */
   publicUrl?: string;
   /** One-pane routing (spec §11.2); default: explicit tokens only. */
@@ -129,6 +132,7 @@ export class Relay {
       online: true,
       roles: ['hub'],
       bizziVersion: o.version,
+      build: o.build ? { ...o.build } : { version: o.version },
     };
     // Machines can't be online before any node has linked to this process. Record that in the global log
     // too, or clients replaying it would see the last "online" from before the restart.

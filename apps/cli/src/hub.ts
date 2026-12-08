@@ -7,6 +7,7 @@ import { createJsonLogger, isLogLevel } from '@bizzi/core';
 import { Auth, HubStore, startHub, type HubOptions } from '@bizzi/hub';
 import type { DeviceKind } from '@bizzi/protocol';
 import { routerOptionsFromEnv } from '@bizzi/routing';
+import { cliBuild } from './build.ts';
 import { resolveDir, UsageError } from './util.ts';
 
 export const HUB_HELP = `Usage: bizzi hub <command> [options]
@@ -94,6 +95,7 @@ async function hubServe(argv: string[], version: string): Promise<void> {
 
   const opts: HubOptions = {
     dataDir,
+    build: cliBuild(version, uiDir ? { uiDir: resolveDir(uiDir) } : {}),
     host: values.host,
     port: parsePort(values.port),
     logger,

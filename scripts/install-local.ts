@@ -89,6 +89,8 @@ if (values.rollback) {
   execFileSync('node', ['scripts/release/build-desktop.ts', '--version', version, '--app-only', ...(values['skip-ui'] ? ['--skip-ui'] : [])], {
     cwd: repo,
     stdio: ['ignore', 'inherit', 'inherit'],
+    // The fleet page shows this install as a local build of this commit (MachineInfo.build).
+    env: { ...process.env, BIZZI_BUILD_SOURCE: 'local', BIZZI_COMMIT: sh('git', ['rev-parse', 'HEAD']) },
   });
   const release = join(repo, 'apps', 'desktop', 'release');
   const dir = readdirSync(release).find((d) => d.startsWith('mac') && existsSync(join(release, d, 'bizzi.app')));

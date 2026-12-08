@@ -4,6 +4,8 @@
 //   staging/core/  the core: root package files, packages/* (minus ui), apps/cli, production deps
 //   staging/node/  the Node runtime that runs it (bin/node, or node.exe on Windows)
 //   staging/core/core-id  a hash of core + node, so the app knows when a running core is out of date
+//   staging/core/build.json  { version, commit, source, uiId }: what this build is (MachineInfo.build;
+//                            @bizzi/core build.ts). Left out of the core id.
 //
 // Builds for the host platform and arch only: the core's native addons (node-pty prebuilds) are
 // installed for the machine running this, so each target is staged on its own runner (release.yml).
@@ -12,6 +14,8 @@
 // SHASUMS256.txt and cached in .cache/node. The installed native addons then match its ABI.
 //
 //   BIZZI_VERSION=<version>      the version the staged core reports (release builds)
+//   BIZZI_COMMIT=<sha>           the commit it is built from (default: GITHUB_SHA, else the checkout's HEAD)
+//   BIZZI_BUILD_SOURCE=<source>  ci | local | unknown (default: ci on GitHub Actions, else unknown)
 //   BIZZI_STAGE_NODE_DIR=<dir>   copy an extracted Node dist instead of downloading one
 //   BIZZI_STAGE_NODE=0           skip the runtime (the app then needs a system Node >= 26)
 //   BIZZI_STAGE_INSTALL=0        skip installing the core's dependencies
@@ -23,6 +27,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BUILD_STAMP_FILE, hashTree, type BuildStamp } from '../../../packages/core/src/build.ts';
 import { CORE_ID_FILE } from '../src/core/copy.ts';
 
 const appDir = fileURLToPath(new URL('..', import.meta.url));
@@ -67,6 +72,33 @@ if (env['BIZZI_VERSION']) {
   const manifest = join(core, 'apps', 'cli', 'package.json');
   writeFileSync(manifest, JSON.stringify({ ...JSON.parse(readFileSync(manifest, 'utf8')), version: env['BIZZI_VERSION'] }, null, 2) + '\n');
   log(`core: version ${env['BIZZI_VERSION']}`);
+}
+
+// What this build is (MachineInfo.build). The desktop app passes it on to its core with its own shell
+// version (desktop-build.json); a host install, which unpacks this core, reports it as is.
+const stamp: BuildStamp = {
+  version: env['BIZZI_VERSION'] || (JSON.parse(readFileSync(join(core, 'apps', 'cli', 'package.json'), 'utf8')) as { version: string }).version,
+  source: buildSource(),
+};
+const commit = env['BIZZI_COMMIT'] || env['GITHUB_SHA'] || gitHead();
+if (commit) stamp.commit = commit;
+const uiId = existsSync(join(uiDist, 'index.html')) ? hashTree(join(staging, 'ui')) : undefined;
+if (uiId) stamp.uiId = uiId;
+writeFileSync(join(core, BUILD_STAMP_FILE), JSON.stringify(stamp, null, 2) + '\n');
+log(`core: build ${JSON.stringify(stamp)}`);
+
+function buildSource(): NonNullable<BuildStamp['source']> {
+  const s = env['BIZZI_BUILD_SOURCE'];
+  if (s === 'ci' || s === 'local' || s === 'unknown') return s;
+  return env['GITHUB_ACTIONS'] === 'true' ? 'ci' : 'unknown';
+}
+
+function gitHead(): string | undefined {
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // --- node runtime ---------------------------------------------------------------------------
@@ -177,7 +209,7 @@ function hashCore(): string {
     for (const e of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
       const p = join(dir, e.name);
       if (e.isDirectory()) walk(p);
-      else if (e.isFile() && p !== join(core, CORE_ID_FILE)) {
+      else if (e.isFile() && p !== join(core, CORE_ID_FILE) && p !== join(core, BUILD_STAMP_FILE)) {
         let data = readFileSync(p);
         if (p === versionFile) data = Buffer.from(JSON.stringify({ ...JSON.parse(data.toString('utf8')), version: '' }));
         if (p === hiddenLock) {

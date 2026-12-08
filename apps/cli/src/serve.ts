@@ -5,10 +5,11 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { createJsonLogger, createNode, isLogLevel, platformPermissionsBackend, platformPowerBackend, startServer, type BizziServer, type NodeExtension } from '@bizzi/core';
-import { cleanNpmScriptEnv, type AgentAdapter, type Logger, type ServeReady } from '@bizzi/protocol';
+import { cleanNpmScriptEnv, type AgentAdapter, type Logger, type MachineBuild, type ServeReady } from '@bizzi/protocol';
 import { createContainersExtension } from '@bizzi/containers';
 import { createRoutingExtension, routerOptionsFromEnv, type RouterOptions } from '@bizzi/routing';
 import { loadAdapters } from './adapters.ts';
+import { nodeBuild } from './build.ts';
 import { createKnowledgeRuntime } from './knowledge.ts';
 import { HubControl } from './link.ts';
 import { loadOrchestration } from './orchestration.ts';
@@ -144,8 +145,12 @@ export async function serve(argv: string[], version: string): Promise<void> {
   // Prompts need the logged-in GUI session; node.machine isn't built yet, so it's read when asked.
   let headful = (): boolean => true;
   const permissions = platformPermissionsBackend(process.platform, () => headful());
+  // What this machine runs (fleet-updates.md §4); under the desktop app it follows the app's version.
+  let onBuild: (build: MachineBuild) => void = () => {};
+  const build = nodeBuild(version, dataDir, (b) => onBuild(b));
   const node = await createNode({
     dataDir,
+    build: build.build,
     machineName: values.name,
     adapters,
     logger,
@@ -160,6 +165,8 @@ export async function serve(argv: string[], version: string): Promise<void> {
     // macOS privacy permissions for agents (spec §8.2): checked and asked for from the machine page.
     ...(permissions ? { permissions } : {}),
   });
+  onBuild = (b) => node.setBuild(b);
+  process.on('exit', build.stop);
   knowledge?.bindMachine(() => node.machine);
   headful = () => node.machine.headful;
   const historyEndpoint = orchestration?.historyEndpoint?.bind(orchestration);
