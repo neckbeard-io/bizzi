@@ -1,0 +1,277 @@
+# bizzi — fleet updates through the hub (draft 2)
+
+Status: ideation. Companion docs: [releasing.md](releasing.md) (channels, CI releases, the desktop
+self-updater), [updates.md](updates.md) (draining, restarts, resuming sessions),
+[topology.md](topology.md) (install kinds, hub and nodes).
+
+## 1. Problem
+
+Today every install updates on its own, from GitHub, on its own schedule:
+
+| Install | How it updates today |
+|---|---|
+| desktop (macOS, Linux, Windows) | self-updater polls GitHub releases; `npm run install:local` on the one Mac that has the checkout |
+| host (`install.sh --node`) | re-run `install.sh` by hand |
+| container node, hub | edit `BIZZI_TAG`, `docker compose pull && up -d` by hand |
+| phone (Android) | download the APK by hand |
+| browser | follows the hub it's served from |
+
+So development is tied to one machine (the only one `install:local` serves), a change reaches the
+rest of the fleet only through a CI release about 10 minutes after the merge, and the hosts that aren't
+desktop apps drift (compy's hub and node sat on `0.1.2-dev.22` while desktops were on `0.2.x`).
+`install:local` used to put unmerged branch code on the installed app; the agent workflow now installs only after the merge.
+
+Goals:
+
+1. **Develop on any machine.** Any machine with a checkout can put a merged change on the fleet,
+   without waiting for CI.
+2. **One action updates everything**: every desktop, host, container node, the hub and the phones.
+3. **The hub delivers.** Machines fetch updates from the hub over their existing authenticated link,
+   not each from GitHub.
+4. **Only merged code.** Nothing reaches an installed copy (desktop, host, container, hub, phone)
+   before it is on `dev`.
+5. **Safe**: drains and resumes like any restart (updates.md), tries one machine first, rolls back on
+   its own when a new build doesn't come up.
+
+Non-goals: changing GitHub releases for installs that aren't on a hub, iOS, and auto-updating agents
+(handled per agent in updates.md).
+
+## 2. Key observation: an update is three layers, and only one needs per-platform builds
+
+| Layer | What | Platform-specific? | Share of code commits (Nov 20 – Dec 7) |
+|---|---|---|---|
+| **core** | `packages/*` (minus ui), `apps/cli`, production `node_modules`, Node runtime | only `node_modules` and Node, and both can be assembled on any machine (below) | ~1/3 |
+| **ui** | `packages/ui/dist` | no | ~1/2 |
+| **shell** | the Electron app (`apps/desktop` main + preload), the Android APK | yes: per-platform packaging and signing | ~1/6 |
+
+The core needs no build step (Node runs the TypeScript), and every native dependency ships as a
+prebuilt optional package with no install script (`@lydell/node-pty-<os>-<cpu>`; the Claude Agent SDK
+binaries are left out anyway). So **any machine can assemble the core for every platform**: copy the
+sources, `npm ci --omit=dev --os=<os> --cpu=<cpu>` into a staging dir, add the official Node build for
+that platform (as `apps/desktop/scripts/stage.ts` already downloads and checksums). The ui layer is the
+same everywhere. Only the shell needs CI or the platform itself (§6.1).
+
+The desktop already keeps the core apart from the app: it runs the core from `~/.bizzi/core/<core id>/`
+and restarts it only when the core id changes (releasing.md, "The self-updater"). Fleet updates build on
+that: **most updates swap the core and/or ui layer and never touch the app.**
+
+## 3. Builds
+
+### 3.1 The bundle
+
+A build is a **bundle**: a manifest plus layer artifacts, content-addressed.
+
+```jsonc
+// manifest.json
+{
+  "version": "0.2.1-dev.7",                     // CI; a fast build is "0.2.1-fast.<commit>" (§3.2)
+  "commit": "a220b09",                          // always a commit on origin/dev
+  "provenance": { "source": "ci" | "fast", "machine": "m_…", "device": "d_…", "builtAt": "…" },
+  "protocol": "1.x",                            // wire protocol it speaks (additive, as today)
+  "shellApi": 7,                                // the shell API the ui and core need at least (§6.1)
+  "image": 3,                                   // the container image level the core needs at least (§6.3)
+  "layers": {
+    "ui":   { "id": "sha256:…", "size": 0 },
+    "core": { "src": "sha256:…",                // platform-independent sources
+              "deps": { "darwin-arm64": "sha256:…", "linux-x64": "sha256:…", "linux-arm64": "sha256:…", "win32-x64": "sha256:…" },
+              "node": { "version": "24.x", "darwin-arm64": "sha256:…", … } },
+    "shell": { "darwin-arm64": "sha256:…", "linux-x64": "…", "android": "…" }   // CI builds only
+  },
+  "signature": "…"                              // Ed25519: the publishing device's key, or the hub's for CI
+}
+```
+
+Layers are content-addressed, so a ui-only change uploads one small tarball, `deps` is reused until
+`package-lock.json` changes, and Node is reused until the Node version changes. The machine's core id
+becomes `hash(src, deps, node)`, as today's core id is a hash of the core and its runtime.
+
+### 3.2 Two sources, both from `origin/dev`
+
+- **CI releases** (every machine): `release.yml` also publishes `manifest.json` and the layer tarballs
+  as release assets. The hub polls GitHub releases once for the whole fleet, verifies them against
+  `SHA256SUMS.txt`, mirrors them, and rolls them out by each machine's channel (Stable or Dev). These
+  are the only builds that carry shell layers.
+- **Fast builds** (`npm run fleet:publish`, only machines that opted in, §5): core and ui layers for
+  the newest `origin/dev`, seconds after a merge instead of ~10 minutes. It refuses to run unless the
+  tree is clean and `HEAD` is the current `origin/dev` commit, so only merged code goes out. It builds
+  ui, packs the core sources, assembles `deps` for each platform the fleet has (the hub says which),
+  signs the manifest with this machine's device key, uploads only the layers the hub doesn't already
+  have, and starts the rollout. Any machine with a checkout can run it, which is what "develop on any
+  machine" needs.
+
+When CI's release of the same commit arrives, the hub matches it by `commit`: layers with the same hash
+are already in place, so machines on fast builds only pick up what's new (normally just the shell) and
+their version becomes the CI one (`0.2.1-dev.7`).
+
+The agent workflow changes accordingly: no install before the merge (already the rule: checks before
+merging use test builds and the headless smoke mode), and the `install:local` after the merge
+becomes `fleet:publish` from a clean `origin/dev`. `install:local` stays for trying a shell change on
+this Mac and is never part of the everyday flow.
+
+## 4. The hub as update server
+
+- **Store**: `<hub data>/updates/blobs/sha256-…` and `/updates/builds/<version>.json`, with a cap on
+  disk use; it keeps the current target of each channel, the previous one, and whatever is pinned.
+- **HTTP**: `GET /api/updates/blob/<hash>`, bearer token from the existing device/node auth. Machines
+  download from the hub, never from each other or from GitHub.
+- **Protocol** (additive):
+  - `MachineInfo` gains `build: { version, commit, coreId, uiId, shellApi?, shellVersion?, image? }`, so
+    the hub knows exactly what each machine runs.
+  - `updates.publish` (manifest; blobs over HTTP), `updates.list`, `updates.rollout`, `updates.pause`,
+    `updates.rollback`.
+  - node side: `update.apply { manifest }` over the node link; the node answers with `update.progress`
+    events (downloading, staged, draining, restarted, healthy, rolled-back, failed, needs-shell,
+    needs-image).
+- **UI**: a Fleet page on the hub: every machine and phone, what it runs, what's behind and why
+  (pinned, offline, needs an app update, needs a new image, failed and rolled back). One
+  **Update all**, per-machine **Update** and **Pin**, and **Roll back**.
+
+## 5. Rollout
+
+Each machine has an **update track**, set on its machine page:
+
+| Track | Gets | For |
+|---|---|---|
+| **Stable** | CI stable releases | default |
+| **Dev** | every CI dev release (~10 min after a merge) | trying what's coming |
+| **Dev, fast** | fast builds of every `dev` merge (core + ui within seconds); the shell from the CI release that follows | people developing bizzi on bizzi |
+
+"Dev, fast" is hidden until the hub has received a fast build, so most users never see it. Separately,
+each machine can be set to **update now** (at the next safe point; the default), **ask** (a prompt on
+its card and a phone notification), or **pinned** (stays put).
+
+Order of a rollout:
+
+1. **Canary**: the publisher's machine first (for CI builds, the first machine on that track to come
+   online, or one the user picks). It must come back healthy (§5.1) before anything else moves.
+2. **The rest of the track.**
+3. **The hub last**, once every node on the track it can reach is healthy. Nodes and clients reconnect
+   on their own. The protocol stays additive, so an older node works with a newer hub, and the other
+   way round, while the rollout runs. The hub's own track is Stable or Dev, never fast.
+4. **Offline machines** pick up their track's target when they next link.
+
+A machine applies an update the way a core restart works today: download and verify every layer,
+stage it next to the running one, drain at a safe point (no restart mid-turn), start the new core,
+continue cut-off turns ("[bizzi] bizzi restarted…").
+
+### 5.1 Health and rollback
+
+A new core is healthy once it listens, has linked to the hub, and reports the expected `build` within
+60 s. If not, the node (or the desktop app, for its own core) goes back to the previous core dir, which
+it keeps, and reports `rolled-back` with the new core's last log lines. A failed canary stops the
+rollout. **Roll back** on the Fleet page makes the previous build the target and runs the same rollout.
+
+## 6. Per install kind
+
+### 6.1 Desktop (macOS, Linux, Windows) and the shell
+
+- **core**: fetched from the hub and written to `~/.bizzi/core/<id>/`; the app restarts the core as it
+  does after an app update. The app itself doesn't restart.
+- **ui**: the app serves `app://bizzi` from `~/.bizzi/ui/<ui id>/` when the active build has one,
+  falling back to the ui inside the bundle. The window moves onto the new ui with a reload that keeps
+  the route and drafts.
+- **shell**: from CI releases only, through the hub, installed by today's per-method installers
+  (`apps/desktop/src/update/install.ts`) fed from the hub instead of GitHub.
+
+**Why CI is enough for the shell.** Only merged code goes out, and every `dev` merge produces a CI
+release with every platform's shell anyway, about 10 minutes later. A fast build gets core and ui to the
+fleet at once; the shell follows with that release. Building shells on other machines (a Linux machine
+packaging the AppImage, a Windows machine the installer) would save those 10 minutes for the ~1/6 of
+changes that touch the shell, at the cost of signing keys and toolchains on every builder. Not worth it.
+
+**The shell API level** keeps a machine whose shell hasn't caught up working. The shell exposes an
+integer `shellApi` on `window.bizzi`, bumped when preload or IPC changes in a way the ui or core
+relies on. Rules:
+
+- The ui feature-detects the bridge (as it already does: `window.bizzi?.onConnection?.(…)`) and keeps
+  working, with that feature missing, on shells up to N levels older.
+- A build sets `shellApi` above a machine's shell only when that can't be done. Then the machine takes
+  the core layer (the core doesn't depend on the shell) but keeps its current ui, and shows **needs an
+  app update** until the CI release brings the shell.
+- Shell changes need a CI build to try on a Mac before merging: `install:local` (this Mac only) or a
+  test build.
+
+**Keeping the shell thin**, so fewer changes need a shell at all. Recent shell commits were mostly:
+
+| Kind | Examples | Plan |
+|---|---|---|
+| menu entries for new ui features | Find in Session, Go to, tabs, close session with ⌘W, group by state, hotkeys | the ui sends its menu (labels, accelerators, command ids) over one IPC call; the shell renders it. New entries become ui changes |
+| window chrome | traffic lights in the header row, tab strip | the ui reports the layout (`setChrome` already exists); keep the main process generic |
+| the core manager | hand over to a new core, keep the core across quits | moves into the fleet updater once, then rarely changes |
+| the bridge (preload/IPC) | move the window onto a restarted core, hub list, logging | genuine shell changes; bump `shellApi` when the ui depends on them |
+| the updater | clear earlier downloads, install methods | becomes the hub-fed updater (phase 2) |
+
+With menus and chrome driven by the ui, most of that ~1/6 becomes ui changes that a fast build delivers.
+
+### 6.2 Host (`install.sh --node`)
+
+Same core and ui layers, written to `~/.local/share/bizzi-node/core/<id>/`. `bizzi-node` points at
+the current one, and the node restarts itself through systemd (`systemctl --user restart` after
+draining). No more re-running `install.sh`.
+
+### 6.3 Container node and hub (first class)
+
+Containers get the same updates, the same tracks and the same Fleet page controls as every other
+install. Two parts:
+
+- **The overlay (core and ui, no image pull).** The image's entrypoint is a small supervisor: it runs
+  the core from `/data/core/current` when that exists and last came up healthy, else the core baked
+  into the image. A fast or CI build writes its layers into the volume and the supervisor restarts the
+  process inside the container after draining, so the container is never recreated. The hub container
+  works the same way (it serves the ui layer it was updated with). The `deps` layer for
+  `linux-<arch>` uses glibc, which the images already are.
+- **Image updates (OS packages, the tools agents use).** The image has a level (`image` in the
+  manifest), bumped when `Dockerfile.node` or `Dockerfile.hub` changes something the core relies on.
+  When a build needs a newer image than a container runs, it is recreated from the CI release's image:
+  - with **bizzi-updater**, an optional sidecar in `deploy/docker-compose.yml` with the Docker socket,
+    the hub asks it to pull the image and recreate the containers. The compose file uses the track tag
+    (`:latest` / `:dev`, not a pinned version) so a later `docker compose up` doesn't go back;
+  - without it, the Fleet page shows **needs a new image** and the exact command to run.
+
+Only bizzi-updater gets the Docker socket, never the node itself, so agents in the container stay
+sandboxed.
+
+### 6.4 Phones (Android)
+
+- **ui**: the app downloads the ui layer from the hub and points its WebView at it (Capacitor's
+  `WebView.setServerBasePath` / `persistServerBasePath`, to verify), falling back to the bundled ui.
+  The `shellApi` rules apply to the native bridge too.
+- **shell**: the hub serves the APK from the newest CI release; the app offers to install it (Android
+  asks for "install unknown apps" once, and every APK update needs a tap). Same signing key as today, so
+  it installs over the old one.
+
+### 6.5 Browsers
+
+Served by the hub, so they follow it. A client sees the hub's ui id change in `hello` and offers a
+reload.
+
+## 7. Trust
+
+A build runs code on every machine, so who may publish matters:
+
+- Only **owner devices** (and nodes acting for them through `fleet:publish`) may call
+  `updates.publish`. Every manifest is signed by the publishing device's existing Ed25519 key (CI builds:
+  the hub's key, after checking `SHA256SUMS.txt`), and every layer is checked against its hash before
+  anything is staged.
+- The hub checks that a fast build's `commit` is on `origin/dev` (GitHub API) before rolling it out.
+- In this model the hub is trusted to say which device keys are valid. That adds no new power: a
+  paired device can already open a shell terminal on any machine through the hub. If that changes
+  (restricted devices, shared hubs), nodes can pin a publisher key list when they join and require
+  approval on the machine itself for a new publisher.
+
+## 8. Phases
+
+1. **See the fleet**: `MachineInfo.build`, the Fleet page with versions and drift. Useful on its own.
+2. **Hub-delivered CI releases**: layer assets in `release.yml`, the hub mirror, desktop and host
+   apply core and ui layers, shells through the hub, canary, health, rollback, **Update all**.
+3. **Fast builds**: `fleet:publish`, per-platform `deps`, the "Dev, fast" track, the workflow change
+   (§3.2), the shell API level, and menus and chrome driven by the ui.
+4. **Containers and phones**: the entrypoint supervisor and overlay, image levels, bizzi-updater, the hub
+   updating itself, Android ui overlay and APK delivery.
+
+## 9. Decided
+
+- Fast builds are an opt-in track per machine, hidden until a fast build exists.
+- Containers are first class: overlay updates plus image updates through an optional sidecar.
+- Only commits on `origin/dev` reach installed copies; `install:local` leaves the everyday workflow.
+- Shells come from CI releases only; the shell API level and a thinner shell cover the gap.
