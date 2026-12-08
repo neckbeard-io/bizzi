@@ -372,7 +372,40 @@ update flow yet; the update client calls the helper. Code: `packages/core/src/ov
   set in `Dockerfile.node` and inherited by the hub image. Bump it when the image changes something a
   core relies on, including this contract.
 - **Not yet:** the hub container's ui layer (the hub still serves `/app/ui`), reporting
-  `BIZZI_IMAGE_LEVEL` and `state.json` in `MachineInfo`, bizzi-updater.
+  `state.json` in `MachineInfo`.
+
+**Built (2026-12-08): bizzi-updater, for image updates.** Not wired into rollouts yet; the update client
+calls the helper when a build's `image` is above `MachineInfo.build.image`. Code: `packages/updater`
+(`@bizzi/updater`: Docker Engine API over the socket, registry lookups, recreate and rollback, HTTP server,
+client), the `updater` service in `deploy/docker-compose.yml` (profile `updater`), and the helper in
+`@bizzi/core` `imageUpdates.ts`. Setup and API: deploy/README.md "Image updates".
+
+- **Sidecar.** Runs from the node image with the entrypoint `node /app/packages/updater/src/main.ts`, as
+  root with `/var/run/docker.sock`, on the `internal` network only, port 7780. It needs
+  `BIZZI_UPDATER_TOKEN` (32+ characters, compared in constant time, never logged) and finds its compose
+  project from its own labels. It manages that project's `node` and `hub` services, in that order.
+- **API.** `GET /v1/status`, `POST /v1/update { tag?, services?, minImageLevel?, healthTimeoutSec?, force? }`
+  (202; the update runs in the background because the caller may be one of the containers it
+  recreates), `GET /v1/updates/<id>`, `GET /healthz`. Types in `packages/updater/src/api.ts`.
+- **Update.** Tag the running images `:bizzi-previous`, pull every image (refusing below `minImageLevel`)
+  before touching anything, then per service: stop (compose's grace period), rename to
+  `<name>_bizzi-previous`, create from the old config without what the old image contributed (env,
+  labels, entrypoint, workdir, healthcheck…), keep anonymous volumes, connect every network, start, and
+  wait for `healthy` (or 10 s running without a healthcheck). Success removes the old container. A
+  failure keeps its last 60 lines, removes the new container, renames and starts the old one, points the
+  tag back at the previous image, and leaves later services alone. `com.docker.compose.image` gets what
+  compose would record (the image id, or the platform manifest digest on the containerd store), so a
+  later `docker compose up -d` doesn't recreate the containers. On the containerd store an image whose tag
+  moved can disappear while its container runs; then the new image stands in for the old one when
+  telling apart the container's own env and labels, and the operation says so (`warnings`).
+- **Fleet side.** `holdUpdaterEnv()` (called by `bizzi serve` and `bizzi hub serve`) takes
+  `BIZZI_UPDATER_URL` and `BIZZI_UPDATER_TOKEN` out of the process environment so agents don't inherit
+  them. `updaterStatus()`, `requestImageUpdate({ tag?, services?, minImageLevel? })` and
+  `imageUpdateResult(id)` return `{ configured: false, command }` without an updater (the Fleet page's
+  "needs a new image" shows `command`), `{ ok: false, status, error }` when it can't be reached or
+  refuses, else its answer.
+- **Not yet:** private registries (pull auth), updating the updater itself (it moves on the next
+  `docker compose up -d`), and calling it from rollouts and the Fleet page.
 
 ### 6.4 Phones (Android)
 

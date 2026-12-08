@@ -8,7 +8,7 @@ Layout from [topology.md §2.2](../docs/topology.md) and [tech-choices D8/D11](.
 | `Dockerfile.hub` | `FROM` the node image, runs `bizzi hub serve`, and serves the built web UI at `/` |
 | `docker/entrypoint.sh` | PUID/PGID handling, chown of `/data` + `/home/bizzi`, Xvfb on `:99` (node only), then `gosu bizzi …`, through the core supervisor for `serve` commands |
 | `Dockerfile.*.dockerignore` | per-Dockerfile ignore files (BuildKit); the build context is the repo root |
-| `docker-compose.yml` | `hub`, `node`, and `dind` (profile `containers`) |
+| `docker-compose.yml` | `hub`, `node`, `dind` (profile `containers`) and `updater` (profile `updater`) |
 | `.env.example` | settings; copy to `.env` |
 | `Caddyfile.example`, `swag/bizzi.subdomain.conf.example` | reverse proxy: WebSocket upgrade, long timeouts, machine/device endpoints outside forward-auth |
 
@@ -223,6 +223,60 @@ inside a running container instead of recreating it ([fleet-updates.md §6.3](..
   on (OS packages, tools agents use, the entrypoint or this supervisor). A core that needs a higher
   level than the container has needs a new image (`docker compose pull && docker compose up -d`).
   Check yours with `docker inspect -f '{{ index .Config.Labels "io.github.neckbeard-io.bizzi.image-level" }}' <image>`.
+
+## Image updates (bizzi-updater)
+
+Most updates swap the core inside the running container (above). When a build needs a newer **image**
+(a higher image level), the containers have to be recreated from a new image. Without help that's
+`docker compose pull && docker compose up -d` by hand. The Fleet page will show **needs a new image**
+with that command. The optional **bizzi-updater** sidecar can do it when the hub asks
+([fleet-updates.md §6.3](../docs/fleet-updates.md#63-container-node-and-hub-first-class)).
+
+**Enable it.** In `.env`:
+
+```sh
+COMPOSE_PROFILES=updater                 # or containers,updater with container workspaces
+BIZZI_UPDATER_URL=http://updater:7780
+BIZZI_UPDATER_TOKEN=<openssl rand -hex 32>
+BIZZI_TAG=latest                         # a track tag (latest or dev), not a version: see below
+```
+
+then `docker compose up -d`. `docker compose logs updater` should say `bizzi-updater listening`.
+
+- **Only the updater gets the Docker socket.** The node and hub never do. They reach the updater over
+  the compose project's `internal` network (no published port) with the shared token. The core takes
+  the token out of its environment at start, so agents and terminals don't inherit it. The updater
+  never logs the token. It only pulls new tags of the repositories the hub and node already run from,
+  and only recreates this compose project's `node` and `hub` services (`BIZZI_UPDATER_SERVICES`;
+  drop `hub` on agent-only machines). It runs from the node image, so there is nothing extra to pull,
+  and it moves to a new image on your next `docker compose up -d`.
+- **What an update does.** It tags the running images `:bizzi-previous`, then pulls every image first,
+  so a failed pull changes nothing. Then it recreates the node, then the hub, the way compose would:
+  same name, labels, env, command, volumes (anonymous ones too), networks and host settings, on the
+  new image. Env vars and labels that came from the old image are dropped, so the new image's
+  `BIZZI_IMAGE_LEVEL` applies. The old container is stopped (draining, with `stop_grace_period`),
+  renamed `<name>_bizzi-previous`, and removed once the new one is healthy. If the new container
+  isn't healthy within 5 minutes (`BIZZI_UPDATER_HEALTH_TIMEOUT`, or `healthTimeoutSec` per request),
+  it's removed, the old one is renamed back and started, the tag points at the previous image again,
+  and the hub is left alone. A container a crashed updater left renamed gets its name back when the
+  updater next starts.
+- **Track tag, not a pinned version.** The updater pulls the tag your compose file names (`latest` or
+  `dev`) and records the new image the way compose does. A later `docker compose up -d` then sees
+  nothing to change and leaves the containers alone. With a pinned version (`BIZZI_TAG=0.2.1`) the
+  updater can still pull another tag, but compose would put the pinned image back on the next `up`.
+  The trade-off: with a track tag, a `docker compose pull` by hand also moves you to the newest image
+  of the track, and which version you run is whatever the tag named when it was pulled. Pin a version
+  when you want to choose every update yourself, and then skip the updater.
+- **API** (for the hub and node; `Authorization: Bearer $BIZZI_UPDATER_TOKEN` on every `/v1` call):
+  `GET /v1/status` (managed containers, their image, image level and version, and what the registry's
+  tag points at now: digest, level, version, newer version tags; add `?refresh=1` to skip the 10-minute
+  cache), `POST /v1/update` `{ tag?, services?, minImageLevel?, healthTimeoutSec?, force? }` (202 with an
+  operation that runs in the background; 409 while one runs), and `GET /v1/updates/<id>` (`running`,
+  `succeeded`, `unchanged`, `rolled-back` or `failed`, per service with the old and new image, the
+  error and the last lines a failed container printed). `GET /healthz` needs no token.
+- Settings: `BIZZI_UPDATER_REGISTRY_CHECK=0` stops it asking the registry (status then has no
+  "available"), `BIZZI_UPDATER_PROJECT` overrides the compose project it found from its own labels.
+  Only public images can be pulled for now (ghcr.io's are).
 
 ## Reverse proxy
 

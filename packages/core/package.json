@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@bizzi/protocol": "*",
+    "@bizzi/updater": "*",
     "ws": "^8.22.1"
   },
   "devDependencies": {

@@ -18,6 +18,7 @@ packages/
   orchestration/     @bizzi/orchestration bizzi-agents MCP tools for agent-to-agent helpers (loopback HTTP)
   routing/           @bizzi/routing       one-pane routing: explicit tokens + option-logit classifier (route.suggest)
   containers/        @bizzi/containers    container workspaces: docker exec launcher, lifecycle, devcontainer.json (container.*)
+  updater/           @bizzi/updater       bizzi-updater compose sidecar: image updates through the Docker socket (+ its client)
   provision/         @bizzi/provision     ADE detection, install/login recipes
   services/          @bizzi/services      node extensions: provisioning, secrets, login, knowledge methods
   hub/               @bizzi/hub           hub role: relay, replica, routing, device pairing/auth; node→hub link
