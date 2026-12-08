@@ -62,3 +62,4 @@ export { BlobStore, BlobTooLargeError } from './fleet-blobs.ts';
 export { manifestBlobs, signManifest, validateManifest, verifyManifest, loadOrCreateHubKey, type HubSigningKey, type ManifestBlob } from './fleet-manifest.ts';
 export { GitHub, DEFAULT_REPO, nodeDistFile, parseSums, type GitHubOptions, type Release, type ReleaseAsset } from './fleet-github.ts';
 export { FleetTable, type BuildRow, type RolloutRecord, type TrackTarget } from './fleet-store.ts';
+export { UpdateClient, type UpdateClientOptions, type UpdateHubAccess } from './update-client.ts';

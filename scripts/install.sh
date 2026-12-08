@@ -296,12 +296,28 @@ unpack_node() {
   rm -rf "$work"
 }
 
-# `bizzi-node`: the CLI (serve, pair, status) on the bundled Node, like the desktop app runs it.
+# `bizzi-node`: the CLI (serve, pair, status) on the bundled Node, like the desktop app runs it. Fleet
+# updates (docs/fleet-updates.md §6.2) point `current` at a core under core/<id>/; the wrapper falls back
+# to `previous` when such a core fails to start twice. Keep it equal to HOST_WRAPPER in
+# packages/core/src/fleet/installers.ts (a test checks), which the update writes over older copies.
 write_node_wrapper() {
   cat > "${LINUX_BIN}/bizzi-node.new" <<'EOF'
 #!/bin/sh
 # bizzi host install (install.sh --node): serve, pair, status, version.
-d="${HOME}/.local/share/bizzi-node/current"
+r="${HOME}/.local/share/bizzi-node"
+# A fleet update pointed `current` at a new core (`trial`): after two starts that didn't confirm it, go back.
+if [ "$1" = serve ] && [ -f "$r/trial" ]; then
+  n=$(cat "$r/trial" 2>/dev/null)
+  case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  if [ "$n" -ge 2 ] && [ -L "$r/previous" ]; then
+    ln -sfn "$(readlink "$r/previous")" "$r/current"
+    rm -f "$r/trial"
+    echo "bizzi-node: the updated core did not start; went back to $(readlink "$r/current")" >&2
+  else
+    echo $((n + 1)) > "$r/trial"
+  fi
+fi
+d="$r/current"
 cli="$d/core/apps/cli/src"
 if [ -f "$cli/workspaces-hook.ts" ] && [ ! -e "$d/core/node_modules/@bizzi" ]; then
   exec "$d/node/bin/node" --import "file://$cli/workspaces-hook.ts" "$cli/main.ts" "$@"
@@ -353,6 +369,7 @@ install_node_linux() {
   rm -rf "$dest"
   mv "${dest}.new" "$dest"
   ln -sfn "$dest" "${NODE_DIR}/current"
+  rm -f "${NODE_DIR}/trial"
   write_node_wrapper
   step "bizzi-node $("${LINUX_BIN}/bizzi-node" version 2>/dev/null || echo "v${version}")"
   # Keep the version before this one for a quick rollback; drop older ones.

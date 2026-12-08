@@ -4,12 +4,13 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { createJsonLogger, createNode, holdUpdaterEnv, isLogLevel, platformPermissionsBackend, platformPowerBackend, startServer, type BizziServer, type NodeExtension } from '@bizzi/core';
-import { cleanNpmScriptEnv, type AgentAdapter, type Logger, type MachineBuild, type ServeReady } from '@bizzi/protocol';
+import { createJsonLogger, createNode, DesktopUiLayers, detectInstall, holdUpdaterEnv, installerFor, isLogLevel, platformPermissionsBackend, platformPowerBackend, requestImageUpdate, startServer, type BizziServer, type NodeExtension } from '@bizzi/core';
+import { UpdateClient } from '@bizzi/hub';
+import { BizziError, cleanNpmScriptEnv, type AgentAdapter, type Logger, type MachineBuild, type ServeReady } from '@bizzi/protocol';
 import { createContainersExtension } from '@bizzi/containers';
 import { createRoutingExtension, routerOptionsFromEnv, type RouterOptions } from '@bizzi/routing';
 import { loadAdapters } from './adapters.ts';
-import { nodeBuild } from './build.ts';
+import { CORE_ROOT, nodeBuild } from './build.ts';
 import { createKnowledgeRuntime } from './knowledge.ts';
 import { HubControl } from './link.ts';
 import { loadOrchestration } from './orchestration.ts';
@@ -138,7 +139,18 @@ export async function serve(argv: string[], version: string): Promise<void> {
   // ---- the hub link: started once the node is up; hub.status / hub.join for the desktop app
   const hubUrl = values.connect || process.env.BIZZI_HUB_URL || undefined;
   const hub = new HubControl({ dataDir, ...(hubUrl ? { url: hubUrl } : {}), ...(process.env.BIZZI_PAIR_CODE ? { pairCode: process.env.BIZZI_PAIR_CODE } : {}), logger });
-  const extensions: NodeExtension[] = [...(services?.extensions ?? []), ...(orchestration ? [orchestration] : []), routing, containers, hub.extension()];
+  // ---- fleet updates (fleet-updates.md §6): applied only when the hub sends them over the link; locally,
+  // update.status reads the last one and update.apply is refused.
+  let updates: UpdateClient | undefined;
+  const updateMethods: NodeExtension = {
+    methods: {
+      'update.status': () => updates?.status() ?? { state: null },
+      'update.apply': () => {
+        throw new BizziError('unauthorized', "update.apply only comes from the hub's rollouts");
+      },
+    },
+  };
+  const extensions: NodeExtension[] = [...(services?.extensions ?? []), ...(orchestration ? [orchestration] : []), routing, containers, hub.extension(), updateMethods];
 
   // Untitled sessions are named from their first message; a configured utility model refines that.
   const suggestTitle = await loadTitleSuggester(dataDir, logger);
@@ -192,7 +204,34 @@ export async function serve(argv: string[], version: string): Promise<void> {
   // the pipe closes, and a later stdout write must not take the node down with EPIPE.
   process.stdout.on('error', () => {});
   logger.log('info', 'node ready', { url: server.url, machineId: node.machine.id, dataDir, adapters: adapters.length });
+
+  const install = detectInstall();
+  updates = new UpdateClient({
+    node,
+    dataDir,
+    installer: installerFor({ install, dataDir, coreRoot: CORE_ROOT }),
+    hub: () => hub.access(),
+    waitLinked: (ms) => hub.waitLinked(ms),
+    restart: (code) => stop(code),
+    logger,
+    drainMs: drainSeconds * 1000,
+    // The desktop app serves the build's ui from <dataDir>/ui/ once the new core is in.
+    ...(install === 'desktop' ? { uiLayer: new DesktopUiLayers(dataDir) } : {}),
+    // A build that needs a newer image: bizzi-updater pulls it and recreates the containers, if it's there.
+    ...(install === 'container'
+      ? {
+          requestImageUpdate: async (m) => {
+            const r = await requestImageUpdate({ minImageLevel: m.image });
+            if (!r.configured) return `needs image level ${m.image}; no bizzi-updater, so run: ${r.command}`;
+            if (!r.ok) return `needs image level ${m.image}; bizzi-updater said: ${r.error}. Run: ${r.command}`;
+            return `needs image level ${m.image}; bizzi-updater is pulling it and recreating the containers`;
+          },
+        }
+      : {}),
+  });
+  hub.updates = updates;
   hub.start(node);
+  void updates.start().catch((err: unknown) => logger.log('error', 'could not finish the last update', { err }));
 
   // First signal: drain, then stop. Second: stop now (running turns are cut off cleanly and continue
   // on the next start); the desktop app sends it when it hands over to a new core. Third: exit.
@@ -218,20 +257,27 @@ export async function serve(argv: string[], version: string): Promise<void> {
       process.exit(1);
     }
     logger.log('info', 'draining', { signal, activeTurns: node.sessions.activeTurns(), drainSeconds });
-    try {
-      const drained = await Promise.race([node.drain(drainSeconds * 1000), hurried]);
-      if (!drained) logger.log('warn', 'drain timed out; stopping running turns', { activeTurns: node.sessions.activeTurns() });
-      await hub.close();
-      await server.close();
-      await node.close();
-      logger.log('info', 'stopped');
-    } catch (err) {
-      logger.log('error', 'error during shutdown', { err });
-    } finally {
-      removeServeJson();
-      process.exit(0);
-    }
+    const drained = await Promise.race([node.drain(drainSeconds * 1000), hurried]);
+    if (!drained) logger.log('warn', 'drain timed out; stopping running turns', { activeTurns: node.sessions.activeTurns() });
+    await stop(0);
   };
+  /** Close everything and exit with `code` (75: restart onto another core, fleet-updates.md §6). Drain first. */
+  let stopping: Promise<void> | undefined;
+  const stop = (code: number): Promise<void> =>
+    (stopping ??= (async () => {
+      try {
+        updates?.close();
+        await hub.close();
+        await server.close();
+        await node.close();
+        logger.log('info', 'stopped', { exitCode: code });
+      } catch (err) {
+        logger.log('error', 'error during shutdown', { err });
+      } finally {
+        removeServeJson();
+        process.exit(code);
+      }
+    })());
   process.on('SIGTERM', (s) => void shutdown(s));
   process.on('SIGINT', (s) => void shutdown(s));
 }

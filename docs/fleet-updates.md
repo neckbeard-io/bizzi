@@ -247,6 +247,58 @@ track supersedes a running one. The hub's own step is recorded on `RolloutInfo.h
 and not performed yet. Nodes report `update.progress` on their global channel; the hub folds it in and
 emits `rollout.updated` (download progress at most once a second) and `updates.changed`.
 
+**Built (2026-12-08): the update client**, the node's side (`packages/hub/src/update-client.ts`, wired in
+`apps/cli/src/serve.ts`; per-kind staging in `packages/core/src/fleet/`; tests
+`packages/hub/test/update-client.test.ts`, `packages/core/test/fleet-install.test.ts`,
+`apps/desktop/test/switch.test.ts`).
+
+- **Who may ask.** The link client hands `update.apply` / `update.status` to the update client and never to
+  `node.dispatch`; the hub refuses to relay them from clients, so on the node link they come from the hub
+  itself. Locally, `update.status` answers and `update.apply` is refused. A node without the client (older
+  cores, `bizzi serve` without a hub) answers `unsupported`.
+- **Accepting** (answered at once with `{ state }`): `validateManifest`, then `signer.keyId ===
+  signature.keyId` and `verifyManifest` (else `unauthorized`, and the status says `failed`). An install that
+  can't switch cores answers `unsupported` with why (a desktop app older than this, a host `bizzi serve` that
+  isn't `install.sh --node` under systemd, a container without the supervisor). Already on the version:
+  `healthy`, "already runs it". No deps or Node for the machine's platform: `failed`. A container below
+  `manifest.image`: `needs-image`; `bizzi serve` asks bizzi-updater (`requestImageUpdate { minImageLevel }`)
+  to pull a newer image and recreate the containers when it's configured, and the message says what
+  happened or the command to run by hand. A
+  desktop below `manifest.shellApi`: the core updates, the ui doesn't, and the final state is `needs-shell`
+  instead of `healthy`. A second `update.apply` for another version replaces one still downloading; once
+  draining it answers `conflict`.
+- **Downloading** `src`, `deps[platform]`, `node.dists[platform]` (and `ui` where it will be activated) from
+  `GET <hub>/api/updates/blob/<hex>` with the link's node token (`HubLink.token()`), streamed to
+  `<dataDir>/updates/blobs/<hex>` with size and sha256 checked; a mismatch fails the update and keeps
+  nothing. Layers already there are reused, so deps and Node download once per lockfile and Node release;
+  layers the new build doesn't use are dropped. A core id already staged skips the core layers. Progress
+  (`downloading { done, total }`) at most once a second.
+- **Staging** (`assembleCore`): `src`, then `deps`, into `<id>/core/`; `bin/node` (or `node.exe` from the
+  Windows zip) into `<id>/node/`; the version stamped into `apps/cli/package.json`; `build.json`
+  `{ version, commit, source }` and `core-id`; and `node_modules/@bizzi/*` linked to the workspace packages
+  (junctions on Windows), so every launcher runs `apps/cli/src/main.ts` with or without the workspaces hook.
+  The id is `fleetCoreId`: the first 16 hex of sha256 over the src, deps and node hashes. Extraction refuses
+  absolute paths, `..`, symlinks that leave the tree and writes through them.
+- **Restarting.** `staged`, then it waits up to 5 min for a moment with no turn running, makes the new core
+  the next to start (`installer.switchTo`), drains (`BIZZI_DRAIN_SECONDS`), reports `restarting`, and shuts
+  down as for SIGTERM but exits 75 (`CORE_SWITCH_EXIT_CODE`). Turns the drain cut off continue on the new
+  core as after any restart.
+- **Health.** The state is kept in `<dataDir>/updates/client.json`, so `update.status` answers across the
+  restart. A new core that runs the version waits for the hub link (its hello carries `MachineInfo.build`)
+  until 60 s after its start: then `healthy` (the installer drops the trial and old cores). Otherwise it
+  reports `rolled-back` ("not linked to the hub within 60 s") and goes back: a supervised core removes its
+  own `.complete` and exits 75, so its supervisor falls back to `previous`; a host core points `current`
+  back. A previous core that comes back after a fallback reports `rolled-back` with the supervisor's
+  `lastFailure` (reason and output) or, on a host, the journal tail. Events written by a core that never
+  linked reach the hub through the next one, which shares the event log.
+- **The desktop ui** (`packages/core/src/fleet/ui-layer.ts`, `DesktopUiLayers`): unless the build is
+  core-only (`needs-shell`), the client downloads `layers.ui` too and stages it with the core, in the app's
+  layout under `<dataDir>/ui/<id>/`. Once the new core is linked it writes `ui/request.json` and waits up to
+  30 s for `ui/state.json`. A ui that doesn't load is the app's to fall back from; the update still ends
+  `healthy`, with the reason in its message (or "shows when the app next opens" when no app took the request).
+- **Not yet:** re-sending the build to a container once bizzi-updater has recreated it on a new enough image
+  (the hub keeps `needs-image` as final), the hub updating itself, Android.
+
 ## 6. Per install kind
 
 ### 6.1 Desktop (macOS, Linux, Windows) and the shell
@@ -304,8 +356,8 @@ keeps handling; a full page load resets to it. The ui's entries live in `package
 `window.bizzi.shellApi` is `SHELL_API` in `apps/desktop/src/shared/ipc.ts` (1: `setMenu`). Window chrome
 (`setChrome` reporting the layout) is not done yet.
 
-**Built (2026-12-08): serving a downloaded ui layer.** Not wired into an update flow yet; the update
-client calls it. Code: `apps/desktop/src/ui-layer/` (`store.ts` and `tar.ts`, both Electron-free;
+**Built (2026-12-08): serving a downloaded ui layer.** The core's update client stages a build's ui here
+and asks for it through `ui/request.json` (§5.1). Code: `apps/desktop/src/ui-layer/` (`store.ts` and `tar.ts`, both Electron-free;
 `host.ts`, the window side), wired in `main/index.ts`; tests in `apps/desktop/test/ui-layer.test.ts`.
 
 - **Layout** under `<dataDir>/ui/` (test builds: their own data dir): `<id>/` holds the layer's files,
@@ -338,11 +390,44 @@ client calls it. Code: `apps/desktop/src/ui-layer/` (`store.ts` and `tar.ts`, bo
   no layer active, the bundle's stamp stays. That stamp is `hashTree` of the dir, not the tarball's sha256,
   so a machine on its bundled ui never matches a manifest's `layers.ui.hash`, even for the same commit.
 
+**Built (2026-12-08): the desktop app switches its core** (`apps/desktop/src/core/switch.ts`, `manager.ts`).
+The app is the supervisor, with the container contract's files in `<dataDir>/core/` next to its own core
+copies: a fleet core is staged as `<id>/{core,node,.complete}`, the core asks with `candidate.json` and exits
+75, and the app keeps `state.json` (`current`, `previous`, `base`, `trial`, `lastFailure`, `lastSwitch`;
+`current` null is the bundled core).
+
+- **Handshake.** desktop-build.json gains `coreId` (the bundle's), `coreSwitch: 1` and `appPid`. Without
+  `coreSwitch` (older apps) the core answers `unsupported`, so the hub skips the machine until the app is
+  updated once. The core only exits to switch while `appPid` is alive; otherwise it leaves `candidate.json`
+  and reports `staged` ("moves onto the update when it next opens"), and the relaunched app restarts onto it
+  (its attach check compares the running core with `switcher.wanted()`).
+- **Switching.** Exit 75 restarts at once, no backoff, onto `switcher.next()`; an attached core whose pid is
+  gone is replaced at the next health poll. A candidate gets 60 s for its ready line; once ready it becomes
+  `current` and the old one `previous`. One that fails to come up, or exits within 60 s, is recorded in
+  `lastFailure` with the tail of core.log and the previous core starts again. A trial still open at a launch
+  (the app quit mid-switch) counts as failed. A `current` without `.complete` (it gave itself up) falls back
+  to `previous`, then to the bundled core.
+- **App updates win.** `base` is the bundled core id the fleet core was taken under; an app update with
+  another core drops the fleet core. A fleet core reports its own `build.json` (its core id differs from the
+  app's `coreId`); the app's shell version and API level still come from the app. Pruning keeps `current`,
+  `previous`, a pending candidate and temp dirs younger than an hour.
+- **Not yet:** shells through the hub.
+
 ### 6.2 Host (`install.sh --node`)
 
 Same core and ui layers, written to `~/.local/share/bizzi-node/core/<id>/`. `bizzi-node` points at
 the current one, and the node restarts itself through systemd (`systemctl --user restart` after
 draining). No more re-running `install.sh`.
+
+**Built (2026-12-08)** (`HostInstaller`, `packages/core/src/fleet/installers.ts`). Only for a core that runs
+from `~/.local/share/bizzi-node` under its systemd service (`INVOCATION_ID`). Switching stages
+`core/<id>/`, points `previous` at what `current` pointed at and `current` at `core/<id>`, writes `trial`,
+and exits 75: the unit's `Restart=on-failure` starts `bizzi-node serve` again, now on the new core. The
+`bizzi-node` wrapper counts starts in `trial` and, on the third start of a trial nobody confirmed, points
+`current` back at `previous` (a core that crashes at start-up). A core that starts but doesn't link within
+60 s points `current` back itself and exits 75. Once healthy, `trial` goes and only the cores `current` and
+`previous` point at stay. The update rewrites an older install.sh wrapper (recognised by its marker line)
+with the new one (`HOST_WRAPPER`, kept equal to install.sh by a test); re-running install.sh clears `trial`.
 
 ### 6.3 Container node and hub (first class)
 
@@ -440,6 +525,13 @@ client), the `updater` service in `deploy/docker-compose.yml` (profile `updater`
   refuses, else its answer.
 - **Not yet:** private registries (pull auth), updating the updater itself (it moves on the next
   `docker compose up -d`), and calling it from rollouts and the Fleet page.
+
+**Built (2026-12-08): wired into the update client** (`ContainerInstaller`). A node under the supervisor
+stages into `BIZZI_CORE_ROOT`, calls `requestCoreSwitch` and exits 75 after draining. The supervisor's
+`/healthz` check is the local half; the core's own 60 s hub-link check is the rest: failing it, the core
+removes its `.complete` and exits 75, and the supervisor falls back to `previous` or the image. A container
+started with `BIZZI_SUPERVISOR=0` answers `unsupported`. Staged cores carry their own `node/bin/node` and
+`node_modules/@bizzi` links. The hub container doesn't update itself yet.
 
 ### 6.4 Phones (Android)
 

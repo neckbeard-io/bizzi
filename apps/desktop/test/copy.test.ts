@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { copiesDir, ensureCoreCopy, pruneCoreCopies, readCoreId } from '../src/core/copy.ts';
@@ -54,9 +54,12 @@ test('a failed copy leaves nothing that looks complete', async (t) => {
   assert.deepEqual(existsSync(copiesDir(data)) ? readdirSync(copiesDir(data)) : [], []);
 });
 
-test('pruneCoreCopies keeps the current and the running core', (t) => {
+test('pruneCoreCopies keeps the current and the running core, files and temp dirs still in use', (t) => {
   const { data } = resources(t);
-  for (const name of ['aaaa', 'bbbb', 'cccc', 'dddd.tmp-1-2']) mkdirSync(join(copiesDir(data), name), { recursive: true });
-  assert.deepEqual(pruneCoreCopies(data, ['aaaa', 'cccc', null]).sort(), ['bbbb', 'dddd.tmp-1-2']);
-  assert.deepEqual(readdirSync(copiesDir(data)).sort(), ['aaaa', 'cccc']);
+  for (const name of ['aaaaaaaa', 'bbbbbbbb', 'cccccccc', 'dddddddd.tmp-1-2', 'eeeeeeee.tmp-1-2']) mkdirSync(join(copiesDir(data), name), { recursive: true });
+  writeFileSync(join(copiesDir(data), 'state.json'), '{}');
+  const old = new Date(Date.now() - 2 * 60 * 60_000);
+  utimesSync(join(copiesDir(data), 'dddddddd.tmp-1-2'), old, old);
+  assert.deepEqual(pruneCoreCopies(data, ['aaaaaaaa', 'cccccccc', null]).sort(), ['bbbbbbbb', 'dddddddd.tmp-1-2']);
+  assert.deepEqual(readdirSync(copiesDir(data)).sort(), ['aaaaaaaa', 'cccccccc', 'eeeeeeee.tmp-1-2', 'state.json']);
 });

@@ -85,7 +85,7 @@ export {
 } from './orchestration.ts';
 export { addTurn, budgetReached, parseBudget, type Spent } from './budget.ts';
 export { buildMachineInfo, detectContainer, detectHeadful, detectInstall } from './machine.ts';
-export { BUILD_STAMP_FILE, CORE_ID_FILE, DESKTOP_BUILD_FILE, hashTree, machineBuild, readBuildStamp, readDesktopBuild } from './build.ts';
+export { BUILD_STAMP_FILE, CORE_ID_FILE, DESKTOP_BUILD_FILE, hashTree, machineBuild, readBuildStamp, readCoreId, readDesktopBuild } from './build.ts';
 export type { BuildStamp, DesktopBuild, MachineBuildOptions } from './build.ts';
 export {
   MANUAL_IMAGE_UPDATE_COMMAND,
@@ -164,3 +164,18 @@ export {
   type CoreState,
 } from './overlay/contract.ts';
 export { cancelCoreSwitch, requestCoreSwitch, stageCore, supervisedCoreRoot } from './overlay/switch.ts';
+// Fleet updates on a machine (docs/fleet-updates.md §6): putting a build's core together and switching onto it.
+export { extractTarGz, readZipEntry, walkTar, type TarEntryInfo } from './fleet/archive.ts';
+export { assembleCore, fleetCoreId, linkWorkspaces, type AssembleInput } from './fleet/assemble.ts';
+export {
+  ContainerInstaller,
+  DesktopInstaller,
+  HOST_WRAPPER,
+  HOST_WRAPPER_MARKER,
+  HostInstaller,
+  installerFor,
+  type CoreInstaller,
+  type HostInstallerOptions,
+  type InstallerContext,
+} from './fleet/installers.ts';
+export { DESKTOP_UI_DIR, DesktopUiLayers, type UiActivation, type UiLayerTarget } from './fleet/ui-layer.ts';

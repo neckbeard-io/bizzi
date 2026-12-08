@@ -39,6 +39,8 @@ export class HubControl {
   #pairing = false;
   #run: Promise<void> | undefined;
   #wake: (() => void) | undefined;
+  /** Fleet updates from the hub (set before `start`). */
+  updates: { handle(method: string, params: unknown): Promise<unknown> } | undefined;
 
   constructor(cfg: HubLinkConfig) {
     this.#cfg = cfg;
@@ -57,6 +59,25 @@ export class HubControl {
 
   get link(): HubLink | undefined {
     return this.#link;
+  }
+
+  /** Where fleet updates download from: the hub's HTTP base and the node's token. Undefined without a link. */
+  access(): { base: string; token: () => Promise<string> } | undefined {
+    const link = this.#link;
+    const cred = this.#cred;
+    if (!link || !cred) return undefined;
+    return { base: hubHttpBase(this.#cfg.url ?? cred.hubUrl), token: () => link.token() };
+  }
+
+  /** Resolves once the hub link is connected; rejects after `timeoutMs`. */
+  async waitLinked(timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (!this.#link) {
+      if (this.#closed) throw new Error('the hub link is closed');
+      if (Date.now() >= deadline) throw new Error(this.#cred ? 'the hub link did not start' : 'this machine is not paired with a hub');
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    await this.#link.waitConnected(Math.max(1, deadline - Date.now()));
   }
 
   status(): NodeHubLink | null {
@@ -143,6 +164,7 @@ export class HubControl {
       url,
       credentials: cred,
       logger: this.#cfg.logger,
+      ...(this.updates ? { updates: this.updates } : {}),
       onStateChange: (s) => {
         this.#state = LINK_STATE[s];
       },

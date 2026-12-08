@@ -6,7 +6,8 @@
 // Knobs (env): STUB_READY_DELAY_MS, STUB_CRASH_AFTER_MS (exit 1 without cleanup, like a crash),
 // STUB_NO_READY=1 (never print the ready line), STUB_NOISE=1 (a junk stdout line first),
 // STUB_DRAIN_MS (delay between SIGTERM and exit; a second SIGTERM exits right away, as `bizzi serve`
-// stops without waiting for turns).
+// stops without waiting for turns). STUB_SWITCH_TO=<id> with STUB_SWITCH_AFTER_MS: write
+// <dir>/core/candidate.json for that core and exit 75, as a core does to move onto a fleet update.
 
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -58,6 +59,16 @@ server.listen(Number(values.port), values.host, () => {
     if (!process.env['STUB_NO_READY']) process.stdout.write(JSON.stringify(ready) + '\n');
     log('listening', { url: ready.url });
   }, env('STUB_READY_DELAY_MS'));
+
+  if (process.env['STUB_SWITCH_TO']) {
+    setTimeout(() => {
+      mkdirSync(join(dataDir, 'core'), { recursive: true });
+      writeFileSync(join(dataDir, 'core', 'candidate.json'), JSON.stringify({ core: process.env['STUB_SWITCH_TO'], requestedAt: new Date().toISOString() }));
+      rmSync(serveFile, { force: true });
+      log('switching');
+      process.exit(75);
+    }, env('STUB_SWITCH_AFTER_MS'));
+  }
 
   if (env('STUB_CRASH_AFTER_MS')) {
     setTimeout(() => {
