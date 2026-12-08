@@ -1,6 +1,6 @@
 # bizzi — agent & contributor guide
 
-bizzi is a self-hosted agentic development environment that drives existing coding agents (Claude Code, Codex, OpenCode, agy) on your machines, reachable from any device. Design docs live in `docs/` — read `docs/spec.md` first, then `docs/tech-choices.md`. `docs/usage.md` covers context, per-login usage, budgets and widgets. `docs/updates.md` covers ADE updates, restarts and resume. `docs/pipelines.md` covers pipelines (stages, gates) and the watcher design. `docs/theming.md` covers themes. `docs/releasing.md` covers branches, release channels, the release workflow and the desktop self-updater. `docs/landscape.md` covers comparable projects (Rex, Herdr) and the ideas backlog taken from them; check it before designing terminal status, agent-to-agent tools or multi-machine features.
+bizzi is a self-hosted agentic development environment that drives existing coding agents (Claude Code, Codex, OpenCode, agy) on your machines, reachable from any device. Design docs live in `docs/` — read `docs/spec.md` first, then `docs/tech-choices.md`. `docs/usage.md` covers context, per-login usage, budgets and widgets. `docs/updates.md` covers ADE updates, restarts and resume. `docs/pipelines.md` covers pipelines (stages, gates) and the watcher design. `docs/theming.md` covers themes. `docs/releasing.md` covers branches, release channels, the release workflow and the desktop self-updater. `docs/fleet-updates.md` covers updating every machine on a hub (tracks, fast builds, the hub as update server). `docs/landscape.md` covers comparable projects (Rex, Herdr) and the ideas backlog taken from them; check it before designing terminal status, agent-to-agent tools or multi-machine features.
 
 ## Layout
 
@@ -63,11 +63,10 @@ scripts/                                  dev-desktop, smoke tests (smoke:hub, s
 Every change, from start to finish:
 
 1. Cut a branch from `origin/dev` in its own worktree: `git worktree add ../bizzi-<topic> -b <type>/<topic> origin/dev`, then `npm run setup` there.
-2. Make the change, run `npm run check`, commit, push, `gh pr create --base dev`.
-3. Run `npm run install:local` right away, so the installed app has the change without waiting for CI.
-4. `gh pr checks <n> --watch`, then `gh pr merge <n> --squash` once green. Auto-merge is disabled on the repo, so `--auto` fails.
-5. After the merge, run `npm run install:local` again from the latest `origin/dev`, not your branch, so an install never drops work another session already merged. Do it in your own worktree: `git fetch origin && git checkout --detach origin/dev && npm run setup && npm run install:local`. Don't make another checkout for it.
-6. Delete the remote branch with `git push origin --delete <branch>`, then remove your worktree with `git worktree remove ../bizzi-<topic>`. You can do this right after the install: `install:local` copies the built app out of the checkout before it swaps it in. Every worktree holds about 2 GB of `node_modules` and builds, so never leave one behind.
+2. Make the change, run `npm run check`, commit, push, `gh pr create --base dev`. Check UI and desktop changes with a test build (the headless smoke mode above), never by installing the branch: only code merged to `dev` goes into installed copies.
+3. `gh pr checks <n> --watch`, then `gh pr merge <n> --squash` once green. Auto-merge is disabled on the repo, so `--auto` fails.
+4. After the merge, run `npm run install:local` from the latest `origin/dev`, not your branch, so an install never drops work another session already merged. Do it in your own worktree: `git fetch origin && git checkout --detach origin/dev && npm run setup && npm run install:local`. Don't make another checkout for it.
+5. Delete the remote branch with `git push origin --delete <branch>`, then remove your worktree with `git worktree remove ../bizzi-<topic>`. You can do this right after the install: `install:local` copies the built app out of the checkout before it swaps it in. Every worktree holds about 2 GB of `node_modules` and builds, so never leave one behind.
 
 Gotchas:
 - **Don't use `gh pr merge --delete-branch`.** It merges, then fails to check out `dev` locally (the main clone has it), and leaves the branch behind.
