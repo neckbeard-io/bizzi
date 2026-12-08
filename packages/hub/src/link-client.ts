@@ -4,6 +4,8 @@
 // Reconnects with jittered exponential backoff; the local server is unaffected by link state.
 // When the hub advertises node requests, the link also carries the node's own requests to the hub
 // (`n:` ids) through `node.hub` (spec §5.4); they fail with machine_offline when the socket drops.
+// `update.apply` / `update.status` (fleet-updates.md) go to the update client, never through node.dispatch:
+// the hub never relays them from a client (relay.ts), so on this socket they come from the hub itself.
 
 import type { BizziNode, HubTransport } from '@bizzi/core';
 import {
@@ -12,6 +14,7 @@ import {
   NODE_LOCAL_METHODS,
   NODE_REQUEST_PREFIX,
   PROTOCOL_VERSION,
+  UPDATE_NODE_METHODS,
   type ChannelEvent,
   type ErrorObject,
   type Logger,
@@ -39,6 +42,8 @@ export interface HubLinkOptions {
   refreshBeforeMs?: number;
   onStateChange?: (state: HubLinkState) => void;
   fetch?: typeof fetch;
+  /** Fleet updates from the hub (`update.apply`, `update.status`); without it they answer `unsupported`. */
+  updates?: { handle(method: string, params: unknown): Promise<unknown> };
 }
 
 export interface HubLink {
@@ -47,6 +52,8 @@ export interface HubLink {
   waitConnected(timeoutMs?: number): Promise<void>;
   /** Drop the current socket (for tests); the link reconnects. */
   reconnect(): void;
+  /** A valid node token for the hub's HTTP API (blob downloads), refreshed when it is about to expire. */
+  token(): Promise<string>;
   /** Stop for good. */
   close(): Promise<void>;
 }
@@ -113,6 +120,11 @@ class LinkClient implements HubLink {
 
   reconnect(): void {
     this.#ws?.terminate();
+  }
+
+  token(): Promise<string> {
+    if (this.#closed) return Promise.reject(new BizziError('machine_offline', 'hub link closed'));
+    return this.#getToken();
   }
 
   async close(): Promise<void> {
@@ -372,6 +384,11 @@ class LinkClient implements HubLink {
       }
       // A machine's own hub link is changed only from the machine itself, never through the hub.
       if ((NODE_LOCAL_METHODS as readonly string[]).includes(method)) throw new BizziError('unauthorized', `${method} only works on the machine itself`);
+      if ((UPDATE_NODE_METHODS as readonly string[]).includes(method)) {
+        if (!this.#o.updates) throw new BizziError('unsupported', `${method}: this node can't take fleet updates`);
+        send({ id, result: await this.#o.updates.handle(method, params) });
+        return;
+      }
       const result = await this.#node.dispatch(method, params);
       send({ id, result });
     } catch (err) {

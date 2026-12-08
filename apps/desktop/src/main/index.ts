@@ -23,6 +23,7 @@ import { createLogger, fileSink, stderrSink } from '../core/log.ts';
 import { readBundleStamp, writeDesktopBuild } from '../core/build-info.ts';
 import { ensureCoreCopy, pruneCoreCopies, readCoreId } from '../core/copy.ts';
 import { CoreManager, type CoreStatus } from '../core/manager.ts';
+import { CORE_SWITCH_LEVEL, CoreSwitch } from '../core/switch.ts';
 import { coreNodeArgs, resolveCoreEntry, resolveCoreRuntime, resolveDataDir, testBuildFor } from '../core/runtime.ts';
 import { DEFAULT_CHROME, overlayFor, parseChrome, titleBarFor, windowChromeOptions, type ChromeColors } from '../shared/chrome.ts';
 import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_CONNECTION, IPC_FULLSCREEN, IPC_HUB_ALLOW, IPC_HUB_FORGET, IPC_LOG, IPC_MENU, IPC_NAVIGATE, SHELL_API, connectionChanged, isMenuRoute, parseUiLog, uiLogLimiter, type BizziConnection, type Bootstrap } from '../shared/ipc.ts';
@@ -83,8 +84,9 @@ const ui = resolveUiSource(env, app.isPackaged, process.resourcesPath, appDir);
  * `<dataDir>/ui/<id>/`, else the bundled ui. Not with BIZZI_UI_URL (the Vite dev server) or BIZZI_UI_DIR
  * (an explicit dir wins). Test builds keep theirs in their own data dir.
  *
- * The update client calls `uiHost` (UiLayerApi: stageUi, activateUi, revertUi, pruneUis, activeUiId, state)
- * from this process; another process can ask through `<dataDir>/ui/request.json` (watchUiRequests).
+ * `uiHost` (UiLayerApi: stageUi, activateUi, revertUi, pruneUis, activeUiId, state) serves this process;
+ * the core's update client stages a build's ui in the same layout and asks through `<dataDir>/ui/request.json`
+ * (watchUiRequests; packages/core/src/fleet/ui-layer.ts).
  * The active layer's id goes into `desktop-build.json` as `uiId` (writeBuildInfo), so the core reports it
  * in `MachineInfo.build.uiId`; with none, the bundle's stamp stays.
  */
@@ -141,14 +143,22 @@ let loadedConn: BizziConnection | null | undefined;
 /** Smoke runs: the page changed (it moved onto a new core connection); wait for it to settle again. */
 let smokeSettle: (() => void) | null = null;
 
+/** Fleet updates switch the core onto staged ones (core/switch.ts); only for cores that run from copies. */
+const switcher = bundledCoreId ? new CoreSwitch({ dataDir, bundledCoreId, logFile }) : undefined;
 const manager = new CoreManager({
   dataDir,
   logFile,
   logger: log,
   coreId: bundledCoreId,
-  resolveLaunch: async () => {
-    // Run the core from its copy, so replacing the app later doesn't pull files from under it.
-    const resourcesPath = bundledCoreId ? await ensureCoreCopy(process.resourcesPath, dataDir, bundledCoreId) : process.resourcesPath;
+  ...(switcher ? { switcher } : {}),
+  resolveLaunch: async (pick) => {
+    // Run the core from its copy, so replacing the app later doesn't pull files from under it. A fleet core
+    // (another id) is already staged in its own dir next to the copies.
+    const resourcesPath = !bundledCoreId
+      ? process.resourcesPath
+      : pick && pick.id !== bundledCoreId
+        ? join(dataDir, 'core', pick.id)
+        : await ensureCoreCopy(process.resourcesPath, dataDir, bundledCoreId);
     const runtime = await resolveCoreRuntime({
       env,
       platform: process.platform,
@@ -376,7 +386,7 @@ async function onReady(): Promise<void> {
   const conn = await manager.start();
   if (bundledCoreId) {
     try {
-      const removed = pruneCoreCopies(dataDir, [bundledCoreId, manager.runningCoreId]);
+      const removed = pruneCoreCopies(dataDir, [bundledCoreId, manager.runningCoreId, ...(switcher?.keep() ?? [])]);
       if (removed.length) log.log('info', 'removed old core copies', { removed });
     } catch (err) {
       log.log('warn', 'could not prune old core copies', { error: String(err) });
@@ -607,6 +617,7 @@ function writeBuildInfo(): void {
       ...(layer ? { uiId: layer } : {}),
       shellVersion: app.getVersion(),
       shellApi: SHELL_API,
+      ...(bundledCoreId ? { coreId: bundledCoreId, coreSwitch: CORE_SWITCH_LEVEL, appPid: process.pid } : {}),
     });
   } catch (err) {
     log.log('warn', 'could not write desktop-build.json', { error: String(err) });

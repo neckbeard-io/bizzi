@@ -17,6 +17,12 @@ export interface DesktopBuildInfo {
   uiId?: string;
   shellVersion: string;
   shellApi?: number;
+  /** The bundle's core id, so a fleet core (another id) reports its own build (switch.ts). */
+  coreId?: string;
+  /** The core-switch handshake this app speaks (switch.ts CORE_SWITCH_LEVEL). */
+  coreSwitch?: number;
+  /** This app's pid: the core restarts onto an update only while the app is there to start it. */
+  appPid?: number;
 }
 
 /** The bundle's stamp (`<resources>/core/build.json`), or {} (dev runs, older bundles). */

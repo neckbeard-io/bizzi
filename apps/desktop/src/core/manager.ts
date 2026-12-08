@@ -15,6 +15,8 @@
 // - stopping a core is quick: SIGTERM starts its drain, and a second SIGTERM after a grace period
 //   tells it to stop without waiting for turns. It records the turns it cuts off and continues them
 //   on the next start, so a restart onto new code doesn't wait for running work to finish.
+// - switch (fleet updates, switch.ts): a core that exits with 75 asked to move onto a staged core; it is
+//   restarted at once onto `switcher.next()`, given 60 s to come up, and fallen back from if it doesn't.
 //
 // Electron-free, so it is testable under plain Node.
 
@@ -27,6 +29,7 @@ import { Backoff, type BackoffOptions } from './backoff.ts';
 import { rotateIfLarge } from './log.ts';
 import { waitForReadyLine } from './ready-line.ts';
 import { checkHealth, decideAttach, isPidAlive, type HealthCheck } from './serve-file.ts';
+import { CORE_SWITCH_EXIT_CODE, TRIAL_MS, type CorePick, type CoreSwitch } from './switch.ts';
 
 export interface CoreLaunch {
   command: string;
@@ -48,8 +51,11 @@ export interface CoreStatus {
 
 export interface CoreManagerOptions {
   dataDir: string;
-  /** Resolved lazily (and again on every spawn) so a fixed PATH/BIZZI_NODE is picked up. */
-  resolveLaunch: () => Promise<CoreLaunch>;
+  /**
+   * Resolved lazily (and again on every spawn) so a fixed PATH/BIZZI_NODE is picked up. With a switcher,
+   * `pick` is the core to run (the bundled one, or a fleet core in `<dataDir>/core/<id>/`).
+   */
+  resolveLaunch: (pick?: CorePick) => Promise<CoreLaunch>;
   logger: Logger;
   /** Where the core's stderr goes. Default `<dataDir>/logs/core.log`. */
   logFile?: string;
@@ -70,6 +76,8 @@ export interface CoreManagerOptions {
    * restarted on attach. Null/undefined: never restart on attach (dev runs, older builds).
    */
   coreId?: string | null;
+  /** Fleet core switching (switch.ts); with it, the core to run comes from `switcher.next()`. */
+  switcher?: CoreSwitch;
 }
 
 interface OwnerRecord {
@@ -95,6 +103,8 @@ export class CoreManager {
   #healthFailures = 0;
   #ensuring: Promise<void> | null = null;
   #runningCoreId: string | null = null;
+  /** A switched-to core that must stay up until then, or it counts as failed (switch.ts). */
+  #trial: { id: string; until: number } | null = null;
 
   constructor(opts: CoreManagerOptions) {
     this.#o = opts;
@@ -200,7 +210,7 @@ export class CoreManager {
   async #attach(ready: ServeReady): Promise<void> {
     const owner = await this.#readOwner();
     const mine = owner && owner.pid === ready.pid ? owner : null;
-    const want = this.#o.coreId;
+    const want = this.#o.switcher ? this.#o.switcher.wanted() : this.#o.coreId;
     if (mine && want && mine.coreId !== want) {
       // The bundle carries a different core than the one running: restart it on the new code.
       this.#log.log('info', 'running core is out of date; restarting it', { pid: ready.pid, running: mine.coreId ?? null, bundled: want });
@@ -222,7 +232,15 @@ export class CoreManager {
   }
 
   async #spawn(): Promise<void> {
-    const launch = await this.#o.resolveLaunch();
+    const pick = this.#o.switcher?.next();
+    if (pick?.trial) this.#log.log('info', 'switching core', { to: pick.id });
+    let launch: CoreLaunch;
+    try {
+      launch = await this.#o.resolveLaunch(pick);
+    } catch (err) {
+      if (pick?.trial) this.#o.switcher?.trialFailed(pick.id, `could not launch: ${err instanceof Error ? err.message : String(err)}`);
+      throw err;
+    }
     const args = [...launch.args, 'serve', '--host', '127.0.0.1', '--port', '0', '--data-dir', this.#o.dataDir];
     mkdirSync(this.#o.dataDir, { recursive: true });
     mkdirSync(dirname(this.logFile), { recursive: true });
@@ -255,13 +273,17 @@ export class CoreManager {
     try {
       ready = await Promise.race([
         waitForReadyLine(child.stdout!, {
-          timeoutMs: this.#o.readyTimeoutMs ?? 30_000,
+          timeoutMs: pick?.trial ? Math.max(this.#o.readyTimeoutMs ?? 30_000, TRIAL_MS) : (this.#o.readyTimeoutMs ?? 30_000),
           onOtherLine: (line) => this.#log.log('warn', 'unexpected core stdout', { line }),
         }),
         exited,
       ]);
     } catch (err) {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      if (pick?.trial) {
+        this.#log.log('warn', 'switched-to core did not come up; going back', { core: pick.id, error: String(err) });
+        this.#o.switcher?.trialFailed(pick.id, `did not come up: ${err instanceof Error ? err.message : String(err)}`, child.exitCode, child.signalCode);
+      }
       throw err;
     }
 
@@ -275,9 +297,13 @@ export class CoreManager {
     this.#owned = true;
     this.#since = Date.now();
     this.#lastError = undefined;
-    this.#runningCoreId = this.#o.coreId ?? null;
+    this.#runningCoreId = pick?.id ?? this.#o.coreId ?? null;
+    if (pick?.trial) {
+      this.#o.switcher?.trialReady(pick.id);
+      this.#trial = { id: pick.id, until: Date.now() + TRIAL_MS };
+    } else this.#trial = null;
     const record: OwnerRecord & { startedAt: string } = { pid: ready.pid, startedAt: new Date().toISOString() };
-    if (this.#o.coreId) record.coreId = this.#o.coreId;
+    if (this.#runningCoreId) record.coreId = this.#runningCoreId;
     await writeFile(join(this.#o.dataDir, OWNER_FILE), JSON.stringify(record) + '\n');
     child.once('exit', (code, signal) => this.#onChildExit(child, code, signal));
     this.#log.log('info', 'core ready', { pid: ready.pid, url: ready.url, machineId: ready.machineId });
@@ -287,13 +313,34 @@ export class CoreManager {
   #onChildExit(child: ChildProcess, code: number | null, signal: NodeJS.Signals | null): void {
     if (this.#child !== child || this.#isStopping()) return;
     const uptime = Date.now() - this.#since;
-    this.#log.log('warn', 'core exited', { code, signal, uptimeMs: uptime });
-    this.#lastError = `core exited (code ${code}, signal ${signal})`;
     this.#child = null;
     this.#conn = null;
     this.#owned = false;
+    const trial = this.#trial;
+    this.#trial = null;
+    if (code === CORE_SWITCH_EXIT_CODE && this.#o.switcher) {
+      // The core asked to move onto another one (a fleet update, or going back from one): right away.
+      this.#log.log('info', 'core asked to switch; restarting it', { uptimeMs: uptime });
+      this.#lastError = undefined;
+      this.#backoff.reset();
+      this.#restartNow();
+      return;
+    }
+    this.#log.log('warn', 'core exited', { code, signal, uptimeMs: uptime });
+    this.#lastError = `core exited (code ${code}, signal ${signal})`;
+    if (trial && Date.now() < trial.until) this.#o.switcher?.trialFailed(trial.id, `exited within ${TRIAL_MS / 1000} s of the switch (code ${code}, signal ${signal})`, code, signal);
     this.#backoff.onExit(uptime);
     this.#scheduleRestart();
+  }
+
+  #restartNow(): void {
+    if (this.#isStopping()) return;
+    this.#restarts++;
+    this.#setState('restarting');
+    this.#restartTimer = setTimeout(() => {
+      this.#restartTimer = null;
+      void this.#ensure();
+    }, 0);
   }
 
   #startHealthPolling(): void {
@@ -304,10 +351,12 @@ export class CoreManager {
     this.#healthTimer = setInterval(async () => {
       const conn = this.#conn;
       if (!conn || this.#state !== 'attached') return;
-      const ok = isPidAlive(conn.pid) && (await health(conn, this.#o.healthTimeoutMs ?? 2000));
+      const alive = isPidAlive(conn.pid);
+      const ok = alive && (await health(conn, this.#o.healthTimeoutMs ?? 2000));
       if (this.#conn !== conn || this.#state !== 'attached') return;
       this.#healthFailures = ok ? 0 : this.#healthFailures + 1;
-      if (this.#healthFailures >= 2) {
+      // A core that is gone (it exits to switch, say) needs no second look.
+      if (this.#healthFailures >= 2 || !alive) {
         const uptime = Date.now() - this.#since;
         this.#log.log('warn', 'attached core stopped answering', { pid: conn.pid, uptimeMs: uptime });
         this.#lastError = 'attached core stopped answering';

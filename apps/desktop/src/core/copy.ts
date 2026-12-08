@@ -15,7 +15,7 @@
 // Electron-free, so it is testable under plain Node.
 
 import { execFile } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const CORE_ID_FILE = 'core-id';
@@ -67,14 +67,21 @@ export async function ensureCoreCopy(resourcesPath: string, dataDir: string, cor
   return target;
 }
 
-/** Removes copies other than `keep` (the current id and the running core's), and stale temp dirs. */
-export function pruneCoreCopies(dataDir: string, keep: readonly (string | null | undefined)[]): string[] {
+/**
+ * Removes copies other than `keep` (the current id, the running core's, and the fleet cores switch.ts keeps),
+ * and temp dirs older than an hour (a younger one may be a core being staged right now). Leaves files
+ * (switch.ts's state.json, candidate.json) alone.
+ */
+export function pruneCoreCopies(dataDir: string, keep: readonly (string | null | undefined)[], now = Date.now()): string[] {
   const dir = copiesDir(dataDir);
   if (!existsSync(dir)) return [];
   const removed: string[] = [];
   for (const name of readdirSync(dir)) {
-    if (keep.includes(name)) continue;
-    rmSync(join(dir, name), { recursive: true, force: true });
+    const id = name.split('.tmp-')[0]!;
+    if (!/^[0-9a-f]{8,64}$/.test(id)) continue;
+    const path = join(dir, name);
+    if (id === name ? keep.includes(name) : now - statSync(path).mtimeMs < 60 * 60_000) continue;
+    rmSync(path, { recursive: true, force: true });
     removed.push(name);
   }
   return removed;
