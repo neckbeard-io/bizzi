@@ -6,6 +6,9 @@ Entries are added with the change, not reconstructed at release time; the rules 
 
 ## Unreleased
 
+### Changed
+- The hub's log now records who asked for each pairing code (device, kind and name, never the code) and, for every newly paired device or machine, whose code it used and where it connected from. So you can trace any machine on your hub back to the device that let it in.
+
 ### Fixed
 - The message box's effort chip always shows the effort level: "default effort" until a Claude session reports its level, which now happens at its first tool call instead of the end of its first reply.
 - **Disconnect** in the desktop app now opens the connect screen. Before, it went straight back to this computer, so you couldn't switch to a hub from there.

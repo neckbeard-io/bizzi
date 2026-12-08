@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, statSync } from 'node:fs';
 import { test } from 'node:test';
-import { GLOBAL_CHANNEL, PROTOCOL_VERSION, type DeviceInfo, type PairResponse } from '@bizzi/protocol';
+import { GLOBAL_CHANNEL, PROTOCOL_VERSION, type DeviceInfo, type Logger, type PairResponse } from '@bizzi/protocol';
 import { Auth, generateKeyPair, HubStore, loadCredential, pairWithHub, RateLimitedError, requestToken, saveCredential, signChallenge } from '../src/index.ts';
 import { hubHttpBase, hubNodeUrl } from '../src/credentials.ts';
 import { makeHub, pairDevice, postJson, setupCode, sleep, tempDir, TestClient, tokenFor, waitFor } from './helpers.ts';
@@ -285,4 +285,33 @@ test('credential file helpers', (t) => {
   assert.equal(hubHttpBase('hub:7777'), 'http://hub:7777');
   assert.equal(hubNodeUrl('https://h.example'), 'wss://h.example/ws/node');
   assert.equal(hubNodeUrl('ws://hub:7777/ws/node'), 'ws://hub:7777/ws/node');
+});
+
+test('the log says who created each pairing code and whose code paired each device, never the code', async (t) => {
+  const dir = tempDir();
+  t.after(dir.cleanup);
+  const lines: { msg: string; fields: Record<string, unknown> }[] = [];
+  const logger: Logger = {
+    log: (_level, msg, fields) => void lines.push({ msg, fields: fields ?? {} }),
+    child: () => logger,
+  };
+  const hub = await makeHub(dir.path, { logger });
+  t.after(() => hub.close());
+  const owner = await pairDevice(hub, setupCode(hub), 'laptop');
+  const client = await TestClient.connect(hub.clientUrl, await tokenFor(hub, owner));
+  t.after(() => client.close());
+  const { code } = await client.call<{ code: string }>('pairing.create', { kind: 'node', name: 'work-mac' });
+  await pairWithHub({ hubUrl: hub.url, code, kind: 'node', name: 'work-mac', machineId: 'm_WORK' });
+
+  const paired = lines.filter((l) => l.msg === 'device paired').map((l) => l.fields);
+  assert.equal(paired[0]?.code, 'setup');
+  assert.equal(paired[1]?.code, owner.deviceId);
+  assert.equal(paired[1]?.codeByName, 'laptop');
+  assert.equal(paired[1]?.machineId, 'm_WORK');
+  const created = lines.find((l) => l.msg === 'pairing code created')?.fields;
+  assert.equal(created?.by, owner.deviceId);
+  assert.equal(created?.byName, 'laptop');
+  assert.equal(created?.kind, 'node');
+  const raw = code.replace(/-/g, '');
+  assert.ok(!JSON.stringify(lines).includes(raw) && !JSON.stringify(lines).includes(code), 'the code itself is never logged');
 });

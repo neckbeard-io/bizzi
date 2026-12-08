@@ -207,9 +207,16 @@ export async function startHub(opts: HubOptions): Promise<BizziHub> {
 
     const API: Record<string, (body: unknown, req: IncomingMessage) => unknown> = {
       '/api/pair': (body, req) => {
-        const { device, replaced, setup } = auth.pair(body, clientKey(req));
+        const { device, replaced, setup, createdBy } = auth.pair(body, clientKey(req));
         if (setup) rmSync(setupCodeFile, { force: true });
-        logger.log('info', 'device paired', { deviceId: device.id, kind: device.kind, name: device.name, owner: Boolean(device.owner) });
+        // Whose code it used, so a new device or machine can be traced back to the device that let it in.
+        const fields: Record<string, unknown> = { deviceId: device.id, kind: device.kind, name: device.name, owner: Boolean(device.owner), client: clientKey(req) };
+        if (device.machineId) fields.machineId = device.machineId;
+        fields.code = setup ? 'setup' : (createdBy ?? 'unknown');
+        const creator = createdBy && createdBy !== 'cli' ? store.getDevice(createdBy) : undefined;
+        if (creator) fields.codeByName = creator.name;
+        if (replaced.length) fields.replaced = replaced.map((d) => d.id);
+        logger.log('info', 'device paired', fields);
         for (const old of replaced) relay.revokeDevice(old.id);
         relay.emitDevice(device);
         const base = relay.publicUrl ?? requestBase(req);

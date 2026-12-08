@@ -137,6 +137,8 @@ export interface PairingCodeRow {
   kind: DeviceKind;
   name?: string;
   setup: boolean;
+  /** The device id that created it (`cli` for `bizzi hub code`); absent for setup codes. */
+  createdBy?: string;
   expiresAt?: number;
   usedAt?: string;
 }
@@ -313,6 +315,7 @@ export class HubStore {
     if (!r) return undefined;
     const c: PairingCodeRow = { hash: r.hash as string, kind: r.kind as DeviceKind, setup: Boolean(r.setup) };
     if (r.name) c.name = r.name as string;
+    if (r.created_by) c.createdBy = r.created_by as string;
     if (r.expires_at !== null && r.expires_at !== undefined) c.expiresAt = Number(r.expires_at);
     if (r.used_at) c.usedAt = r.used_at as string;
     return c;
