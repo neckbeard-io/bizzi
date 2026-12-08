@@ -8,6 +8,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 
 ### Fixed
 - The message box's effort chip always shows the effort level: "default effort" until a Claude session reports its level, which now happens at its first tool call instead of the end of its first reply.
+- **Disconnect** in the desktop app now opens the connect screen. Before, it went straight back to this computer, so you couldn't switch to a hub from there.
 
 ## v0.2.0 — 2026-12-05
 
