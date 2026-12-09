@@ -5,6 +5,7 @@ import type { BizziState, FetchLike, SocketFactory, StoreCache, StoreSnapshot, T
 import { connectionKey, desktopConnection, staleDesktopKeys, type ConnectionTarget } from '../lib/connection.ts';
 import { restorableHash } from '../lib/router.ts';
 import { createUiLogger } from '../lib/uiLog.ts';
+import { panesStore } from './panes.ts';
 import { keys, loadJson, loadString, remove, saveJson, saveString } from '../lib/storage.ts';
 
 export interface BizziContextValue {
@@ -97,6 +98,8 @@ export function BizziProvider(props: { target: ConnectionTarget; onDisconnect: (
       };
       saveRoute();
       window.addEventListener('hashchange', saveRoute);
+      // The desktop main area's panes, saved per connection like the route (none kept for a demo).
+      const stopPanes = panesStore.start(target.mock ? null : `bizzi.panes.${key}`);
       client.connect(target.url, auth).catch(() => {
         // Fatal errors (bad token, revoked device, protocol mismatch) surface through the connection state.
       });
@@ -122,6 +125,7 @@ export function BizziProvider(props: { target: ConnectionTarget; onDisconnect: (
         unsubCore?.();
         window.removeEventListener('online', wake);
         window.removeEventListener('hashchange', saveRoute);
+        stopPanes();
         document.removeEventListener('visibilitychange', onVisible);
         unsubMachine();
         store.dispose();

@@ -5,6 +5,7 @@ import { openAddWorkspace } from '../app/addWorkspace.ts';
 import { copyText, openDialog, showToast } from '../app/contextMenu.ts';
 import type { MenuItem } from '../app/contextMenu.ts';
 import { navigate } from '../app/hooks.ts';
+import { newPaneItems } from '../app/panes.ts';
 import { deleteSessionFlow, endSessionFlow, reopenSessionFlow } from '../app/sessionActions.ts';
 import { requestNewSession } from '../app/workspaceIntents.ts';
 import { removeWorkspaceFlow } from './workspaces/WorkspaceDialogs.tsx';
@@ -22,6 +23,7 @@ export function machineMenu(store: BizziStore, m: MachineInfo, opts: { collapsed
         navigate({ name: 'machine', machineId: m.id });
       },
     },
+    ...newPaneItems({ name: 'machine', machineId: m.id }),
     {
       label: 'Add workspace…',
       icon: 'plus',
@@ -61,6 +63,7 @@ export function workspaceMenu(store: BizziStore, ws: WorkspaceInfo, online: bool
   const git = ws.kind === 'git' || ws.kind === 'worktree';
   const items: MenuItem[] = [
     { label: 'Open', icon: 'folder', onSelect: () => navigate({ name: 'workspace', workspaceId: ws.id }) },
+    ...newPaneItems({ name: 'workspace', workspaceId: ws.id }),
     {
       label: 'New session…',
       icon: 'plus',
@@ -106,6 +109,7 @@ export function sessionMenu(store: BizziStore, s: SessionInfo, online: boolean):
   const unread = (s.doneSeq ?? s.lastSeq) > (s.seenThrough ?? 0);
   const items: MenuItem[] = [
     { label: 'Open', icon: s.mode === 'terminal' ? 'terminal' : 'chat', onSelect: () => navigate({ name: 'session', sessionId: s.id, tab: 'chat' }) },
+    ...newPaneItems({ name: 'session', sessionId: s.id, tab: 'chat' }),
     { label: 'Rename…', icon: 'edit', disabled: !online, ...offline, onSelect: () => openDialog({ kind: 'renameSession', sessionId: s.id }) },
   ];
   if (canFork && s.mode === 'structured') {

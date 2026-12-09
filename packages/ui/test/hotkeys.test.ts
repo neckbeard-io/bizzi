@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AgentListing } from '@bizzi/protocol';
 import { APP_MENU, menuCommands } from '../src/lib/appMenu.ts';
-import { HOTKEYS, MENU_COMMANDS, hotkeyLabel, isMacPlatform, isStopKey, matchHotkey, readHotkeyPrefs } from '../src/lib/hotkeys.ts';
+import { HOTKEYS, MENU_COMMANDS, PANE_COMMANDS, hotkeyLabel, isMacPlatform, isStopKey, matchHotkey, readHotkeyPrefs } from '../src/lib/hotkeys.ts';
 import type { KeyLike } from '../src/lib/hotkeys.ts';
 import { defaultAgent, profileSessionParams, resolveMode } from '../src/lib/newSession.ts';
 import { groupWorkspaces, readCollapsed } from '../src/lib/sidebarTree.ts';
@@ -30,12 +30,26 @@ test('hotkeys: ⌘ on macOS, Ctrl elsewhere, exactly that modifier', () => {
 
 test('hotkeys: switched off per device; Ctrl+letter in a terminal stays with the shell (not ⌘)', () => {
   const prefs = readHotkeyPrefs({ newSession: false, junk: 1 });
-  assert.deepEqual(prefs, { newWorkspace: true, newSession: false, closeSession: true, groupByState: true, findInSession: true, quickSwitch: true });
+  assert.deepEqual(prefs, { newWorkspace: true, newSession: false, closeSession: true, groupByState: true, findInSession: true, quickSwitch: true, closePane: true, focusPane: true });
   assert.equal(matchHotkey(key('t', { metaKey: true }), { mac: true, prefs }), null);
   assert.equal(matchHotkey(key('t', { ctrlKey: true }), { mac: false, prefs: on, inTerminal: true }), null);
   assert.equal(matchHotkey(key('w', { ctrlKey: true }), { mac: false, prefs: on, inTerminal: true }), null, 'Ctrl+W deletes a word in the shell');
   assert.equal(matchHotkey(key('t', { metaKey: true }), { mac: true, prefs: on, inTerminal: true }), 'newSession');
   assert.deepEqual(readHotkeyPrefs('nope'), on);
+});
+
+test('hotkeys: pane keys take ⌥ as well; arrows move between panes', () => {
+  assert.equal(matchHotkey(key('∑', { code: 'KeyW', metaKey: true, altKey: true }), { mac: true, prefs: on }), 'closePane', '⌥ changes the character on a Mac');
+  assert.equal(matchHotkey(key('w', { ctrlKey: true, altKey: true }), { mac: false, prefs: on }), 'closePane');
+  assert.equal(matchHotkey(key('w', { metaKey: true }), { mac: true, prefs: on }), 'closeSession', '⌘W still ends the session');
+  assert.equal(matchHotkey(key('ArrowLeft', { metaKey: true, altKey: true }), { mac: true, prefs: on }), 'focusPane');
+  assert.equal(matchHotkey(key('ArrowLeft', { metaKey: true }), { mac: true, prefs: on }), null, '⌘← moves the caret');
+  assert.equal(matchHotkey(key('ArrowUp', { ctrlKey: true, altKey: true }), { mac: false, prefs: on, inTerminal: true }), null);
+  assert.equal(matchHotkey(key('n', { metaKey: true, altKey: true }), { mac: true, prefs: on }), null);
+  const pane = HOTKEYS.find((h) => h.id === 'closePane')!;
+  assert.equal(hotkeyLabel(pane, true), '⌥⌘W');
+  assert.equal(hotkeyLabel(pane, false), 'Ctrl+Alt+W');
+  assert.equal(hotkeyLabel(HOTKEYS.find((h) => h.id === 'focusPane')!, true), '⌥⌘←→↑↓');
 });
 
 test('hotkeys: labels and platforms', () => {
@@ -106,7 +120,7 @@ test('hotkeys: a bare Esc stops the turn; with modifiers, held, mid-IME or alrea
 });
 
 test('desktop menu: every command the UI’s menu sends has a handler; routes are hash routes', () => {
-  for (const c of menuCommands(APP_MENU)) assert.ok(c in MENU_COMMANDS, `no handler for ${c}`);
+  for (const c of menuCommands(APP_MENU)) assert.ok(c in MENU_COMMANDS || c in PANE_COMMANDS, `no handler for ${c}`);
   for (const entries of Object.values(APP_MENU)) {
     for (const e of entries ?? []) {
       if ('type' in e) continue;

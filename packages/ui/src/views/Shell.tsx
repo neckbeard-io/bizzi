@@ -35,6 +35,7 @@ import { MachineView } from './MachineView.tsx';
 import { WorkspaceView } from './WorkspaceView.tsx';
 import { WorkspacesView } from './WorkspacesView.tsx';
 import { MachineTree } from './sidebar/MachineTree.tsx';
+import { PanesArea } from './Panes.tsx';
 import { StateList } from './sidebar/StateList.tsx';
 import { UsageBar } from './usage/Usage.tsx';
 import { QuickSwitchHost } from './QuickSwitch.tsx';
@@ -123,17 +124,7 @@ export function Shell(props: { onFatal: (message: string) => void }): ReactNode 
     );
   }
 
-  const main = (
-    <Suspense
-      fallback={
-        <div className="flex h-full items-center justify-center text-muted">
-          <Spinner />
-        </div>
-      }
-    >
-      <RouteView route={shown} />
-    </Suspense>
-  );
+  const main = renderRoute(shown);
 
   if (wide) {
     return (
@@ -143,7 +134,9 @@ export function Shell(props: { onFatal: (message: string) => void }): ReactNode 
           <main className="flex min-w-0 flex-1 flex-col">
             {inset ? null : <TitleBarStrip className="bg-panel" />}
             <ConnectionBanner />
-            <div className="min-h-0 flex-1">{main}</div>
+            <div className="min-h-0 flex-1">
+              <PanesArea focusedRoute={shown} redirect={(r) => desktopRedirect(r, true, target ?? firstMachine)} render={renderRoute} />
+            </div>
           </main>
         </div>
         <UsageBar />
@@ -166,6 +159,20 @@ export function Shell(props: { onFatal: (message: string) => void }): ReactNode 
       <QuickSwitchHost />
       <ToastHost />
     </div>
+  );
+}
+
+function renderRoute(route: Route): ReactNode {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex h-full items-center justify-center text-muted">
+          <Spinner />
+        </div>
+      }
+    >
+      <RouteView route={route} />
+    </Suspense>
   );
 }
 

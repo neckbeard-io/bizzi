@@ -5,7 +5,10 @@ import type { BizziStore } from '@bizzi/client';
 import type { SessionInfo } from '@bizzi/protocol';
 import { isBusy } from '../lib/format.ts';
 import { showToast } from './contextMenu.ts';
+import { routeHref } from '../lib/router.ts';
+import type { Route } from '../lib/router.ts';
 import { navigate } from './hooks.ts';
+import { panesStore } from './panes.ts';
 
 function sessionLabel(s: SessionInfo): string {
   return s.title ? `"${s.title}"` : 'this session';
@@ -15,11 +18,18 @@ function isOpenHere(s: SessionInfo): boolean {
   return window.location.hash.includes(s.id);
 }
 
+/**
+ * The pane showing session `s` (focused or not) shows `to` instead; when another pane already shows that,
+ * the session's pane closes and that one takes focus (app/panes.ts).
+ */
+function giveWay(s: SessionInfo, to: Route): void {
+  if (panesStore.replaceSession(s.id, routeHref(to))) return;
+  if (isOpenHere(s)) navigate(to, { replace: true });
+}
+
 /** Leave a session's page for the next live session in its workspace, else the workspace page. */
 function leave(store: BizziStore, s: SessionInfo, next: string | null): void {
-  if (!isOpenHere(s)) return;
-  if (next) navigate({ name: 'session', sessionId: next, tab: 'chat' }, { replace: true });
-  else navigate({ name: 'workspace', workspaceId: s.workspaceId }, { replace: true });
+  giveWay(s, next ? { name: 'session', sessionId: next, tab: 'chat' } : { name: 'workspace', workspaceId: s.workspaceId });
 }
 
 /**
@@ -71,6 +81,6 @@ export async function reopenSessionFlow(store: BizziStore, s: SessionInfo, opts:
 export async function deleteSessionFlow(store: BizziStore, s: SessionInfo): Promise<boolean> {
   if (!window.confirm(`Delete ${sessionLabel(s)}? The agent is stopped and the session and its history are removed. This cannot be undone.`)) return false;
   await store.deleteSession(s.id);
-  if (isOpenHere(s)) navigate({ name: 'workspace', workspaceId: s.workspaceId }, { replace: true });
+  giveWay(s, { name: 'workspace', workspaceId: s.workspaceId });
   return true;
 }

@@ -6,6 +6,7 @@ import { SearchAddon } from '@xterm/addon-search';
 import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import { useBizzi, useStore } from '../../app/context.tsx';
+import { usePane } from '../../app/panes.ts';
 import { themeStore, useThemeState } from '../../app/theme.ts';
 import { codeFontStack } from '../../lib/fonts.ts';
 import { searchDecorations, xtermTheme } from '../../lib/theme/terminal.ts';
@@ -57,6 +58,9 @@ export function TerminalView(props: { sessionId: string }): ReactNode {
   const searchRef = useRef<SearchAddon | null>(null);
   const find = useFindBarState(sessionId);
   const [found, setFound] = useState<{ index: number; count: number }>({ index: -1, count: 0 });
+  // A terminal opened in a pane beside the focused one doesn't take the keyboard (and with it, the focus).
+  const background = useRef(false);
+  background.current = usePane()?.focused === false;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -160,7 +164,7 @@ export function TerminalView(props: { sessionId: string }): ReactNode {
     }
     store.termResize(sessionId, term.cols, term.rows).catch(() => {});
     lastSize = `${term.cols}x${term.rows}`;
-    term.focus();
+    if (!background.current) term.focus();
 
     return () => {
       disposed = true;

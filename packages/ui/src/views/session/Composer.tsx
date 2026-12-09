@@ -3,6 +3,7 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import { selectMachineOnline } from '@bizzi/client';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { useAction, useFocusOnOpen, useIsWide } from '../../app/hooks.ts';
+import { usePane } from '../../app/panes.ts';
 import { CompletionMenu } from '../../components/CompletionMenu.tsx';
 import { ModelPicker, effortsFor, useAgentModels } from '../../components/ModelPicker.tsx';
 import { Button, ChipSelect, ErrorText, Spinner, cx } from '../../components/ui.tsx';
@@ -76,13 +77,17 @@ export function Composer(props: { sessionId: string }): ReactNode {
   const interrupt = useAction(() => store.interrupt(sessionId));
   const interruptRef = useRef(interrupt);
   interruptRef.current = interrupt;
+  // With several panes open, Esc is for the focused one's session only.
+  const pane = usePane();
+  const paneFocused = useRef(true);
+  paneFocused.current = pane?.focused ?? true;
 
   // Esc stops the turn, from the message box or anywhere in the session that isn't taking keys itself: another
   // text field, a terminal, or an open dialog, menu or list (their Esc closes them instead).
   useEffect(() => {
     if (!canInterrupt) return;
     const onKey = (e: globalThis.KeyboardEvent): void => {
-      if (!isStopKey(e)) return;
+      if (!isStopKey(e) || !paneFocused.current) return;
       const target = e.target instanceof Element ? e.target : null;
       if (target && target !== ref.current && target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""], .xterm')) return;
       if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return;
