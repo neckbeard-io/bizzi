@@ -234,5 +234,6 @@ expected; don't debug it as breakage.
   is debug-signed. With those two files in place, a local `./gradlew assembleRelease` signs the same
   way; without them Gradle uses the per-machine debug key. Don't lose or replace the key: a new one
   means every phone uninstalls and pairs again. `versionCode` is the commit count and `versionName`
-  the release version (`-PbizziVersionCode` / `-PbizziVersionName`). Phones don't update
-  themselves: install a newer APK over the old one.
+  the release version (`-PbizziVersionCode` / `-PbizziVersionName`). A new APK is still
+  installed by hand over the old one; the interface inside it updates from the hub
+  ([fleet-updates.md §6.4](fleet-updates.md#64-phones-android)).

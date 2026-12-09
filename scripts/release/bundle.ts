@@ -97,6 +97,7 @@ export interface BundleOptions {
   keepClaudeBinary?: boolean;
   shellApi?: number;
   image?: number;
+  nativeApi?: number;
   /** Installs the production deps for `platform` into `dir` (which holds the package files); default `npm ci`. */
   installDeps?: (dir: string, platform: PlatformKey) => void;
   log?: (msg: string) => void;
@@ -215,6 +216,7 @@ export async function buildBundle(o: BundleOptions): Promise<Bundle> {
     protocol: PROTOCOL_VERSION,
     shellApi: o.shellApi ?? levels.shellApi,
     image: o.image ?? levels.image,
+    nativeApi: o.nativeApi ?? levels.nativeApi,
     layers: {
       ui: uiRef,
       core: { src: srcRef, deps, lockHash, node: { version: nodeVersion, dists } },
@@ -293,8 +295,11 @@ function checkOptionalNatives(dir: string, platform: PlatformKey): void {
   if (expected > 0 && missing.length === expected) throw new Error(`bundle: no ${platform} native packages were installed (missing ${missing.join(', ')})`);
 }
 
-/** The shell API level (apps/desktop/src/shared/ipc.ts) and container image level (deploy/Dockerfile.node). */
-export function readLevels(repo: string): { shellApi: number; image: number } {
+/**
+ * The shell API level (apps/desktop/src/shared/ipc.ts), container image level (deploy/Dockerfile.node) and
+ * phone native API level (apps/mobile/src/bridge/bridge.ts).
+ */
+export function readLevels(repo: string): { shellApi: number; image: number; nativeApi: number } {
   const read = (rel: string, re: RegExp): number => {
     const p = join(repo, rel);
     const m = existsSync(p) ? re.exec(readFileSync(p, 'utf8')) : null;
@@ -303,6 +308,7 @@ export function readLevels(repo: string): { shellApi: number; image: number } {
   return {
     shellApi: read('apps/desktop/src/shared/ipc.ts', /\bSHELL_API\s*=\s*(\d+)/),
     image: read('deploy/Dockerfile.node', /\bBIZZI_IMAGE_LEVEL=(\d+)/),
+    nativeApi: read('apps/mobile/src/bridge/bridge.ts', /\bNATIVE_API\s*=\s*(\d+)/),
   };
 }
 

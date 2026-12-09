@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from 'react';
-import { selectKnowledgeSuggestionCount, selectMachineList, selectWaitingCount } from '@bizzi/client';
+import { hubHttpBase, selectKnowledgeSuggestionCount, selectMachineList, selectWaitingCount } from '@bizzi/client';
 import { openAddWorkspace } from '../app/addWorkspace.ts';
 import { ContextMenuHost, GlobalDialogs, ToastHost } from '../components/ContextMenu.tsx';
 import { useBizzi, useBizziContext } from '../app/context.tsx';
@@ -21,6 +21,9 @@ import { desktopRedirect, routeHref } from '../lib/router.ts';
 import type { Route } from '../lib/router.ts';
 import { SIDEBAR_MIN, keyWidth, manualMax, clampManual, sidebarWidth } from '../lib/sidebarWidth.ts';
 import { pillLabel, updateOffered, useUpdates } from '../lib/updates.ts';
+import { phoneUiLayers, startPhoneUpdates } from '../lib/phoneUpdates.ts';
+import { createUiLogger } from '../lib/uiLog.ts';
+import { loadString, saveString } from '../lib/storage.ts';
 import { AddWorkspaceDialog } from './AddWorkspaceDialog.tsx';
 import { Logo } from '../components/Logo.tsx';
 import { ThisComputerOnHub } from '../components/ThisComputerOnHub.tsx';
@@ -44,6 +47,31 @@ const PipelineView = lazy(() => import('./pipelines/PipelineView.tsx').then((m) 
 const SettingsView = lazy(() => import('./settings/SettingsView.tsx').then((m) => ({ default: m.SettingsView })));
 const OnePaneView = lazy(() => import('./onepane/OnePaneView.tsx').then((m) => ({ default: m.OnePaneView })));
 
+/** The Android app follows an update track on its hub and moves onto new ui builds (lib/phoneUpdates.ts). */
+function usePhoneUpdates(open: boolean): void {
+  const { client, store, target, hubToken } = useBizziContext();
+  const hub = useBizzi((s) => s.role === 'hub');
+  // Started once the connection first opens; a reconnect later is no "app start" and must not switch the ui.
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (open && hub) setReady(true);
+  }, [open, hub]);
+  useEffect(() => {
+    const ui = phoneUiLayers();
+    if (!ready || !ui || !target.hub || !hubToken) return;
+    return startPhoneUpdates({
+      ui,
+      listUpdates: () => store.listUpdates(),
+      hubBase: hubHttpBase(target.hub.hubUrl),
+      token: hubToken,
+      onTargetsChanged: (cb) => client.onEvent((ev) => ev.type === 'updates.changed' && cb()),
+      log: (level, message, fields) => createUiLogger({ component: 'phone-updates' }).log(level, message, fields),
+      storage: { load: loadString, save: saveString },
+      doc: document,
+    });
+  }, [ready, client, store, target, hubToken]);
+}
+
 export function Shell(props: { onFatal: (message: string) => void }): ReactNode {
   const { store } = useBizziContext();
   const conn = useBizzi((s) => s.connection);
@@ -55,6 +83,7 @@ export function Shell(props: { onFatal: (message: string) => void }): ReactNode 
 
   // Theme choice and custom themes come from the server (theming.md §5).
   useServerThemes(store, conn.state === 'open');
+  usePhoneUpdates(conn.state === 'open');
 
   useEffect(() => {
     if (conn.state === 'closed' && conn.lastError) onFatal(conn.lastError.message);

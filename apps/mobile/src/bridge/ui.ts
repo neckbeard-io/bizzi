@@ -11,6 +11,8 @@ export interface NativeUiRef {
 export interface NativeUiState {
   /** This app's native API level (same as `bizziNative.shellApi`). */
   shellApi: number;
+  /** The app's release version (the bundled ui's), e.g. `0.2.1-dev.7`. Absent from apps before this field. */
+  appVersion?: string | null;
   /** The ui the WebView is served from right now; null: the bundled one. */
   active: string | null;
   /** The ui the next launch serves; null: the bundled one. */

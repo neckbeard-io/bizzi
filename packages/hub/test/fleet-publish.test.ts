@@ -114,6 +114,7 @@ test('fleet: publish refuses bad signatures, unmerged commits, CI builds and mal
   assert.equal((await err({ ...signed, commit: 'abc' }))?.code, 'bad_request');
   assert.equal((await err({ ...signed, layers: { ...signed.layers, ui: { hash: 'md5:x', size: 1 } } }))?.code, 'bad_request');
   assert.equal((await err(null))?.code, 'bad_request');
+  assert.equal((await err({ ...signed, nativeApi: 'one' }))?.code, 'bad_request');
   // The good one goes through, and a different build under the same version is a conflict.
   await owner.call('updates.publish', { manifest: signed });
   const clash = makeBuild('0.3.0-fast.ddddddd', { commit: COMMIT });

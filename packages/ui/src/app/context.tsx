@@ -15,6 +15,8 @@ export interface BizziContextValue {
   deviceId: string | null;
   /** Leave this connection (back to the connect screen). */
   disconnect: () => void;
+  /** Hub connections: a bearer token for the hub's HTTP routes (e.g. update blobs). */
+  hubToken?: () => Promise<string | undefined>;
 }
 
 const Ctx = createContext<BizziContextValue | null>(null);
@@ -125,7 +127,8 @@ export function BizziProvider(props: { target: ConnectionTarget; onDisconnect: (
         store.dispose();
         client.close();
       };
-      setValue({ client, store, target, deviceId, disconnect: onDisconnect });
+      const provider = typeof auth === 'object' ? auth : undefined;
+      setValue({ client, store, target, deviceId, disconnect: onDisconnect, ...(provider ? { hubToken: () => provider.getToken() } : {}) });
     })();
     return () => {
       disposed = true;
