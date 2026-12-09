@@ -5,7 +5,7 @@
 // not installs, and they depend on where bizzi happened to be started (see isProjectBinDir).
 
 import { accessSync, constants, readdirSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { agentSearchDirs } from '@bizzi/protocol';
 import { execCapture } from './exec.ts';
@@ -145,6 +145,72 @@ export function findBinaries(names: string[], dirs: string[]): string[] {
     }
   }
   return out;
+}
+
+// ---- the login shell's PATH
+
+/**
+ * How bizzi was started decides the PATH it inherits: from a terminal it gets the shell's PATH, from
+ * the Dock, Finder, login items or launchd only `/usr/bin:/bin:/usr/sbin:/sbin`, because no shell
+ * ran. Asking the user's login shell for its PATH at startup gives every agent session and terminal
+ * the same PATH either way.
+ */
+export interface LoginShellPathOptions {
+  env?: NodeJS.ProcessEnv;
+  /** Default: env.SHELL, then the account's shell (os.userInfo). */
+  shell?: string;
+  /** Default 5000. A shell that hangs (a prompt in its startup files) is given up on. */
+  timeoutMs?: number;
+  exec?: typeof execCapture;
+}
+
+export interface LoginShellPath {
+  shell?: string;
+  /** The shell's PATH entries, in order. Undefined when the shell couldn't be asked. */
+  dirs?: string[];
+  /** Why `dirs` is missing. */
+  error?: string;
+  durationMs: number;
+}
+
+const PATH_MARKER = '__BIZZI_LOGIN_PATH__';
+
+/**
+ * Runs `$SHELL -ilc` (interactive, so zsh's .zshrc counts too, where most PATH edits live) and reads
+ * PATH from it. Never rejects. stdin is /dev/null and the shell gets no terminal, so startup files
+ * that wait for input end or time out instead of hanging bizzi.
+ */
+export async function loginShellPath(opts: LoginShellPathOptions = {}): Promise<LoginShellPath> {
+  const env = opts.env ?? process.env;
+  const shell = opts.shell ?? (env.SHELL || accountShell());
+  if (!shell) return { error: 'no login shell ($SHELL is unset)', durationMs: 0 };
+  // Markers around the value: startup files may print banners or warnings of their own.
+  const script = `echo ${PATH_MARKER}; printenv PATH; echo ${PATH_MARKER}`;
+  const r = await (opts.exec ?? execCapture)(shell, ['-ilc', script], { env, timeoutMs: opts.timeoutMs ?? 5000 });
+  const base = { shell, durationMs: r.durationMs };
+  if (r.error) return { ...base, error: r.error };
+  if (r.timedOut) return { ...base, error: `timed out after ${opts.timeoutMs ?? 5000} ms` };
+  const parts = r.stdout.split(PATH_MARKER);
+  const value = parts.length >= 3 ? parts[parts.length - 2]!.trim() : '';
+  if (!value) return { ...base, error: `no PATH in its output (exit ${r.code ?? r.signal})` };
+  return { ...base, dirs: value.split(delimiter).filter(Boolean) };
+}
+
+function accountShell(): string | undefined {
+  try {
+    return userInfo().shell ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The PATH a node runs its agents with: the login shell's entries first (its order, so Homebrew
+ * stays ahead of /usr/bin as in a terminal), then inherited ones it lacks (a container's own PATH, a
+ * dir added just for this launch), then bizzi's well-known extras (deduplicated).
+ */
+export function mergeLoginPath(login: readonly string[], inherited: readonly string[], extras: readonly string[]): string[] {
+  return dedupe([...login, ...inherited, ...extras].filter(Boolean));
 }
 
 function dedupe(items: string[]): string[] {

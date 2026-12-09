@@ -330,6 +330,8 @@ From any client: pick a machine → see each ADE's status → install / update /
 
 **Status probe** (on node start, then periodically): binary found? version? latest available? logged in (and as which account)? on PATH for non-interactive shells (launchd/systemd environments differ from your login shell)?
 
+**PATH:** a node started from the Dock, Finder, a login item, launchd or systemd inherits only the system's minimal PATH; one started from a terminal inherits that shell's. So that agents and terminals see the same PATH either way, `bizzi serve` asks the user's login shell for its PATH at startup (`$SHELL -ilc`, 5 s timeout) and runs with its entries first, then any inherited ones it lacks, then the well-known per-user dirs (`~/.local/bin`, Homebrew, the npm global prefix, bizzi's tool dirs). It skips this in containers, whose image sets the PATH, and on Windows; `BIZZI_LOGIN_SHELL_PATH=0` turns it off. The PATH is read once, so after editing your shell's startup files, restart bizzi.
+
 **Install recipes:** declarative, versioned in bizzi, per ADE × OS, preferring per-user installs with no sudo:
 
 | ADE | macOS | Linux | Notes |
