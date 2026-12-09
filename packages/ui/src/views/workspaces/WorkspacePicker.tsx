@@ -251,7 +251,7 @@ export function WorkspacePicker(props: { machineId: string | null; initialPath?:
         aria-label={title}
         onKeyDown={onPanelKey}
         className="flex h-full w-full flex-col border-border bg-panel shadow-xl outline-none sm:h-[min(44rem,92vh)] sm:max-w-2xl sm:rounded-xl sm:border"
-        style={wide ? undefined : { paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
+        style={wide ? undefined : { paddingTop: 'var(--safe-area-inset-top, env(safe-area-inset-top, 0px))', paddingBottom: 'var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))' }}
       >
         <div className="flex items-center gap-2 border-b border-border px-4 py-3">
           <Icon name="folder" size={18} className="text-muted" />
