@@ -12,7 +12,7 @@ import { Icon } from '../../components/icons.tsx';
 import { MachineChip, WorkspaceTile, stripeStyle } from '../../components/labels.tsx';
 import { PageHeader } from '../../components/layout.tsx';
 import { Button, Empty, ErrorText, IconButton, Spinner, StatusBadge, Tabs, cx } from '../../components/ui.tsx';
-import { STATUS_LABEL, machinePresence } from '../../lib/format.ts';
+import { STATUS_LABEL, errorInfo, machinePresence } from '../../lib/format.ts';
 import { statusSourceLabel } from '../../lib/states.ts';
 import type { SessionTab } from '../../lib/router.ts';
 import { Composer } from './Composer.tsx';
@@ -30,6 +30,39 @@ const FilesPanel = lazy(() => import('./FilesPanel.tsx').then((m) => ({ default:
 const GitPanel = lazy(() => import('./GitPanel.tsx').then((m) => ({ default: m.GitPanel })));
 
 type SideTab = Exclude<SessionTab, 'chat'>;
+
+/** How long to wait before opening a session again after its machine came back. */
+const REOPEN_DELAY_MS = 1500;
+
+/**
+ * Opens (subscribes to) the session and returns the error if opening failed. An open that failed because
+ * the machine was unreachable (a restart, a dropped hub link) is tried again once the machine is back
+ * online, so the session keeps updating and the error doesn't outlive the outage.
+ */
+function useOpenSession(sessionId: string, online: boolean): unknown {
+  const store = useStore();
+  const [failure, setFailure] = useState<{ sessionId: string; error: unknown } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    store.openSession(sessionId).then(
+      () => setFailure((f) => (f?.sessionId === sessionId ? null : f)),
+      // Recorded even after the effect re-ran: a failed open leaves the session closed, so it must be retried.
+      (error: unknown) => setFailure({ sessionId, error }),
+    );
+  }, [store, sessionId, attempt]);
+
+  const error = failure?.sessionId === sessionId ? failure.error : null;
+  const offline = error !== null && errorInfo(error).offline;
+
+  useEffect(() => {
+    if (!offline || !online) return;
+    const t = setTimeout(() => setAttempt((n) => n + 1), REOPEN_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [offline, online, failure]);
+
+  return error;
+}
 
 const Loading = (): ReactNode => (
   <div className="flex h-full items-center justify-center text-muted">
@@ -57,7 +90,7 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
   const fileCount = useBizzi((s) => Object.keys(s.timelines[sessionId]?.files ?? {}).length);
   const split = useMediaQuery('(min-width: 1100px)');
   const condensed = useCondensed();
-  const [openError, setOpenError] = useState<unknown>(null);
+  const openError = useOpenSession(sessionId, online);
   const [showControls, setShowControls] = useState(false);
   const [showForkTo, setShowForkTo] = useState(false);
   const isHub = useIsHub();
@@ -74,11 +107,6 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
     await store.deleteSession(sessionId);
     navigate(workspaceId ? { name: 'workspace', workspaceId } : { name: 'workspaces' }, { replace: true });
   });
-
-  useEffect(() => {
-    setOpenError(null);
-    store.openSession(sessionId).catch((e: unknown) => setOpenError(e));
-  }, [store, sessionId]);
 
   // Viewing a session marks it seen through what has arrived (spec §4 seen_through), so "done, not yet
   // seen" clears here and on every other device. Only while the page is visible; never backwards.
@@ -234,7 +262,8 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
           <Icon name="key" size={14} /> This is a login session. Open the login helper for links and codes.
         </a>
       ) : null}
-      <ErrorText error={openError ?? fork.error ?? remove.error} />
+      {/* While the machine is offline its bar above already says so. */}
+      <ErrorText error={(online || !errorInfo(openError).offline ? openError : null) ?? fork.error ?? remove.error} />
       {split ? (
         <div className="flex min-h-0 flex-1">
           <section className="min-w-0 flex-1">{main}</section>
