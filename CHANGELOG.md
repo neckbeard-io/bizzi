@@ -16,6 +16,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - The hub's log now records who asked for each pairing code (device, kind and name, never the code) and, for every newly paired device or machine, whose code it used and where it connected from. So you can trace any machine on your hub back to the device that let it in.
 
 ### Fixed
+- On phones, the top of every page no longer sits under the status bar, so the page title and its buttons (such as **Add workspace**) can be tapped again.
 - The message box's effort chip always shows the effort level: "default effort" until a Claude session reports its level, which now happens at its first tool call instead of the end of its first reply.
 - **Disconnect** in the desktop app now opens the connect screen. Before, it went straight back to this computer, so you couldn't switch to a hub from there.
 - After bizzi restarts, an agent no longer stops to wait for you because a tool call the restart cut off looked like you had declined it. It's told the restart caused it and runs the call again.
