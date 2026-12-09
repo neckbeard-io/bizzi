@@ -55,6 +55,11 @@ export interface UpdateManifest {
   shellApi: number;
   /** The container image level the core needs at least (§6.3). */
   image: number;
+  /**
+   * The phone app's native API level the ui needs at least (`NATIVE_API` in apps/mobile, §6.4). Absent on
+   * builds from before phones took ui layers: their ui has no phone updater, so phones never switch to it.
+   */
+  nativeApi?: number;
   layers: {
     ui: BlobRef;
     core: {

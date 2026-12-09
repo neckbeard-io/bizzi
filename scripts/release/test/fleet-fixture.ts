@@ -47,6 +47,7 @@ export function makeFixture(o: { git?: boolean } = {}): Fixture {
   write(repo, 'apps/desktop/package.json', JSON.stringify({ name: '@bizzi/desktop' }));
   write(repo, 'apps/desktop/src/shared/ipc.ts', 'export const SHELL_API = 3;\n');
   write(repo, 'deploy/Dockerfile.node', 'FROM node\nENV BIZZI_IMAGE_LEVEL=2\n');
+  write(repo, 'apps/mobile/src/bridge/bridge.ts', 'export const NATIVE_API = 4;\n');
   if (o.git) {
     write(repo, '.gitignore', 'dist/\nnode_modules/\n');
     const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, stdio: 'ignore' });

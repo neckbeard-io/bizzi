@@ -81,6 +81,7 @@ export function validateManifest(v: unknown): UpdateManifest {
   str(m.protocol, 'protocol');
   int(m.shellApi, 'shellApi');
   int(m.image, 'image');
+  if (m.nativeApi !== undefined) int(m.nativeApi, 'nativeApi');
   const layers = obj(m.layers, 'layers');
   blobRef(layers.ui, 'layers.ui');
   const core = obj(layers.core, 'layers.core');

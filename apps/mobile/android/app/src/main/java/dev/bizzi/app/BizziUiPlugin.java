@@ -85,6 +85,15 @@ public class BizziUiPlugin extends Plugin {
         }
     }
 
+    /** The APK's versionName (the release version, e.g. 0.2.1-dev.7; local builds 0.0.0-local), or null. */
+    static String versionName(Context ctx) {
+        try {
+            return ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** MainActivity, before the Bridge starts: which ui this launch serves. Any error means the bundled one. */
     public static void prepareLaunch(Activity activity) {
         String path = "";
@@ -334,6 +343,7 @@ public class BizziUiPlugin extends Plugin {
     private JSObject stateJson(UiLayerStore.State s) {
         JSObject o = new JSObject();
         o.put("shellApi", NATIVE_API);
+        o.put("appVersion", orNull(versionName(getContext())));
         o.put("active", orNull(serving));
         o.put("current", orNull(refJson(s.current)));
         o.put("previous", orNull(refJson(s.previous)));

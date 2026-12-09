@@ -13,7 +13,7 @@ Today every install updates on its own, from GitHub, on its own schedule:
 | desktop (macOS, Linux, Windows) | self-updater polls GitHub releases; `npm run install:local` on the one Mac that has the checkout |
 | host (`install.sh --node`) | re-run `install.sh` by hand |
 | container node, hub | edit `BIZZI_TAG`, `docker compose pull && up -d` by hand |
-| phone (Android) | download the APK by hand |
+| phone (Android) | download the APK by hand (the ui now follows the hub, §6.4) |
 | browser | follows the hub it's served from |
 
 So development is tied to one machine (the only one `install:local` serves), a change reaches the
@@ -573,6 +573,28 @@ fallbacks below.
   `Bridge.Builder.create()` replaces the listener list after plugins load.
 - **Not verified on a device**: the renderer-death path (the app process goes down with it, and the next
   launch falls back), and a real APK update over an active layer.
+
+**Built (2026-12-09): the phone follows an update track** (`packages/ui/src/lib/phoneUpdates.ts`, started in
+`views/Shell.tsx`, Settings › Updates in `views/settings/PhoneUpdateSettings.tsx`; tests
+`packages/ui/test/phoneUpdates.test.ts`). The phone isn't a machine on the fleet: the ui itself is the update
+client, in the Android app only (`window.bizziNative.ui`), on a hub connection.
+
+- **Track**: Stable, Dev, or Dev, fast once the hub has a fast build; kept on the phone (localStorage
+  `bizzi.phoneUpdates.track`). Default: Dev when the APK is a dev release (`appVersion`, the APK's versionName
+  in `ui.state()`), else Stable.
+- **Checks**: when the connection first opens, when the app comes back to the foreground, every 10 minutes
+  while it is visible, on `updates.changed`, and from Settings. Each reads `updates.list`, takes the track's
+  target build and its `layers.ui`, and stages it from `GET /api/updates/blob/<hex>` with the device's hub
+  token (the native side checks the hash).
+- **Which builds**: only those whose manifest carries `nativeApi` (the phone's `NATIVE_API`, stamped by
+  `bundle.ts` from `apps/mobile/src/bridge/bridge.ts`); older builds' uis have no updater, so a phone
+  switched to one could never move on. Never a downgrade below what runs (the bundled ui's `appVersion`, or
+  the active layer's build). A build whose `nativeApi` is above the app's says it needs a newer app; one
+  whose ui already failed here (`lastFailure`) isn't retried.
+- **When it switches**: a ui staged within 30 s of a start, resume or manual check is activated at once
+  (the page has only just appeared). One staged while the app is in use waits for the next resume, or
+  **Reload now** in Settings, so the page doesn't reload under the user's fingers.
+- **Not yet**: the APK through the hub, phones on the Fleet page, iOS.
 
 ### 6.5 Browsers
 

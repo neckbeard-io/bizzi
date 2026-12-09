@@ -73,6 +73,7 @@ test('bundle: manifest shape, blobs named by hash, levels read from the repo', a
     assert.equal(m.protocol, 'bizzi/1');
     assert.equal(m.shellApi, 3);
     assert.equal(m.image, 2);
+    assert.equal(m.nativeApi, 4);
     assert.equal(m.signature, undefined);
     assert.equal(m.layers.shell, undefined);
     assert.equal(m.layers.core.lockHash, sha(readFileSync(join(fx.repo, 'package-lock.json'))));
@@ -173,7 +174,7 @@ test('bundle: tracked sources only in a git checkout; readLevels defaults to 0',
     assert.ok(!coreSourceFiles(fx.repo, { tracked: true }).includes('packages/core/src/untracked.ts'));
     const b = await buildBundle(fx.opts({ platforms: ['linux-x64'], node: false }));
     assert.ok(!list(join(b.dir, 'blobs', blobHex(b.manifest.layers.core.src.hash))).includes('packages/core/src/untracked.ts'));
-    assert.deepEqual(readLevels(fx.root), { shellApi: 0, image: 0 });
+    assert.deepEqual(readLevels(fx.root), { shellApi: 0, image: 0, nativeApi: 0 });
   } finally {
     rmSync(fx.root, { recursive: true, force: true });
   }

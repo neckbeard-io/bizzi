@@ -12,6 +12,8 @@ import { HotkeysSettings } from './HotkeysSettings.tsx';
 import { NotificationSettings } from './NotificationSettings.tsx';
 import { PermissionsSettings } from './PermissionsSettings.tsx';
 import { UpdateSettings } from './UpdateSettings.tsx';
+import { PhoneUpdateSettings } from './PhoneUpdateSettings.tsx';
+import { phoneUiLayers } from '../../lib/phoneUpdates.ts';
 import { updateBridge } from '../../lib/updates.ts';
 
 /**
@@ -28,15 +30,17 @@ export function SettingsView(props: { section: SettingsSection }): ReactNode {
     { value: 'permissions', label: 'Permissions' },
   ];
   if (hub) items.push({ value: 'devices', label: 'Devices & machines' }, { value: 'fleet', label: 'Fleet' });
-  // The desktop app updates itself; browsers and phones get new UI from the server they talk to.
-  const updates = updateBridge() !== undefined;
+  // The desktop app updates itself and the Android app takes ui builds from its hub; browsers get new UI
+  // from the server they talk to.
+  const phone = updateBridge() === undefined && phoneUiLayers() !== null;
+  const updates = updateBridge() !== undefined || phone;
   if (updates) items.push({ value: 'updates', label: 'Updates' });
   items.push({ value: 'connection', label: 'Connection' });
   const section = ((props.section === 'devices' || props.section === 'fleet') && !hub) || (props.section === 'updates' && !updates) ? 'general' : props.section;
   return (
     <Page header={<PageHeader title="Settings" subtitle="For the whole app; machine settings are on each machine's page" />}>
       <Tabs<SettingsSection> className="mb-4" value={section} onChange={(s) => navigate({ name: 'settings', section: s }, { replace: true })} items={items} />
-      {section === 'general' ? <AppearanceSettings /> : section === 'hotkeys' ? <HotkeysSettings /> : section === 'knowledge' ? <KnowledgeSettings /> : section === 'permissions' ? <PermissionsSettings /> : section === 'updates' ? <UpdateSettings /> : section === 'fleet' ? <FleetSettings /> : section === 'devices' ? (
+      {section === 'general' ? <AppearanceSettings /> : section === 'hotkeys' ? <HotkeysSettings /> : section === 'knowledge' ? <KnowledgeSettings /> : section === 'permissions' ? <PermissionsSettings /> : section === 'updates' ? (phone ? <PhoneUpdateSettings /> : <UpdateSettings />) : section === 'fleet' ? <FleetSettings /> : section === 'devices' ? (
         <>
           <NotificationSettings />
           <DevicesSettings />
