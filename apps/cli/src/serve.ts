@@ -2,12 +2,13 @@
 
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { createJsonLogger, createNode, DesktopUiLayers, detectInstall, holdUpdaterEnv, installerFor, isLogLevel, platformPermissionsBackend, platformPowerBackend, requestImageUpdate, startServer, type BizziServer, type NodeExtension } from '@bizzi/core';
+import { createJsonLogger, createNode, DesktopUiLayers, detectContainer, detectInstall, holdUpdaterEnv, installerFor, isLogLevel, platformPermissionsBackend, platformPowerBackend, requestImageUpdate, startServer, type BizziServer, type NodeExtension } from '@bizzi/core';
 import { UpdateClient } from '@bizzi/hub';
 import { BizziError, cleanNpmScriptEnv, type AgentAdapter, type Logger, type MachineBuild, type ServeReady } from '@bizzi/protocol';
 import { createContainersExtension } from '@bizzi/containers';
+import { extraPathDirs, loginShellPath, mergeLoginPath, type LoginShellPathOptions } from '@bizzi/provision';
 import { createRoutingExtension, routerOptionsFromEnv, type RouterOptions } from '@bizzi/routing';
 import { loadAdapters } from './adapters.ts';
 import { CORE_ROOT, nodeBuild } from './build.ts';
@@ -93,6 +94,7 @@ export async function serve(argv: string[], version: string): Promise<void> {
   if (!isLogLevel(level)) throw new UsageError(`invalid log level: ${level}`);
   const logger = createJsonLogger({ level });
   dropNpmScriptEnv(logger);
+  await adoptLoginShellPath(logger);
   // bizzi-updater (containers, docs/fleet-updates.md §6.3): keep its token away from agents and terminals.
   if (holdUpdaterEnv()) logger.log('info', 'bizzi-updater configured for image updates');
   const port = parsePort(values.port);
@@ -297,6 +299,37 @@ export function readReady(path: string): ServeReady | undefined {
  * point npm at bizzi's checkout, and PATH starts with its `node_modules/.bin`. Take it out of this
  * process's environment before anything is spawned; what the user set stays.
  */
+/**
+ * Give agents and terminals the PATH of the user's login shell, however bizzi was started. Opened
+ * from the Dock, Finder or a login item (or run by launchd/systemd), the node inherits only the
+ * system's minimal PATH; from a terminal, that shell's. Asking the login shell makes both the same.
+ * Not in containers (the image's PATH is the one meant) or on Windows; `BIZZI_LOGIN_SHELL_PATH=0`
+ * turns it off. Inherited entries the shell doesn't have are kept after its own.
+ */
+export async function adoptLoginShellPath(
+  logger: Logger,
+  env: NodeJS.ProcessEnv = process.env,
+  opts: { platform?: string; container?: boolean; query?: LoginShellPathOptions } = {},
+): Promise<void> {
+  const platform = opts.platform ?? process.platform;
+  if (platform === 'win32' || env.BIZZI_LOGIN_SHELL_PATH === '0') return;
+  if (opts.container ?? detectContainer(platform, env)) return;
+  const inherited = (env.PATH ?? '').split(delimiter).filter(Boolean);
+  const login = await loginShellPath({ env, ...opts.query });
+  const merged = mergeLoginPath(login.dirs ?? [], inherited, extraPathDirs({ env }));
+  const added = merged.filter((d) => !inherited.includes(d));
+  env.PATH = merged.join(delimiter);
+  if (login.dirs) {
+    logger.log('info', "using the login shell's PATH", { shell: login.shell, entries: merged.length, added: added.length, ms: login.durationMs });
+  } else {
+    logger.log('warn', "couldn't read the login shell's PATH; agents get the inherited PATH plus well-known dirs", {
+      shell: login.shell,
+      error: login.error,
+      added,
+    });
+  }
+}
+
 export function dropNpmScriptEnv(logger: Logger, env: NodeJS.ProcessEnv = process.env): void {
   const { env: clean, removed, removedPath } = cleanNpmScriptEnv(env);
   if (!removed.length && !removedPath.length) return;

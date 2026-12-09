@@ -22,6 +22,7 @@
     "@bizzi/knowledge": "*",
     "@bizzi/orchestration": "*",
     "@bizzi/protocol": "*",
+    "@bizzi/provision": "*",
     "@bizzi/pty": "*",
     "@bizzi/routing": "*",
     "@bizzi/services": "*",

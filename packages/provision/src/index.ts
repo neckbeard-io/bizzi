@@ -11,8 +11,12 @@ export {
   extraPathDirs,
   findBinary,
   homeDir,
+  loginShellPath,
+  mergeLoginPath,
   resolveNpmPrefix,
   toolsDir,
+  type LoginShellPath,
+  type LoginShellPathOptions,
   type PathContext,
 } from './path.ts';
 export { evaluateAuthCommand, guessMethod, probe, probeAll, probeTool, type ProbeOptions, type ToolProbe } from './probe.ts';
