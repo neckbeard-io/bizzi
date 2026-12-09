@@ -5,6 +5,7 @@ import type { SessionStatus } from '@bizzi/protocol';
 import { condensedStore, useCondensed } from '../../app/condensed.ts';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { navigate, useAction, useMediaQuery } from '../../app/hooks.ts';
+import { usePaneAtLeast } from '../../app/panes.ts';
 import { menuButtonHandler } from '../../app/contextMenu.ts';
 import { reopenSessionFlow } from '../../app/sessionActions.ts';
 import { useIsHub, useMachine, useMachineOnline, useShowMachine } from '../../app/machine.ts';
@@ -88,7 +89,8 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
   const workspace = useBizzi((s) => (session ? (s.workspaces?.[session.workspaceId] ?? null) : null));
   const planCount = useBizzi((s) => s.timelines[sessionId]?.plan?.filter((p) => p.status !== 'completed').length ?? 0);
   const fileCount = useBizzi((s) => Object.keys(s.timelines[sessionId]?.files ?? {}).length);
-  const split = useMediaQuery('(min-width: 1100px)');
+  // The side panel beside the chat: by the pane's width when panes are open, else the window's.
+  const split = usePaneAtLeast(840, useMediaQuery('(min-width: 1100px)'));
   const condensed = useCondensed();
   const openError = useOpenSession(sessionId, online);
   const [showControls, setShowControls] = useState(false);

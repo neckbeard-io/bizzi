@@ -7,7 +7,7 @@ import { selectMachineOnline, selectTargetMachineId } from '@bizzi/client';
 import type { BizziStore } from '@bizzi/client';
 import { preferredProfile } from '@bizzi/protocol';
 import { APP_MENU } from '../lib/appMenu.ts';
-import { MENU_COMMANDS, isMacPlatform, matchHotkey, readHotkeyPrefs } from '../lib/hotkeys.ts';
+import { MENU_COMMANDS, PANE_ARROWS, PANE_COMMANDS, isMacPlatform, matchHotkey, readHotkeyPrefs } from '../lib/hotkeys.ts';
 import type { HotkeyId, HotkeyPrefs } from '../lib/hotkeys.ts';
 import { defaultAgent, profileSessionParams } from '../lib/newSession.ts';
 import type { Route } from '../lib/router.ts';
@@ -16,6 +16,7 @@ import { openAddWorkspace } from './addWorkspace.ts';
 import { showToast } from './contextMenu.ts';
 import { navigate } from './hooks.ts';
 import { quickSwitchStore, requestFind } from './find.ts';
+import { panesStore } from './panes.ts';
 import { closeSessionFlow } from './sessionActions.ts';
 import { sidebarGroupStore } from './sidebar.ts';
 
@@ -163,8 +164,12 @@ export function findHere(route: Route): void {
   if (!requestFind({ sessionId: route.sessionId }) && route.tab !== 'chat') navigate({ name: 'session', sessionId: route.sessionId, tab: 'chat' }, { replace: true });
 }
 
-function run(id: HotkeyId, store: BizziStore, route: Route): void {
-  if (id === 'newWorkspace') newWorkspaceHere(store, route);
+function run(id: HotkeyId, store: BizziStore, route: Route, arrow?: string): void {
+  if (id === 'closePane') panesStore.close();
+  else if (id === 'focusPane') {
+    const dir = arrow ? PANE_ARROWS[arrow] : undefined;
+    if (dir) panesStore.focusToward(dir);
+  } else if (id === 'newWorkspace') newWorkspaceHere(store, route);
   else if (id === 'newSession') newSessionHere(store, route);
   else if (id === 'groupByState') sidebarGroupStore.toggle();
   else if (id === 'findInSession') findHere(route);
@@ -190,14 +195,19 @@ export function useGlobalHotkeys(store: BizziStore, route: Route): void {
       if (id === 'closeSession' && routeRef.current.name !== 'session' && !inDesktop()) return;
       // ⌘F off a session page: the browser's own find, where there is one.
       if (id === 'findInSession' && routeRef.current.name !== 'session') return;
+      // One pane: the pane keys have nothing to do, so the key goes on to the page.
+      if ((id === 'closePane' || id === 'focusPane') && panesStore.count() <= 1) return;
       // A dialog is open: leave it alone rather than stack another one on top.
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       e.preventDefault();
       e.stopPropagation();
-      run(id, store, routeRef.current);
+      run(id, store, routeRef.current, e.key);
     };
     const onCommand = (e: Event): void => {
-      const id = MENU_COMMANDS[String((e as CustomEvent<unknown>).detail)];
+      const cmd = String((e as CustomEvent<unknown>).detail);
+      const dir = PANE_COMMANDS[cmd];
+      if (dir) panesStore.focusToward(dir);
+      const id = MENU_COMMANDS[cmd];
       if (id) run(id, store, routeRef.current);
     };
     window.addEventListener('keydown', onKey, { capture: true });

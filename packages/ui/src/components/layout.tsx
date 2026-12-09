@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { useIsWide } from '../app/hooks.ts';
+import { panesStore, usePane } from '../app/panes.ts';
+import { hotkeyLabel, isMacPlatform } from '../lib/hotkeys.ts';
 import { IconButton, cx } from './ui.tsx';
 
 /**
@@ -37,7 +39,9 @@ export function PageHeader(props: { title: ReactNode; subtitle?: ReactNode; back
   // macOS: the main column's top row, so it drags the window; without the sidebar (narrow window) the
   // traffic lights sit at its left end too.
   const inset = useInsetTitleBar();
-  const top = inset !== null;
+  // A pane below another isn't in the title bar row.
+  const pane = usePane();
+  const top = inset !== null && (pane?.top ?? true);
   const style = top && !wide && inset.leading ? { paddingLeft: inset.leading, ...props.style } : props.style;
   return (
     <header className={cx('flex min-h-14 shrink-0 items-center gap-2 border-b border-border bg-panel px-3 py-2 md:px-5', top && 'app-drag', props.className)} style={style}>
@@ -47,7 +51,19 @@ export function PageHeader(props: { title: ReactNode; subtitle?: ReactNode; back
         {props.subtitle ? <div className="truncate text-xs text-muted">{props.subtitle}</div> : null}
       </div>
       {props.actions ? <div className="flex shrink-0 items-center gap-1.5">{props.actions}</div> : null}
+      {pane && pane.count > 1 ? <ClosePaneButton id={pane.id} /> : null}
     </header>
+  );
+}
+
+/** Closes the pane, not what it shows: a session in it keeps running (spec §11.1 Panes). */
+function ClosePaneButton(props: { id: string }): ReactNode {
+  const key = hotkeyLabel({ key: 'w', alt: true }, isMacPlatform(window.bizzi?.platform ?? navigator.platform));
+  // Set apart from the page's own actions (a session's red delete sits right before it).
+  return (
+    <div className="-mr-1 flex shrink-0 items-center border-l border-border pl-1.5">
+      <IconButton icon="x" label={`Close pane (${key}); what it shows keeps running`} onClick={() => panesStore.close(props.id)} />
+    </div>
   );
 }
 

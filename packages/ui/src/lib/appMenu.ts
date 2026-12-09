@@ -40,6 +40,8 @@ export const APP_MENU: DesktopMenu = {
     { type: 'separator' },
     // Ends the open session (reopenable from the sidebar's Ended group); elsewhere it closes the window.
     { label: 'Close Session', command: 'close-session', accelerator: 'CmdOrCtrl+W', registerAccelerator: false },
+    // Closes the focused pane only; what it shows keeps running.
+    { label: 'Close Pane', command: 'close-pane', accelerator: 'CmdOrCtrl+Alt+W', registerAccelerator: false },
   ],
   edit: [{ label: 'Find in Session', command: 'find', accelerator: 'CmdOrCtrl+F', registerAccelerator: false }],
   view: [
@@ -49,7 +51,14 @@ export const APP_MENU: DesktopMenu = {
     { type: 'separator' },
     { label: 'Toggle Sidebar by State', command: 'group-by-state', accelerator: 'CmdOrCtrl+G', registerAccelerator: false },
   ],
-  go: [{ label: 'Go to…', command: 'quick-switch', accelerator: 'CmdOrCtrl+K', registerAccelerator: false }],
+  go: [
+    { label: 'Go to…', command: 'quick-switch', accelerator: 'CmdOrCtrl+K', registerAccelerator: false },
+    { type: 'separator' },
+    { label: 'Pane on the Left', command: 'focus-pane-left', accelerator: 'CmdOrCtrl+Alt+Left', registerAccelerator: false },
+    { label: 'Pane on the Right', command: 'focus-pane-right', accelerator: 'CmdOrCtrl+Alt+Right', registerAccelerator: false },
+    { label: 'Pane Above', command: 'focus-pane-up', accelerator: 'CmdOrCtrl+Alt+Up', registerAccelerator: false },
+    { label: 'Pane Below', command: 'focus-pane-down', accelerator: 'CmdOrCtrl+Alt+Down', registerAccelerator: false },
+  ],
 };
 
 /** The commands in `menu`, to check each has a handler. */

@@ -1,12 +1,14 @@
 // App-wide keyboard shortcuts (Settings › Hotkeys): what each one does, how it reads on this platform,
 // and which keydown matches it. Pure; the listener and the per-device on/off switches are app/hotkeys.ts.
 
-export type HotkeyId = 'newWorkspace' | 'newSession' | 'closeSession' | 'groupByState' | 'findInSession' | 'quickSwitch';
+export type HotkeyId = 'newWorkspace' | 'newSession' | 'closeSession' | 'groupByState' | 'findInSession' | 'quickSwitch' | 'closePane' | 'focusPane';
 
 export interface HotkeyDef {
   id: HotkeyId;
-  /** The letter pressed with ⌘ (macOS) or Ctrl (Windows, Linux). */
+  /** The letter pressed with ⌘ (macOS) or Ctrl (Windows, Linux); `arrows` for any of the four arrow keys. */
   key: string;
+  /** With ⌥ (Alt) too. */
+  alt?: boolean;
   label: string;
   description: string;
 }
@@ -18,7 +20,18 @@ export const HOTKEYS: readonly HotkeyDef[] = [
   { id: 'groupByState', key: 'g', label: 'Toggle sidebar by state', description: 'Switch the sidebar between sessions by workspace and sessions by state (Needs you, Failed, Working, Done, Idle).' },
   { id: 'findInSession', key: 'f', label: 'Find in session', description: 'Search the open session’s conversation (or terminal) for text: Enter for the next match, ⇧Enter for the previous one, Esc to close.' },
   { id: 'quickSwitch', key: 'k', label: 'Go to…', description: 'Jump to a session, workspace or machine by name, or find a session by what was said in it, on every machine.' },
+  {
+    id: 'closePane',
+    key: 'w',
+    alt: true,
+    label: 'Close pane',
+    description: 'Close the focused pane when several are open. What it shows keeps running: a session in it isn’t ended. ⌘-click (Ctrl-click) a session, workspace or machine to open it in a new pane.',
+  },
+  { id: 'focusPane', key: 'arrows', alt: true, label: 'Move between panes', description: 'Focus the pane to the left, right, above or below the focused one.' },
 ];
+
+/** The arrow keys `focusPane` takes, and where each goes. */
+export const PANE_ARROWS: Readonly<Record<string, 'left' | 'right' | 'up' | 'down'>> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
 
 export type HotkeyPrefs = Record<HotkeyId, boolean>;
 
@@ -38,10 +51,11 @@ export function isMacPlatform(platform: string | undefined): boolean {
   return /^(darwin|mac|iphone|ipad|ios)/i.test(platform ?? '');
 }
 
-/** `⌘N` on macOS, `Ctrl+N` elsewhere. */
-export function hotkeyLabel(def: Pick<HotkeyDef, 'key'>, mac: boolean): string {
-  const k = def.key.toUpperCase();
-  return mac ? `⌘${k}` : `Ctrl+${k}`;
+/** `⌘N` on macOS, `Ctrl+N` elsewhere; `⌥⌘W` / `Ctrl+Alt+W` with ⌥. */
+export function hotkeyLabel(def: Pick<HotkeyDef, 'key' | 'alt'>, mac: boolean): string {
+  const k = def.key === 'arrows' ? (mac ? '←→↑↓' : 'Arrows') : def.key.toUpperCase();
+  if (mac) return `${def.alt ? '⌥' : ''}⌘${k}`;
+  return `Ctrl+${def.alt ? 'Alt+' : ''}${k}`;
 }
 
 export interface KeyLike {
@@ -55,18 +69,19 @@ export interface KeyLike {
 }
 
 /**
- * The hotkey a keydown triggers, or null. Exactly the platform modifier and the letter: ⇧, ⌥ and the other
- * modifier must be up (⌘⇧N is not ⌘N). Matches by physical key too, so non-Latin layouts work. On Windows
- * and Linux, Ctrl+letter inside a terminal belongs to the shell (Ctrl+T, Ctrl+N, Ctrl+W, Ctrl+F, Ctrl+K), so it is left alone there.
+ * The hotkey a keydown triggers, or null. Exactly the platform modifier (plus ⌥ for the ones that take it)
+ * and the key: ⇧ and the other modifier must be up (⌘⇧N is not ⌘N, ⌥⌘W is not ⌘W). Matches by physical key
+ * too, so non-Latin layouts (and ⌥, which changes the character on a Mac) work. On Windows and Linux,
+ * Ctrl+letter inside a terminal belongs to the shell (Ctrl+T, Ctrl+N, Ctrl+W, Ctrl+F, Ctrl+K), so it is left alone there.
  */
 export function matchHotkey(e: KeyLike, opts: { mac: boolean; prefs: HotkeyPrefs; inTerminal?: boolean }): HotkeyId | null {
-  if (e.repeat || e.altKey || e.shiftKey) return null;
+  if (e.repeat || e.shiftKey) return null;
   if (opts.mac ? !e.metaKey || e.ctrlKey : !e.ctrlKey || e.metaKey) return null;
   if (!opts.mac && opts.inTerminal) return null;
   const key = e.key.toLowerCase();
   for (const h of HOTKEYS) {
-    if (!opts.prefs[h.id]) continue;
-    if (key === h.key || e.code === `Key${h.key.toUpperCase()}`) return h.id;
+    if (!opts.prefs[h.id] || e.altKey !== (h.alt ?? false)) continue;
+    if (h.key === 'arrows' ? e.key in PANE_ARROWS : key === h.key || e.code === `Key${h.key.toUpperCase()}`) return h.id;
   }
   return null;
 }
@@ -82,7 +97,7 @@ export function isStopKey(e: KeyLike & { isComposing?: boolean; defaultPrevented
 
 /**
  * Commands the desktop app's menu sends (preload → `bizzi:command` window event): those in lib/appMenu.ts,
- * and these six from shells that show their own built-in entries, so keep handling them.
+ * including the first six, which shells that show their own built-in entries send, so keep handling them.
  */
 export const MENU_COMMANDS: Readonly<Record<string, HotkeyId>> = {
   'new-workspace': 'newWorkspace',
@@ -91,4 +106,13 @@ export const MENU_COMMANDS: Readonly<Record<string, HotkeyId>> = {
   'group-by-state': 'groupByState',
   find: 'findInSession',
   'quick-switch': 'quickSwitch',
+  'close-pane': 'closePane',
+};
+
+/** Menu commands that focus the pane in a direction (the Go menu; the keys are `focusPane`). */
+export const PANE_COMMANDS: Readonly<Record<string, 'left' | 'right' | 'up' | 'down'>> = {
+  'focus-pane-left': 'left',
+  'focus-pane-right': 'right',
+  'focus-pane-up': 'up',
+  'focus-pane-down': 'down',
 };

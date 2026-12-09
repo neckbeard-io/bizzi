@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { RefObject } from 'react';
 import { parseHash, routeHref } from '../lib/router.ts';
+import { panesStore, paneHref, takeOpenRequest, usePane } from './panes.ts';
 import type { Route } from '../lib/router.ts';
 import type { ModePref } from '../lib/theme/types.ts';
 import { useThemeMode } from './theme.ts';
@@ -15,8 +16,17 @@ export function useRoute(): Route {
   return parseHash(hash);
 }
 
+/**
+ * Open a page: in the focused pane (desktop), or a new one when the click that led here was a ⌘-click
+ * (app/panes.ts). `replace` swaps the page without a history entry.
+ */
 export function navigate(r: Route, opts: { replace?: boolean } = {}): void {
   const href = routeHref(r);
+  const dir = opts.replace ? null : takeOpenRequest();
+  if (dir && paneHref(href) && panesStore.get()) {
+    panesStore.open(href, dir);
+    return;
+  }
   if (opts.replace) {
     const url = new URL(window.location.href);
     url.hash = href;
@@ -51,11 +61,15 @@ export function useIsWide(): boolean {
  */
 export function useFocusOnOpen(ref: RefObject<HTMLTextAreaElement | HTMLInputElement | null>, enabled: boolean): void {
   const wide = useIsWide();
+  // A pane that isn't focused (restored beside others) leaves the caret where it is: focusing into it
+  // would make it the focused pane.
+  const background = usePane()?.focused === false;
   const done = useRef(false);
   useEffect(() => {
     const el = ref.current;
     if (done.current || !enabled || !wide || !el || el.disabled) return;
     done.current = true;
+    if (background) return;
     const active = document.activeElement;
     if (active && active !== document.body && active !== el && (active.matches('input, textarea, select, [contenteditable]') || active.closest('[role="dialog"]'))) return;
     el.focus({ preventScroll: true });

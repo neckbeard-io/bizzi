@@ -3,6 +3,7 @@ import type { FormEvent, ReactNode } from 'react';
 import type { LoginState } from '@bizzi/client';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { navigate, useAction, useMediaQuery } from '../../app/hooks.ts';
+import { usePaneAtLeast } from '../../app/panes.ts';
 import { useMachine, useMachineOnline } from '../../app/machine.ts';
 import { Icon } from '../../components/icons.tsx';
 import { PageHeader } from '../../components/layout.tsx';
@@ -26,7 +27,7 @@ export function LoginView(props: { sessionId: string }): ReactNode {
   const prompt = useBizzi((s) => s.timelines[sessionId]?.prompt ?? null);
   const machine = useMachine(session?.machineId);
   const online = useMachineOnline(session?.machineId);
-  const side = useMediaQuery('(min-width: 1024px)');
+  const side = usePaneAtLeast(760, useMediaQuery('(min-width: 1024px)'));
   const [openError, setOpenError] = useState<unknown>(null);
 
   useEffect(() => {

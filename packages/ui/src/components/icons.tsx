@@ -14,6 +14,7 @@ const PATHS = {
   back: 'M15 6l-6 6 6 6',
   check: 'M5 12l5 5 9-10',
   x: 'M6 6l12 12M18 6L6 18',
+  columns: 'M4 5h16v14H4zM12 5v14',
   stop: 'M7 7h10v10H7z',
   send: 'M5 12l14-7-5 14-2-6z',
   refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6',
