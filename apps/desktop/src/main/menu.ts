@@ -18,6 +18,8 @@ export interface MenuActions {
   openDataDir(): void;
   /** Open Settings › Updates and check GitHub Releases now. */
   checkForUpdates(): void;
+  /** Close the window (on macOS bizzi stays in the menu bar). */
+  closeWindow(): void;
 }
 
 /** The shell's own hash routes. */
@@ -27,13 +29,12 @@ export const SHELL_ROUTES = {
 
 /**
  * Keys the shell's own items and roles take, as `acceleratorKey`s. UI entries can't have them
- * (`parseUiMenu`'s `taken`): ⇧⌘W must stay Close Window, ⌘, Settings, ⌘C Copy and so on.
+ * (`parseUiMenu`'s `taken`): ⌘, must stay Settings, ⌘C Copy and so on.
  */
 export function shellAccelerators(platform: NodeJS.Platform): Set<string> {
   const mac = platform === 'darwin';
   const own = [
     'CmdOrCtrl+,',
-    'CmdOrCtrl+Shift+W',
     'CmdOrCtrl+[',
     'CmdOrCtrl+]',
     // Roles' default keys.
@@ -112,8 +113,9 @@ export function appMenu(platform: NodeJS.Platform, a: MenuActions, ui: UiMenu = 
       submenu: [
         // Close Window follows the UI's last group (Close Session in the default entries) on macOS.
         ...(mac ? section('file') : [...block(section('file'), 'after'), settings, sep]),
-        // The window closes with ⇧⌘W: ⌘W is the UI's (Close Session).
-        { role: 'close', label: 'Close Window', accelerator: 'CmdOrCtrl+Shift+W' },
+        // No key: ⌘W is the UI's (Close Session) and ⇧⌘W too (Close Pane). Not the `close` role, which
+        // would take ⌘W as its default key.
+        { label: 'Close Window', click: () => a.closeWindow() },
         ...(mac ? [] : [{ role: 'quit', label: 'Quit bizzi' } satisfies MenuItemConstructorOptions]),
       ],
     },

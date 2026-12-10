@@ -17,7 +17,7 @@ test('hotkeys: ⌘ on macOS, Ctrl elsewhere, exactly that modifier', () => {
   assert.equal(matchHotkey(key('w', { ctrlKey: true }), { mac: false, prefs: on }), 'closeSession');
   assert.equal(matchHotkey(key('g', { metaKey: true }), { mac: true, prefs: on }), 'groupByState');
   assert.equal(matchHotkey(key('G', { metaKey: true, shiftKey: true }), { mac: true, prefs: on }), null, '⇧⌘G is the browser’s find previous');
-  assert.equal(matchHotkey(key('W', { metaKey: true, shiftKey: true }), { mac: true, prefs: on }), null, '⇧⌘W closes the window');
+  assert.equal(matchHotkey(key('W', { metaKey: true, shiftKey: true }), { mac: true, prefs: on }), 'closePane', '⇧⌘W closes the pane, not ⌘W’s session');
   assert.equal(matchHotkey(key('n', { ctrlKey: true }), { mac: true, prefs: on }), null, 'Ctrl+N on a Mac is the shell’s');
   assert.equal(matchHotkey(key('N', { metaKey: true, shiftKey: true }), { mac: true, prefs: on }), null, '⌘⇧N is New Prompt');
   assert.equal(matchHotkey(key('n', { ctrlKey: true }), { mac: false, prefs: on }), 'newWorkspace');
@@ -38,17 +38,20 @@ test('hotkeys: switched off per device; Ctrl+letter in a terminal stays with the
   assert.deepEqual(readHotkeyPrefs('nope'), on);
 });
 
-test('hotkeys: pane keys take ⌥ as well; arrows move between panes', () => {
-  assert.equal(matchHotkey(key('∑', { code: 'KeyW', metaKey: true, altKey: true }), { mac: true, prefs: on }), 'closePane', '⌥ changes the character on a Mac');
-  assert.equal(matchHotkey(key('w', { ctrlKey: true, altKey: true }), { mac: false, prefs: on }), 'closePane');
+test('hotkeys: ⇧⌘W closes the pane; ⌥⌘ arrows move between panes', () => {
+  assert.equal(matchHotkey(key('W', { code: 'KeyW', metaKey: true, shiftKey: true }), { mac: true, prefs: on }), 'closePane');
+  assert.equal(matchHotkey(key('W', { ctrlKey: true, shiftKey: true }), { mac: false, prefs: on }), 'closePane');
+  assert.equal(matchHotkey(key('W', { ctrlKey: true, shiftKey: true }), { mac: false, prefs: on, inTerminal: true }), null, 'Ctrl+Shift+W in a terminal is the shell’s');
+  assert.equal(matchHotkey(key('∑', { code: 'KeyW', metaKey: true, altKey: true }), { mac: true, prefs: on }), null, '⌥⌘W is nothing now');
+  assert.equal(matchHotkey(key('ArrowLeft', { metaKey: true, altKey: true, shiftKey: true }), { mac: true, prefs: on }), null, '⌥⇧⌘← is not ⌥⌘←');
   assert.equal(matchHotkey(key('w', { metaKey: true }), { mac: true, prefs: on }), 'closeSession', '⌘W still ends the session');
   assert.equal(matchHotkey(key('ArrowLeft', { metaKey: true, altKey: true }), { mac: true, prefs: on }), 'focusPane');
   assert.equal(matchHotkey(key('ArrowLeft', { metaKey: true }), { mac: true, prefs: on }), null, '⌘← moves the caret');
   assert.equal(matchHotkey(key('ArrowUp', { ctrlKey: true, altKey: true }), { mac: false, prefs: on, inTerminal: true }), null);
   assert.equal(matchHotkey(key('n', { metaKey: true, altKey: true }), { mac: true, prefs: on }), null);
   const pane = HOTKEYS.find((h) => h.id === 'closePane')!;
-  assert.equal(hotkeyLabel(pane, true), '⌥⌘W');
-  assert.equal(hotkeyLabel(pane, false), 'Ctrl+Alt+W');
+  assert.equal(hotkeyLabel(pane, true), '⇧⌘W');
+  assert.equal(hotkeyLabel(pane, false), 'Ctrl+Shift+W');
   assert.equal(hotkeyLabel(HOTKEYS.find((h) => h.id === 'focusPane')!, true), '⌥⌘←→↑↓');
 });
 

@@ -9,6 +9,8 @@ export interface HotkeyDef {
   key: string;
   /** With ⌥ (Alt) too. */
   alt?: boolean;
+  /** With ⇧ (Shift) too. */
+  shift?: boolean;
   label: string;
   description: string;
 }
@@ -23,7 +25,7 @@ export const HOTKEYS: readonly HotkeyDef[] = [
   {
     id: 'closePane',
     key: 'w',
-    alt: true,
+    shift: true,
     label: 'Close pane',
     description: 'Close the focused pane when several are open. What it shows keeps running: a session in it isn’t ended. ⌘-click (Ctrl-click) a session, workspace or machine to open it in a new pane.',
   },
@@ -51,11 +53,11 @@ export function isMacPlatform(platform: string | undefined): boolean {
   return /^(darwin|mac|iphone|ipad|ios)/i.test(platform ?? '');
 }
 
-/** `⌘N` on macOS, `Ctrl+N` elsewhere; `⌥⌘W` / `Ctrl+Alt+W` with ⌥. */
-export function hotkeyLabel(def: Pick<HotkeyDef, 'key' | 'alt'>, mac: boolean): string {
+/** `⌘N` on macOS, `Ctrl+N` elsewhere; `⇧⌘W` / `Ctrl+Shift+W` with ⇧, `⌥⌘←` / `Ctrl+Alt+←` with ⌥. */
+export function hotkeyLabel(def: Pick<HotkeyDef, 'key' | 'alt' | 'shift'>, mac: boolean): string {
   const k = def.key === 'arrows' ? (mac ? '←→↑↓' : 'Arrows') : def.key.toUpperCase();
-  if (mac) return `${def.alt ? '⌥' : ''}⌘${k}`;
-  return `Ctrl+${def.alt ? 'Alt+' : ''}${k}`;
+  if (mac) return `${def.alt ? '⌥' : ''}${def.shift ? '⇧' : ''}⌘${k}`;
+  return `Ctrl+${def.shift ? 'Shift+' : ''}${def.alt ? 'Alt+' : ''}${k}`;
 }
 
 export interface KeyLike {
@@ -69,18 +71,18 @@ export interface KeyLike {
 }
 
 /**
- * The hotkey a keydown triggers, or null. Exactly the platform modifier (plus ⌥ for the ones that take it)
- * and the key: ⇧ and the other modifier must be up (⌘⇧N is not ⌘N, ⌥⌘W is not ⌘W). Matches by physical key
+ * The hotkey a keydown triggers, or null. Exactly the platform modifier (plus ⌥ or ⇧ for the ones that take
+ * it) and the key; the other modifier must be up (⌘⇧N is not ⌘N, ⇧⌘W is not ⌘W). Matches by physical key
  * too, so non-Latin layouts (and ⌥, which changes the character on a Mac) work. On Windows and Linux,
  * Ctrl+letter inside a terminal belongs to the shell (Ctrl+T, Ctrl+N, Ctrl+W, Ctrl+F, Ctrl+K), so it is left alone there.
  */
 export function matchHotkey(e: KeyLike, opts: { mac: boolean; prefs: HotkeyPrefs; inTerminal?: boolean }): HotkeyId | null {
-  if (e.repeat || e.shiftKey) return null;
+  if (e.repeat) return null;
   if (opts.mac ? !e.metaKey || e.ctrlKey : !e.ctrlKey || e.metaKey) return null;
   if (!opts.mac && opts.inTerminal) return null;
   const key = e.key.toLowerCase();
   for (const h of HOTKEYS) {
-    if (!opts.prefs[h.id] || e.altKey !== (h.alt ?? false)) continue;
+    if (!opts.prefs[h.id] || e.altKey !== (h.alt ?? false) || e.shiftKey !== (h.shift ?? false)) continue;
     if (h.key === 'arrows' ? e.key in PANE_ARROWS : key === h.key || e.code === `Key${h.key.toUpperCase()}`) return h.id;
   }
   return null;

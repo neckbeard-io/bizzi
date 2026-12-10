@@ -346,7 +346,7 @@ With menus and chrome driven by the ui, most of that ~1/6 becomes ui changes tha
 shell's frame, `{ file?, edit?, view?, go?, help?: entry[] }`, where an entry is
 `{ label, command | route, accelerator?, registerAccelerator?, enabled?, checked? }` or
 `{ type: 'separator' }`. Main validates it (`parseUiMenu`, `apps/desktop/src/shared/menu.ts`: command ids,
-`#/…` routes, accelerator syntax, size limits; the shell's own keys such as ⇧⌘W or ⌘C stay the shell's) and
+`#/…` routes, accelerator syntax, size limits; the shell's own keys such as ⌘Q or ⌘C stay the shell's) and
 rebuilds the menu. A click on a `route` entry opens it (`bizzi:navigate`); on a `command` entry it sends the
 id back (`bizzi:command`), which the preload re-dispatches as a `bizzi:command` window event. The shell keeps
 the app menu (About, Check for Updates, Settings, Hide, Quit), the Edit roles, reload/zoom/full screen,

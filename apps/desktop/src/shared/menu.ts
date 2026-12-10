@@ -150,7 +150,7 @@ export const DEFAULT_UI_MENU = {
     { label: 'Pair a Device…', route: '#/settings/devices' },
     { type: 'separator' },
     // ⌘W ends the open session (reopenable from the sidebar's Ended group) and closes the window on other
-    // pages; the window itself closes with ⇧⌘W.
+    // pages; File › Close Window (no key) closes it anywhere.
     { label: 'Close Session', command: 'close-session', accelerator: 'CmdOrCtrl+W', registerAccelerator: false },
   ],
   edit: [{ label: 'Find in Session', command: 'find', accelerator: 'CmdOrCtrl+F', registerAccelerator: false }],
