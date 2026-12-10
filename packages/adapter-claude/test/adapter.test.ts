@@ -5,6 +5,7 @@ import type { SessionEventBody, StartSessionOptions } from '@bizzi/protocol';
 import { ClaudeAdapter, createAdapters } from '../src/index.ts';
 import type { ClaudeAdapterOptions } from '../src/index.ts';
 import type { ClaudeSession } from '../src/session.ts';
+import type { ClaudeQuery } from '../src/types.ts';
 import {
   assistant,
   collector,
@@ -550,6 +551,31 @@ test('the PreToolUse and Stop hooks report the applied effort; configured hooks 
   const pre = hooks.PreToolUse![0]!.hooks[0]!;
   await pre({ ...(input({ effort: { level: 'high' } }) as object), hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {}, tool_use_id: 't1' } as never, 't1', opts);
   assert.deepEqual(c.of('session.info').filter((i) => 'effort' in i), [{ effort: 'xhigh' }, { effort: 'high' }]);
+  await session.stop();
+});
+
+test('the applied effort is read from the settings at startup and after a model switch', async () => {
+  let level: string | null = 'high';
+  const fq = fakeQueryFn(
+    () => {},
+    (q) => {
+      (q as unknown as ClaudeQuery).getSettings = async () => ({ applied: { effort: level } });
+    },
+  );
+  const adapter = new ClaudeAdapter({ claudePath: null, queryFn: fq.queryFn, hasTranscript: async () => true });
+  const c = collector();
+  const session = (await adapter.start({ ...base }, c.emit, { logger: silentLogger })) as ClaudeSession;
+  const efforts = () => c.of('session.info').filter((i) => 'effort' in i);
+  await waitFor(() => efforts().length === 1);
+  assert.deepEqual(efforts(), [{ effort: 'high' }]);
+  level = 'medium';
+  await session.set({ model: 'sonnet' });
+  await waitFor(() => efforts().length === 2);
+  assert.deepEqual(efforts()[1], { effort: 'medium' });
+  level = null;
+  await session.set({ model: 'haiku' });
+  await tick();
+  assert.equal(efforts().length, 2);
   await session.stop();
 });
 
