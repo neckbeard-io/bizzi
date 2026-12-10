@@ -295,6 +295,8 @@ export class ClaudeSession implements AdapterSession {
     if (opts.model !== undefined) {
       await q.setModel(opts.model || undefined);
       changed.model = opts.model;
+      // Each model has its own default effort, so a switch can change the level the next turn runs at.
+      if (opts.effort === undefined) void this.#readEffort(q);
     }
     if (opts.effort !== undefined) {
       if (!isEffort(opts.effort)) throw new BizziError('bad_request', `unknown effort level: ${opts.effort}`);
@@ -387,9 +389,9 @@ export class ClaudeSession implements AdapterSession {
   }
 
   /**
-   * SDK hooks the session needs. Claude Code doesn't put the applied effort in its init message, but
-   * main-thread PreToolUse and Stop hooks carry it, so a session with no effort picked learns the real
-   * level at its first tool call, or at the end of its first turn.
+   * SDK hooks the session needs. Claude Code doesn't put the applied effort in its init message; it is
+   * read from the settings at startup (#readEffort), and main-thread PreToolUse and Stop hooks keep it
+   * current when the CLI changes it during a turn (an /effort command, a model fallback).
    */
   readonly hooks: Partial<Record<HookEvent, HookCallbackMatcher[]>> = {
     PreToolUse: [{ hooks: [(input) => this.#learnEffort(input)] }],
@@ -397,12 +399,25 @@ export class ClaudeSession implements AdapterSession {
   };
 
   #learnEffort(input: { agent_id?: string }): Promise<HookJSONOutput> {
-    const level = (input as { effort?: { level?: unknown } | null }).effort?.level;
-    if (!input.agent_id && typeof level === 'string' && level && level !== this.#info.effort) {
+    if (!input.agent_id) this.#noteEffort((input as { effort?: { level?: unknown } | null }).effort?.level);
+    return Promise.resolve({});
+  }
+
+  /** The effort the next turn runs at, from Claude Code's settings, so the level shows before any turn. */
+  async #readEffort(q: ClaudeQuery): Promise<void> {
+    try {
+      const settings = await q.getSettings?.();
+      if (this.#state === 'running') this.#noteEffort(settings?.applied?.effort);
+    } catch (e) {
+      this.#log.log('debug', 'getSettings failed', { error: String(e) });
+    }
+  }
+
+  #noteEffort(level: unknown): void {
+    if (typeof level === 'string' && level && level !== this.#info.effort) {
       this.#info.effort = level;
       this.#emit({ type: 'session.info', data: { effort: level } });
     }
-    return Promise.resolve({});
   }
 
   // ---------------------------------------------------------------- approvals
@@ -1006,6 +1021,7 @@ export class ClaudeSession implements AdapterSession {
       this.#log.log('debug', 'initializationResult failed', { error: String(e) });
     }
     if (this.#state !== 'running') return;
+    void this.#readEffort(q);
     void this.#refreshMcp();
     void this.#refreshContext();
     await this.#loadAccount(q);
