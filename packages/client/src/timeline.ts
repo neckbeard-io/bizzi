@@ -182,11 +182,16 @@ export interface RestartItem extends ItemBase {
   fallbackVersion?: string;
 }
 
-/** The agent compacted its context (usage.md §1.2). */
+/**
+ * The agent compacting its context (usage.md §1.2): `compacting` while it runs (`context.compacting`),
+ * `done` once compacted (`context.compacted`), `failed` / `cancelled` when it stopped without finishing.
+ */
 export interface CompactItem extends ItemBase {
   kind: 'compact';
+  state: 'compacting' | 'done' | 'failed' | 'cancelled';
   before?: number;
   after?: number;
+  error?: string;
 }
 
 /** `/clear`: the agent starts a fresh conversation from here (`context.cleared`). */
@@ -289,6 +294,8 @@ export interface Timeline {
   agentVersion?: string;
   /** Item id of a restart still in progress. */
   restartItemId: string | null;
+  /** Item id of a context compaction still in progress. */
+  compactItemId: string | null;
 }
 
 export function emptyTimeline(sessionId: string): Timeline {
@@ -311,6 +318,7 @@ export function emptyTimeline(sessionId: string): Timeline {
     login: null,
     context: null,
     restartItemId: null,
+    compactItemId: null,
   };
 }
 
@@ -684,11 +692,29 @@ function applyEvent(d: Draft, ev: SessionEvent): void {
       tl.context = ev.data;
       return;
     }
+    case 'context.compacting': {
+      const prev = runningCompaction(d);
+      if (ev.data.state === 'started') {
+        if (!prev) {
+          d.put({ ...base(d, `compact:${ev.seq}`, ev), kind: 'compact', state: 'compacting' });
+          tl.compactItemId = `compact:${ev.seq}`;
+        }
+        return;
+      }
+      const item: CompactItem = prev ? { ...prev } : { ...base(d, `compact:${ev.seq}`, ev), kind: 'compact', state: 'compacting' };
+      item.state = ev.data.state;
+      if (ev.data.error !== undefined) item.error = ev.data.error;
+      d.put(item);
+      tl.compactItemId = null;
+      return;
+    }
     case 'context.compacted': {
-      const item: CompactItem = { ...base(d, `compact:${ev.seq}`, ev), kind: 'compact' };
+      const prev = runningCompaction(d);
+      const item: CompactItem = prev ? { ...prev, state: 'done' } : { ...base(d, `compact:${ev.seq}`, ev), kind: 'compact', state: 'done' };
       if (ev.data.before !== undefined) item.before = ev.data.before;
       if (ev.data.after !== undefined) item.after = ev.data.after;
       d.put(item);
+      tl.compactItemId = null;
       if (tl.context && ev.data.after !== undefined) tl.context = { ...tl.context, used: ev.data.after };
       return;
     }
@@ -758,11 +784,17 @@ function toolOrPlaceholder(d: Draft, toolId: string, ev: SessionEvent): ToolItem
 
 /** Close everything still open in a finished turn. */
 /**
- * Mark tools (and with `subagents`, subagents) still shown as running as cancelled. Their end was never
+ * Mark tools (and with `subagents`, subagents and a compaction) still shown as running as cancelled. Their end was never
  * recorded: the node was killed while they ran, or they ran outside any tracked turn (older nodes
  * didn't track turns the agent started on its own), and they would otherwise spin forever.
  */
 function cancelRunning(d: Draft, subagents: boolean): void {
+  // A compaction ends with the agent process (`subagents`), not with a turn: one can run between turns.
+  const compaction = subagents ? runningCompaction(d) : undefined;
+  if (compaction) {
+    d.put({ ...compaction, state: 'cancelled' });
+    d.tl.compactItemId = null;
+  }
   for (const id of d.ids()) {
     const item = d.get(id);
     if (!item || (item.kind !== 'tool' && !(subagents && item.kind === 'subagent'))) continue;
@@ -770,9 +802,21 @@ function cancelRunning(d: Draft, subagents: boolean): void {
   }
 }
 
+/** The compaction item still shown as running, if any. */
+function runningCompaction(d: Draft): CompactItem | undefined {
+  const item = d.tl.compactItemId ? d.get(d.tl.compactItemId) : undefined;
+  return item && item.kind === 'compact' && item.state === 'compacting' ? item : undefined;
+}
+
 function finalizeTurn(d: Draft, turnId: string, stopReason: StopReason): void {
   const tl = d.tl;
   const aborted = stopReason !== 'end_turn';
+  // A compaction the turn started ends with it: whatever didn't report back by now never will.
+  const compaction = runningCompaction(d);
+  if (compaction && compaction.turnId === turnId) {
+    d.put({ ...compaction, state: 'cancelled' });
+    tl.compactItemId = null;
+  }
   for (const id of d.ids()) {
     const item = d.get(id);
     if (!item || item.turnId !== turnId) continue;

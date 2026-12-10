@@ -121,6 +121,19 @@ test('compact boundary -> context.compacted with before/after, then a refresh', 
   await session.stop();
 });
 
+test('compacting status -> context.compacting started, a failed result -> failed with the error', async () => {
+  const { session, c, fq } = await setup(() => {}, (fq) => withMethods(fq, { getContextUsage: async () => ctxResponse() }));
+  await waitFor(() => c.of('context.updated').length === 1);
+  fq.emit({ type: 'system', subtype: 'status', status: 'compacting', uuid: 'st1', session_id: 's' });
+  fq.emit({ type: 'system', subtype: 'status', status: null, compact_result: 'success', uuid: 'st2', session_id: 's' });
+  fq.emit({ type: 'system', subtype: 'status', status: 'compacting', uuid: 'st3', session_id: 's' });
+  fq.emit({ type: 'system', subtype: 'status', status: null, compact_result: 'failed', compact_error: 'too long', uuid: 'st4', session_id: 's' });
+  await waitFor(() => c.of('context.compacting').length === 3);
+  assert.deepEqual(c.of('context.compacting'), [{ state: 'started' }, { state: 'started' }, { state: 'failed', error: 'too long' }]);
+  assert.equal(c.of('agent.raw').length, 0);
+  await session.stop();
+});
+
 test('context refreshes mid-turn on each main-thread response and tool result, throttled and deduplicated', async () => {
   let used = 40000;
   let calls = 0;

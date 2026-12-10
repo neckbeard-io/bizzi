@@ -7,7 +7,7 @@ import { useBizzi, useStore } from '../../app/context.tsx';
 import { useAction, useLongPress } from '../../app/hooks.ts';
 import { useMachineOnline } from '../../app/machine.ts';
 import { Meter } from '../../components/marks.tsx';
-import { Badge, Button, ErrorText, Modal, cx } from '../../components/ui.tsx';
+import { Badge, Button, ErrorText, Modal, Spinner, cx } from '../../components/ui.tsx';
 import { WidgetRow } from '../../components/Widget.tsx';
 import { McpChip } from './McpChip.tsx';
 import { formatCost, formatRelative, formatTokens } from '../../lib/format.ts';
@@ -63,6 +63,7 @@ function BudgetTag(props: { budget: NonNullable<SessionInfo['budget']>; spent: n
 /** `used / usable` as a meter styled like the bottom bar: green, amber from 80%, red near compaction; click for the breakdown. */
 export function ContextBar(props: { sessionId: string }): ReactNode {
   const ctx = useBizzi((s) => s.timelines[props.sessionId]?.context ?? null);
+  const compacting = useBizzi((s) => s.timelines[props.sessionId]?.compactItemId != null);
   const [open, setOpen] = useState(false);
   const longPress = useLongPress(() => setOpen(true));
   const v = contextView(ctx);
@@ -82,7 +83,14 @@ export function ContextBar(props: { sessionId: string }): ReactNode {
           {BAR_MARK[v.tone]}
           {Math.round(v.pct * 100)}%
         </span>
-        {v.compactPct !== undefined ? <span className="text-muted tabular-nums">compacts at {Math.round(v.compactPct * 100)}%</span> : null}
+        {compacting ? (
+          <span className="inline-flex items-center gap-1 text-muted">
+            <Spinner size={10} />
+            compacting…
+          </span>
+        ) : v.compactPct !== undefined ? (
+          <span className="text-muted tabular-nums">compacts at {Math.round(v.compactPct * 100)}%</span>
+        ) : null}
       </button>
       {open ? <ContextBreakdownModal sessionId={props.sessionId} ctx={ctx} onClose={() => setOpen(false)} /> : null}
     </>

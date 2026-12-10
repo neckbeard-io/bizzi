@@ -1038,6 +1038,10 @@ export class CodexSession implements AdapterSession {
   #onItemStarted(item: ThreadItem): void {
     this.#items.set(item.id, item);
     if (item.type === 'userMessage') this.#steerDelivered(item.clientId);
+    if (item.type === 'contextCompaction') {
+      this.#emit({ type: 'context.compacting', data: { state: 'started' } });
+      return;
+    }
     const tool = toolStartFor(item);
     if (tool) this.#startTool(item.id, tool);
   }

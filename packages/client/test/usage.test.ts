@@ -20,7 +20,7 @@ import {
   widgetTone,
   windowShortLabel,
 } from '../src/index.ts';
-import type { BizziState } from '../src/index.ts';
+import type { BizziState, CompactItem, Timeline } from '../src/index.ts';
 
 const now = Date.parse('2026-11-10T10:00:00Z');
 
@@ -166,6 +166,37 @@ test('widgets: meter text with share, thresholds, explicit tones and staleness',
   assert.equal(widgetStale(w, now), false);
   assert.equal(widgetStale({ ...w, observedAt: '2026-11-10T09:00:00Z' }, now), true);
   assert.equal(widgetStale({ ...w, error: 'timeout' }, now), true);
+});
+
+test('timeline: a compaction shows while it runs, then becomes compacted, failed or stopped', () => {
+  let seq = 0;
+  const evs = (...list: SessionEventBody[]): SessionEvent[] => list.map((b) => ({ ...b, ch: 'session:s', seq: ++seq, ts: '2026-12-09T10:00:00Z' }) as SessionEvent);
+  const compacts = (t: Timeline): CompactItem[] => timelineItems(t).filter((i): i is CompactItem => i.kind === 'compact');
+
+  let t = reduceTimeline(emptyTimeline('s'), evs({ type: 'context.updated', data: { used: 150_000, window: 200_000 } }, { type: 'context.compacting', data: { state: 'started' } }));
+  assert.ok(t.compactItemId);
+  assert.deepEqual(compacts(t).map((c) => c.state), ['compacting']);
+  // A repeated start is the same compaction; the finish updates that row in place.
+  t = reduceTimeline(t, evs({ type: 'context.compacting', data: { state: 'started' } }, { type: 'context.compacted', data: { before: 150_000, after: 30_000 } }));
+  assert.equal(t.compactItemId, null);
+  assert.deepEqual(compacts(t).map((c) => [c.state, c.before, c.after]), [['done', 150_000, 30_000]]);
+  assert.equal(t.context?.used, 30_000);
+
+  // A failure keeps the agent's reason.
+  t = reduceTimeline(t, evs({ type: 'context.compacting', data: { state: 'started' } }, { type: 'context.compacting', data: { state: 'failed', error: 'prompt too long' } }));
+  assert.deepEqual(compacts(t).map((c) => c.state), ['done', 'failed']);
+  assert.equal(compacts(t)[1]?.error, 'prompt too long');
+
+  // A turn that ends with its compaction unreported stops it; so does a restart of the agent process.
+  t = reduceTimeline(t, evs({ type: 'turn.started', data: { turnId: 't1', input: [] } }, { type: 'context.compacting', data: { state: 'started' } }, { type: 'turn.completed', data: { turnId: 't1', stopReason: 'interrupted' } }));
+  assert.equal(compacts(t)[2]?.state, 'cancelled');
+  assert.equal(t.compactItemId, null);
+  t = reduceTimeline(t, evs({ type: 'context.compacting', data: { state: 'started' } }, { type: 'session.restarting', data: {} }));
+  assert.equal(compacts(t)[3]?.state, 'cancelled');
+
+  // Agents that only report the result still get a finished row.
+  t = reduceTimeline(t, evs({ type: 'context.compacted', data: {} }));
+  assert.equal(compacts(t)[4]?.state, 'done');
 });
 
 test('version chip only flags a stale process', () => {
