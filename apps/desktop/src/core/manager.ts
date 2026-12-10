@@ -87,6 +87,11 @@ interface OwnerRecord {
 
 const OWNER_FILE = 'desktop-core.json';
 
+interface PreparedLaunch {
+  pick: CorePick | undefined;
+  launch: CoreLaunch;
+}
+
 export class CoreManager {
   readonly #o: CoreManagerOptions;
   readonly #log: Logger;
@@ -214,11 +219,22 @@ export class CoreManager {
     if (mine && want && mine.coreId !== want) {
       // The bundle carries a different core than the one running: restart it on the new code.
       this.#log.log('info', 'running core is out of date; restarting it', { pid: ready.pid, running: mine.coreId ?? null, bundled: want });
-      await this.#terminate(ready.pid, null, this.#o.handoffMs ?? 500);
-      await rm(join(this.#o.dataDir, OWNER_FILE), { force: true });
-      if (this.#isStopping()) return;
-      await this.#spawn();
-      return;
+      // Copy and check the new core while the old one still serves: that takes seconds (the first run of a
+      // freshly copied Node binary), and the machine is offline on the hub from the old core's stop on.
+      let prepared: PreparedLaunch | null = null;
+      try {
+        prepared = await this.#prepareLaunch();
+      } catch (err) {
+        this.#log.log('warn', 'could not prepare the new core; staying on the running one', { error: err instanceof Error ? err.message : String(err) });
+      }
+      if (prepared) {
+        if (this.#isStopping()) return;
+        await this.#terminate(ready.pid, null, this.#o.handoffMs ?? 500);
+        await rm(join(this.#o.dataDir, OWNER_FILE), { force: true });
+        if (this.#isStopping()) return;
+        await this.#spawn(prepared);
+        return;
+      }
     }
     this.#owned = mine !== null;
     this.#runningCoreId = mine?.coreId ?? null;
@@ -231,16 +247,20 @@ export class CoreManager {
     this.#setState('attached');
   }
 
-  async #spawn(): Promise<void> {
+  /** Picks the core to run and resolves how to launch it (copying it into place if needed). */
+  async #prepareLaunch(): Promise<PreparedLaunch> {
     const pick = this.#o.switcher?.next();
     if (pick?.trial) this.#log.log('info', 'switching core', { to: pick.id });
-    let launch: CoreLaunch;
     try {
-      launch = await this.#o.resolveLaunch(pick);
+      return { pick, launch: await this.#o.resolveLaunch(pick) };
     } catch (err) {
       if (pick?.trial) this.#o.switcher?.trialFailed(pick.id, `could not launch: ${err instanceof Error ? err.message : String(err)}`);
       throw err;
     }
+  }
+
+  async #spawn(prepared?: PreparedLaunch): Promise<void> {
+    const { pick, launch } = prepared ?? (await this.#prepareLaunch());
     const args = [...launch.args, 'serve', '--host', '127.0.0.1', '--port', '0', '--data-dir', this.#o.dataDir];
     mkdirSync(this.#o.dataDir, { recursive: true });
     mkdirSync(dirname(this.logFile), { recursive: true });

@@ -326,8 +326,16 @@ export interface BizziNode {
   readonly draining: boolean;
   /** Replace `machine.build` (e.g. the desktop app relaunched as a newer version); emits machine.updated when it changed. */
   setBuild(build: MachineBuild): void;
-  /** Stop extensions and adapters, dispose adapters and close the database. Idempotent. */
-  close(): Promise<void>;
+  /**
+   * Stop extensions and adapters, dispose adapters and close the database. Idempotent. `beforeStoreClose`
+   * runs once the sessions have stopped, while the database is still open (the hub link closes there, so
+   * the hub keeps the machine online during the stop and sees the turns it cut off).
+   */
+  close(o?: NodeCloseOptions): Promise<void>;
+}
+
+export interface NodeCloseOptions {
+  beforeStoreClose?: () => Promise<void>;
 }
 
 type Handler = (p: Params) => Promise<unknown> | unknown;
@@ -610,7 +618,7 @@ class Node implements BizziNode {
     };
   }
 
-  close(): Promise<void> {
+  close(o: NodeCloseOptions = {}): Promise<void> {
     this.#closing ??= (async () => {
       try {
         for (const ext of this.#started.splice(0).reverse()) {
@@ -636,6 +644,13 @@ class Node implements BizziNode {
             }
           }),
         );
+        if (o.beforeStoreClose) {
+          try {
+            await o.beforeStoreClose();
+          } catch (err) {
+            this.logger.log('warn', 'close step failed', { err });
+          }
+        }
       } finally {
         this.#store.close();
       }

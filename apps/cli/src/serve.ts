@@ -269,9 +269,11 @@ export async function serve(argv: string[], version: string): Promise<void> {
     (stopping ??= (async () => {
       try {
         updates?.close();
-        await hub.close();
         await server.close();
-        await node.close();
+        // The hub link goes last: until then the hub shows this machine online and gets the sessions'
+        // final events, so a restart doesn't drop the machine offline for the whole stop.
+        await node.close({ beforeStoreClose: () => hub.close() });
+        await hub.close();
         logger.log('info', 'stopped', { exitCode: code });
       } catch (err) {
         logger.log('error', 'error during shutdown', { err });

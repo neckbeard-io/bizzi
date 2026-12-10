@@ -3,6 +3,7 @@ export {
   type BizziNode,
   type DispatchMethod,
   type ExtensionContext,
+  type NodeCloseOptions,
   type NodeExtension,
   type NodeOptions,
   type Subscription,

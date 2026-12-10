@@ -326,3 +326,23 @@ test('the restart cause is read once, and ignored when stale or malformed', () =
     dir.cleanup();
   }
 });
+
+test('close runs beforeStoreClose after the sessions stopped, with the event log still readable', async (t) => {
+  const dir = tempDir();
+  t.after(dir.cleanup);
+  const n = await node(dir.path, [new FakeAdapter()]);
+  const { workspace } = await n.call('workspace.create', { path: dir.path + '/ws', create: true });
+  const { session } = await n.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
+  await waitFor(() => n.sessions.get(session.id).session.status === 'idle');
+  await n.call('session.send', { sessionId: session.id, input: [{ type: 'text', text: '/approve deploy' }] });
+  await waitFor(() => n.sessions.get(session.id).session.status === 'waiting_approval');
+  let seen: { status: string; interrupted: boolean } | null = null;
+  await n.close({
+    beforeStoreClose: async () => {
+      // What a hub link still relays at this point: the cut-off turn, read from the open store.
+      const events = n.bus.replay(sessionChannel(session.id));
+      seen = { status: n.sessions.get(session.id).session.status, interrupted: events.some((e) => e.type === 'turn.completed') };
+    },
+  });
+  assert.deepEqual(seen, { status: 'idle', interrupted: true });
+});
