@@ -12,6 +12,7 @@ import {
   reduceTimeline,
   selectAccounts,
   selectAccountsInOrder,
+  selectWidgets,
   timelineItems,
   versionChip,
   widgetStale,
@@ -110,6 +111,22 @@ test('meterStacks: short window over long, in report order per pool', () => {
   assert.deepEqual(meterStacks(one).map((s) => s.rows.length), [1]);
   const untimed = account('x', { windows: [{ id: 'a', label: 'a', usedPercent: 5 }, { id: 'b', label: 'b', usedPercent: 9 }] });
   assert.deepEqual(meterStacks(untimed)[0]!.rows.map((w) => w.id), ['b']);
+});
+
+test('accounts and widgets per machine: only what the machine uses; null means every machine', () => {
+  const personal = account('max', { machines: ['m_home', 'm_server'], windows: [{ id: 'five_hour', label: '5h', usedPercent: 90 }] });
+  const work = account('gateway', { billing: 'metered', machines: ['m_work'], spend: { usd: 3 } });
+  const widget = (machineId: string, id: string) => ({ machineId, id, label: id, kind: 'meter', placement: ['bar'], format: 'usd', updatedAt: '2026-11-10T09:00:00Z' });
+  const s = {
+    accounts: { a: personal, b: work },
+    widgets: { 'm_work:litellm': widget('m_work', 'litellm'), 'm_home:gpu': widget('m_home', 'gpu') },
+  } as unknown as BizziState;
+  assert.deepEqual(selectAccountsInOrder(s, 'm_work').map((a) => a.accountId), ['gateway']);
+  assert.deepEqual(selectAccounts(s, 'm_server').map((a) => a.accountId), ['max']);
+  assert.deepEqual(selectAccounts(s, 'm_other'), []);
+  assert.deepEqual(selectAccounts(s, null).map((a) => a.accountId), ['max', 'gateway']);
+  assert.deepEqual(selectWidgets(s, 'bar', 'm_work').map((w) => w.id), ['litellm']);
+  assert.deepEqual(selectWidgets(s, 'bar', null).map((w) => w.id), ['gpu', 'litellm']);
 });
 
 test('accounts: most constrained first, amber from 80%, red when limited', () => {

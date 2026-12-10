@@ -3,14 +3,17 @@ import type { ReactNode } from 'react';
 import { accountConstraint, accountTone, formatAge, formatResetIn, meterStacks, primaryWindow, selectAccounts, selectAccountsInOrder, selectWidgets, windowShortLabel, windowTone } from '@bizzi/client';
 import type { AccountUsage } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../../app/context.tsx';
-import { useAction, useMediaQuery, useNow } from '../../app/hooks.ts';
+import { useAction, useIsWide, useMediaQuery, useNow } from '../../app/hooks.ts';
+import { useMachine, useShowMachine } from '../../app/machine.ts';
+import { useUsageBarScope, useUsageMachineId, usageScopeStore } from '../../app/usageScope.ts';
 import { useToast } from '../../app/contextMenu.ts';
 import { BarToast } from '../../components/ContextMenu.tsx';
 import { Icon } from '../../components/icons.tsx';
 import { Meter } from '../../components/marks.tsx';
-import { Badge, IconButton, Modal, cx } from '../../components/ui.tsx';
+import { Badge, IconButton, Modal, Segmented, cx } from '../../components/ui.tsx';
 import { WidgetChip, widgetsEqual } from '../../components/Widget.tsx';
 import { formatCost } from '../../lib/format.ts';
+import type { Route } from '../../lib/router.ts';
 import { AGENT_GLYPH, AGENT_TILE, BAR_MARK, BAR_TEXT, BILLING_HINT, BILLING_LABEL } from '../../lib/states.ts';
 
 function accountsEqual(a: AccountUsage[], b: AccountUsage[]): boolean {
@@ -25,17 +28,24 @@ function planWord(a: AccountUsage): string {
 
 /**
  * Desktop bottom bar (usage.md §3.4): one compact meter per login in a fixed order, plus `bar` widgets.
- * Narrow windows show the most constrained login and `+n`. Click opens the usage panel.
+ * By default only the machine of the page in focus: the logins used there and the widgets it runs, so a
+ * work machine's gateway spend and a personal machine's plans each show where they apply (`usageScope.ts`).
+ * Narrow windows show the most constrained login and `+n`. Click opens the usage panel, which lists all.
  */
-export function UsageBar(): ReactNode {
-  const accounts = useBizzi(selectAccountsInOrder, accountsEqual);
-  const top = useBizzi((s) => selectAccounts(s)[0] ?? null);
-  const widgets = useBizzi((s) => selectWidgets(s, 'bar'), widgetsEqual);
+export function UsageBar(props: { route: Route }): ReactNode {
+  const machineId = useUsageMachineId(props.route);
+  const accounts = useBizzi((s) => selectAccountsInOrder(s, machineId), accountsEqual);
+  const top = useBizzi((s) => selectAccounts(s, machineId)[0] ?? null);
+  const widgets = useBizzi((s) => selectWidgets(s, 'bar', machineId), widgetsEqual);
+  const anyUsage = useBizzi((s) => Object.keys(s.accounts).length + Object.keys(s.widgets).length > 0);
+  const machine = useMachine(machineId);
+  const named = useShowMachine(machine) && machine !== null;
   const toast = useToast();
   const roomy = useMediaQuery('(min-width: 1280px)');
   const now = useNow(30_000, accounts.length + widgets.length > 0);
   const [open, setOpen] = useState(false);
-  if (accounts.length === 0 && widgets.length === 0 && !toast) return null;
+  // Keep the bar while another machine has usage, so it doesn't come and go as focus moves between machines.
+  if (!anyUsage && !toast) return null;
   const shown = roomy ? accounts : top ? [top] : [];
   const more = accounts.length - shown.length + (roomy ? 0 : widgets.length);
   return (
@@ -44,8 +54,10 @@ export function UsageBar(): ReactNode {
         type="button"
         onClick={() => setOpen(true)}
         className="flex h-full min-w-0 flex-1 items-center gap-4 overflow-hidden px-3 text-left hover:bg-panel-2"
-        title="Usage per login and widgets"
+        title={machineId ? `Usage on ${machine?.name ?? 'this machine'}; click for every machine's` : 'Usage per login and widgets'}
       >
+        {named ? <span className="max-w-48 shrink-0 truncate text-xs text-muted">{machine.name}</span> : null}
+        {anyUsage && accounts.length === 0 && widgets.length === 0 ? <span className="text-sm text-muted">No usage reported here</span> : null}
         {shown.map((a, i) => (
           <Fragment key={`${a.agent}:${a.accountId}`}>
             {i > 0 ? <span aria-hidden className="h-7 w-px shrink-0 bg-fg/25" /> : null}
@@ -141,8 +153,24 @@ export function UsagePanel(props: { onClose: () => void }): ReactNode {
   const machines = useBizzi((s) => s.machines);
   const usageState = useBizzi((s) => s.usageState);
   const now = useNow(30_000);
+  const scope = useUsageBarScope();
+  const wide = useIsWide(); // the bar is desktop-only
   return (
     <Modal title="Usage" onClose={props.onClose} wide>
+      {wide && Object.keys(machines).length > 1 ? (
+        <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-muted">Bottom bar shows</span>
+          <Segmented
+            size="sm"
+            value={scope}
+            onChange={(v) => usageScopeStore.set(v)}
+            items={[
+              { value: 'machine', label: 'the machine in focus' },
+              { value: 'all', label: 'every machine' },
+            ]}
+          />
+        </div>
+      ) : null}
       {accounts.length === 0 ? <div className="py-4 text-sm text-muted">{usageState === 'unsupported' ? 'This server does not report per-login usage yet.' : 'No usage reported yet.'}</div> : null}
       <div className="flex flex-col gap-4">
         {accounts.map((a) => (

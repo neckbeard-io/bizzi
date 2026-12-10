@@ -91,19 +91,28 @@ export function windowTone(w: UsageWindow): MeterTone {
   return w.usedPercent >= 100 ? 'err' : w.usedPercent >= 80 ? 'warn' : 'neutral';
 }
 
-/** Every login, most constrained first (ties: by label). For picking one login, not for laying them out. */
-export function selectAccounts(s: BizziState): AccountUsage[] {
-  return Object.values(s.accounts).sort((a, b) => accountConstraint(b) - accountConstraint(a) || a.label.localeCompare(b.label));
+/** Logins used on `machineId` (its `machines` lists it); every login when `machineId` is null or omitted. */
+function accountsOn(s: BizziState, machineId?: string | null): AccountUsage[] {
+  const all = Object.values(s.accounts);
+  return machineId == null ? all : all.filter((a) => a.machines.includes(machineId));
+}
+
+/**
+ * Every login, most constrained first (ties: by label). For picking one login, not for laying them out.
+ * With `machineId`, only the logins used on that machine.
+ */
+export function selectAccounts(s: BizziState, machineId?: string | null): AccountUsage[] {
+  return accountsOn(s, machineId).sort((a, b) => accountConstraint(b) - accountConstraint(a) || a.label.localeCompare(b.label));
 }
 
 const AGENT_ORDER: Record<string, number> = { claude: 0, codex: 1, opencode: 2, agy: 3, api: 4, shell: 5 };
 
 /**
  * Every login in a fixed order (agent, then label), so meters laid out side by side never swap places
- * as usage moves.
+ * as usage moves. With `machineId`, only the logins used on that machine.
  */
-export function selectAccountsInOrder(s: BizziState): AccountUsage[] {
-  return Object.values(s.accounts).sort(
+export function selectAccountsInOrder(s: BizziState, machineId?: string | null): AccountUsage[] {
+  return accountsOn(s, machineId).sort(
     (a, b) => (AGENT_ORDER[a.agent] ?? 99) - (AGENT_ORDER[b.agent] ?? 99) || a.label.localeCompare(b.label) || a.accountId.localeCompare(b.accountId),
   );
 }
