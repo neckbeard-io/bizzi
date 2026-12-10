@@ -94,7 +94,9 @@ test('logShownSessions logs the first look, then each change', async () => {
   const first = lines.find((l) => l.msg === 'sidebar sessions');
   assert.equal(first?.fields?.['open'], 2);
   (store as unknown as { applyGlobal(ev: unknown): void }).applyGlobal({ ch: 'global', seq: 1, ts: T(1), type: 'session.removed', data: { sessionId: 'a', workspaceId: 'w1' } });
-  await new Promise((r) => setTimeout(r, 20));
+  // The store batches notifications and the logger waits intervalMs after that: poll, don't guess a delay.
+  const until = Date.now() + 2000;
+  while (!lines.some((l) => l.msg === 'sidebar session gone') && Date.now() < until) await new Promise((r) => setTimeout(r, 5));
   stop();
   const gone = lines.find((l) => l.msg === 'sidebar session gone');
   assert.equal(gone?.fields?.['sessionId'], 'a');

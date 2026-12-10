@@ -139,7 +139,7 @@ export function Shell(props: { onFatal: (message: string) => void }): ReactNode 
             </div>
           </main>
         </div>
-        <UsageBar />
+        <UsageBar route={shown} />
         <AddWorkspaceDialog />
         <ContextMenuHost />
         <GlobalDialogs />
