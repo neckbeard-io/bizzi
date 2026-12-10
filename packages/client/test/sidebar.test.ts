@@ -14,6 +14,7 @@ import {
   selectMachineSummary,
   selectMachineWorkspaces,
   selectNestedSessions,
+  nowFeed,
   selectSessionsByState,
   selectWaitingCount,
   selectWorkspaceBreakdown,
@@ -457,4 +458,22 @@ test('a session whose last reply asks the user waits on them, seen or not, with 
   assert.equal(selectWaitingCount(s), 1);
   const row = selectWorkspaceRow(s, 'w1');
   assert.deepEqual(row.urgent && { state: row.urgent.state, text: row.urgent.text }, { state: 'waiting', text: 'Which ones do you want me to take on?' });
+});
+
+test('now feed: working, then failed, unseen and last-day sessions, newest first', () => {
+  const s = state(
+    [
+      sess('wait', { status: 'waiting_input', updatedAt: T(1) }),
+      sess('run', { status: 'running', updatedAt: T(2) }),
+      sess('failed-old', { status: 'failed', updatedAt: T(-5000) }),
+      // Finished and not yet seen: stays however old.
+      sess('done-old', { updatedAt: T(-4000), lastSeq: 9, seenThrough: 5, doneSeq: 9 }),
+      sess('idle-new', { updatedAt: T(3) }),
+      sess('idle-old', { updatedAt: T(-3000) }),
+    ],
+    { workspaces: { w1: ws('w1') } },
+  );
+  const feed = nowFeed(selectSessionsByState(s), Date.parse(T(10)));
+  assert.deepEqual(feed.working.map((l) => l.line.sessionId), ['run']);
+  assert.deepEqual(feed.recent.map((l) => l.line.sessionId), ['idle-new', 'done-old', 'failed-old']);
 });

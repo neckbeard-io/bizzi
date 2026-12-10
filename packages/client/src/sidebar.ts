@@ -522,6 +522,33 @@ function cmp(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+/** How long a finished session you've already seen stays on the Now page. */
+export const NOW_RECENT_MS = 24 * 60 * 60 * 1000;
+
+export interface NowFeed {
+  /** Working, then working with background tasks; most recent first. */
+  working: StateSessionLine[];
+  /** Failed and finished-but-unseen sessions whatever their age, and seen ones from the last 24 hours; most recent first. */
+  recent: StateSessionLine[];
+}
+
+/**
+ * The Now page's lists below "Needs you" (which the inbox cards cover), from `selectSessionsByState`:
+ * what's running, and what finished recently or that you haven't looked at yet.
+ */
+export function nowFeed(sections: readonly StateSection[], nowMs: number): NowFeed {
+  const working: StateSessionLine[] = [];
+  const recent: StateSessionLine[] = [];
+  const since = nowMs - NOW_RECENT_MS;
+  for (const sec of sections) {
+    if (sec.key === 'working') working.push(...sec.lines);
+    else if (sec.key === 'failed' || sec.key === 'done') recent.push(...sec.lines);
+    else if (sec.key === 'idle') recent.push(...sec.lines.filter((l) => Date.parse(l.line.updatedAt) >= since));
+  }
+  recent.sort((a, b) => cmp(b.line.updatedAt, a.line.updatedAt) || cmp(a.line.sessionId, b.line.sessionId));
+  return { working, recent };
+}
+
 /** Equality for `selectSessionsByState` results, so the view re-renders only when what it shows changes. */
 export function stateSectionsEqual(a: readonly StateSection[], b: readonly StateSection[]): boolean {
   if (a === b) return true;

@@ -20,7 +20,7 @@ import {
 import type { ContextView, SessionBreakdownLine, WorkspaceRowModel } from '@bizzi/client';
 import type { MachineInfo } from '@bizzi/protocol';
 import { openAddWorkspace } from '../../app/addWorkspace.ts';
-import { contextMenuHandler } from '../../app/contextMenu.ts';
+import { contextMenuHandler, menuButtonHandler } from '../../app/contextMenu.ts';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { isMac, startDefaultSession } from '../../app/hotkeys.ts';
 import { navigate, useAge, useLongPress, useMediaQuery } from '../../app/hooks.ts';
@@ -193,11 +193,11 @@ function MachineSection(props: {
         </a>
         {phone ? null : (
           // Hover actions overlay the totals, so they never change the row's width. Touch screens (a tablet's
-          // sidebar) have no hover: the same actions are on the row's long-press menu.
-          <span className={cx('absolute top-1/2 right-1 hidden -translate-y-1/2 items-center gap-0.5 rounded-md pl-1 group-focus-within:flex group-hover:flex', props.active ? 'bg-row-selected' : 'bg-row-hover')}>
+          // sidebar) have no hover: there they show on the selected row, with a ⋯ for the row's menu.
+          <span className={cx('absolute top-1/2 right-1 hidden -translate-y-1/2 items-center gap-0.5 rounded-md pl-1 group-focus-within:flex group-hover:flex', props.active ? 'bg-row-selected pointer-coarse:flex' : 'bg-row-hover')}>
             <button
               type="button"
-              className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-sidebar hover:text-fg disabled:opacity-40"
+              className="flex h-6 w-6 items-center justify-center rounded text-muted pointer-coarse:h-9 pointer-coarse:w-9 hover:bg-sidebar hover:text-fg disabled:opacity-40"
               title={`Add a workspace on ${m.name} (${hotkeyLabel(HOTKEYS.find((h) => h.id === 'newWorkspace')!, isMac())})`}
               aria-label={`Add a workspace on ${m.name}`}
               disabled={!summary.online}
@@ -211,12 +211,20 @@ function MachineSection(props: {
             <a
               href={routeHref({ name: 'machine', machineId: m.id })}
               onClick={() => store.selectMachine(m.id)}
-              className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-sidebar hover:text-fg"
+              className="flex h-6 w-6 items-center justify-center rounded text-muted pointer-coarse:h-9 pointer-coarse:w-9 hover:bg-sidebar hover:text-fg"
               title={`${m.name}: agents and machine settings`}
               aria-label={`${m.name} settings`}
             >
               <Icon name="settings" size={14} />
             </a>
+            <button
+              type="button"
+              className="hidden h-9 w-9 items-center justify-center rounded text-muted pointer-coarse:flex"
+              aria-label={`More for ${m.name}`}
+              onClick={menuButtonHandler(() => machineMenu(store, m, { collapsed, onToggle: () => props.onToggle(m.id) }), m.name)}
+            >
+              <Icon name="more" size={14} />
+            </button>
           </span>
         )}
       </div>
@@ -370,17 +378,25 @@ function WorkspaceNode(props: {
           {open ? null : <Marks row={row} variant={variant} dots={!phone && !iconsFit} />}
         </a>
         {phone ? null : (
-          // Overlays the marks on hover, so it never changes the row's width.
-          <span className={cx('absolute top-1/2 right-1 hidden -translate-y-1/2 items-center rounded-md pl-1 group-focus-within:flex group-hover:flex', highlighted ? 'bg-row-selected' : 'bg-row-hover')}>
+          // Overlays the marks on hover, so it never changes the row's width. Touch screens: on the selected row, with a ⋯ for its menu.
+          <span className={cx('absolute top-1/2 right-1 hidden -translate-y-1/2 items-center rounded-md pl-1 group-focus-within:flex group-hover:flex', highlighted ? 'bg-row-selected pointer-coarse:flex' : 'bg-row-hover')}>
             <button
               type="button"
-              className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-sidebar hover:text-fg disabled:opacity-40"
+              className="flex h-6 w-6 items-center justify-center rounded text-muted pointer-coarse:h-9 pointer-coarse:w-9 hover:bg-sidebar hover:text-fg disabled:opacity-40"
               title={`New session in ${w.name}, default profile (${hotkeyLabel(newSession, isMac())})`}
               aria-label={`New session in ${w.name}`}
               disabled={!online}
               onClick={() => void startDefaultSession(store, w.id)}
             >
               <Icon name="plus" size={14} />
+            </button>
+            <button
+              type="button"
+              className="hidden h-9 w-9 items-center justify-center rounded text-muted pointer-coarse:flex"
+              aria-label={`More for ${w.name}`}
+              onClick={menuButtonHandler(() => workspaceMenu(store, w, online), w.name)}
+            >
+              <Icon name="more" size={14} />
             </button>
           </span>
         )}
@@ -481,7 +497,7 @@ interface HelperFolds {
  * what runs in the background, on a second line. Shared with the "By state" list (StateList.tsx), which puts
  * where the session lives in `lead`, before its name.
  */
-export function SessionLeaf(props: { line: SessionBreakdownLine; indent: number; expandable: boolean; folded: boolean; onFold: (id: string) => void; phone: boolean; online: boolean; active: boolean; lead?: ReactNode }): ReactNode {
+export function SessionLeaf(props: { line: SessionBreakdownLine; indent: number; expandable: boolean; folded: boolean; onFold: (id: string) => void; phone: boolean; online: boolean; active: boolean; lead?: ReactNode; below?: ReactNode }): ReactNode {
   const { line: l, phone } = props;
   const store = useStore();
   const elsewhere = l.elsewhere;
@@ -548,8 +564,9 @@ export function SessionLeaf(props: { line: SessionBreakdownLine; indent: number;
           <ActivityAge updatedAt={l.updatedAt} working={l.state === 'working'} />
           {ctx.known ? <ContextBar view={ctx} /> : null}
         </span>
-        {reason || l.state === 'waiting' ? (
+        {reason || l.state === 'waiting' || props.below ? (
           <span className={cx('-mt-1 flex min-w-0 items-center gap-1.5 pb-1 text-[11px]', l.state === 'background' ? 'text-muted' : MARK_TEXT[l.state])} style={{ paddingLeft: agentMarkWidth(phone ? 18 : 14) + 6 }}>
+            {props.below}
             {l.state === 'waiting' ? <NeedsYouBadge /> : null}
             {reason ? <span className="min-w-0 truncate">{reason}</span> : null}
           </span>

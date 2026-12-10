@@ -17,7 +17,7 @@ import { TitleBarStrip, useInsetTitleBar } from '../components/layout.tsx';
 import { Button, Segmented, Spinner, cx } from '../components/ui.tsx';
 import { HOTKEYS, hotkeyLabel } from '../lib/hotkeys.ts';
 import { pickerRequestFromHash } from '../lib/picker.ts';
-import { desktopRedirect, routeHref } from '../lib/router.ts';
+import { desktopRedirect, phoneStartRedirect, routeHref } from '../lib/router.ts';
 import type { Route } from '../lib/router.ts';
 import { SIDEBAR_MIN, keyWidth, manualMax, clampManual, sidebarWidth } from '../lib/sidebarWidth.ts';
 import { pillLabel, updateOffered, useUpdates } from '../lib/updates.ts';
@@ -29,7 +29,8 @@ import { Logo } from '../components/Logo.tsx';
 import { ThisComputerOnHub } from '../components/ThisComputerOnHub.tsx';
 import { hasLocalNode } from '../lib/localNode.ts';
 import { savedHub, switchWindowTo } from '../lib/connection.ts';
-import { InboxView } from './InboxView.tsx';
+import { MoreView } from './MoreView.tsx';
+import { NowView } from './NowView.tsx';
 import { MachinesView } from './MachinesView.tsx';
 import { MachineView } from './MachineView.tsx';
 import { WorkspaceView } from './WorkspaceView.tsx';
@@ -94,8 +95,8 @@ export function Shell(props: { onFatal: (message: string) => void }): ReactNode 
   const hash = useSyncExternalStore(subscribeHash, () => window.location.hash, () => '');
   const addRequest = useMemo(() => pickerRequestFromHash(hash), [hash]);
 
-  // Desktop: the sidebar is the tree, so the list pages open the machine page instead.
-  const redirect = desktopRedirect(route, wide, addRequest?.machineId ?? target ?? firstMachine);
+  // Desktop: the sidebar is the tree, so the list pages open the machine page instead. Phone: start on Now.
+  const redirect = desktopRedirect(route, wide, addRequest?.machineId ?? target ?? firstMachine) ?? phoneStartRedirect(hash, wide);
   const redirectHref = redirect ? routeHref(redirect) : null;
   useEffect(() => {
     if (!addRequest) return;
@@ -200,8 +201,10 @@ function RouteView(props: { route: Route }): ReactNode {
       return <PipelineView key={r.pipelineId} pipelineId={r.pipelineId} />;
     case 'login':
       return <LoginView key={r.sessionId} sessionId={r.sessionId} />;
-    case 'inbox':
-      return <InboxView />;
+    case 'now':
+      return <NowView />;
+    case 'more':
+      return <MoreView />;
     case 'knowledge':
       return <KnowledgeView />;
     case 'settings':
@@ -211,7 +214,7 @@ function RouteView(props: { route: Route }): ReactNode {
   }
 }
 
-/** Inbox badge: sessions waiting on you across every machine (spec §11.1). */
+/** Now badge: sessions waiting on you across every machine (spec §11.1). */
 function useInboxCount(): number {
   return useBizzi(selectWaitingCount);
 }
@@ -466,12 +469,12 @@ function UpdatePill(): ReactNode {
 const HEADER_NAV: { route: Route; label: string; icon: IconName; match: Route['name'][] }[] = [
   // One-pane mode (spec §11.2): a front door next to the tree, not a replacement.
   { route: { name: 'ask' }, label: 'Ask', icon: 'sparkle', match: ['ask'] },
-  { route: { name: 'inbox' }, label: 'Inbox', icon: 'inbox', match: ['inbox'] },
+  { route: { name: 'now' }, label: 'Now', icon: 'bolt', match: ['now'] },
   { route: { name: 'knowledge' }, label: 'Knowledge', icon: 'book', match: ['knowledge'] },
   { route: { name: 'settings', section: 'general' }, label: 'Settings', icon: 'settings', match: ['settings'] },
 ];
 
-/** Inbox, Knowledge and Settings as compact icon buttons; the tree below is the navigation. */
+/** Now, Knowledge and Settings as compact icon buttons; the tree below is the navigation. */
 function HeaderNav(props: { route: Route }): ReactNode {
   const inbox = useInboxCount();
   const suggestions = useBizzi(selectKnowledgeSuggestionCount);
@@ -488,8 +491,8 @@ function HeaderNav(props: { route: Route }): ReactNode {
       </button>
       {HEADER_NAV.map((n) => {
         const active = n.match.includes(props.route.name);
-        const badge = n.label === 'Inbox' ? inbox : n.label === 'Knowledge' ? suggestions : 0;
-        const title = n.label === 'Inbox' && inbox > 0 ? `Inbox: ${inbox} waiting` : n.label === 'Knowledge' && suggestions > 0 ? `Knowledge: ${suggestions} suggestions to review` : n.label;
+        const badge = n.label === 'Now' ? inbox : n.label === 'Knowledge' ? suggestions : 0;
+        const title = n.label === 'Now' && inbox > 0 ? `Now: ${inbox} need${inbox === 1 ? 's' : ''} you` : n.label === 'Knowledge' && suggestions > 0 ? `Knowledge: ${suggestions} suggestions to review` : n.label;
         return (
           <a
             key={n.label}
@@ -507,7 +510,7 @@ function HeaderNav(props: { route: Route }): ReactNode {
               <span
                 className={cx(
                   'absolute -top-0.5 -right-0.5 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-semibold tabular-nums',
-                  n.label === 'Inbox' ? 'bg-warn text-white dark:text-black' : 'bg-panel-2 text-muted ring-1 ring-sidebar-border',
+                  n.label === 'Now' ? 'bg-warn text-white dark:text-black' : 'bg-panel-2 text-muted ring-1 ring-sidebar-border',
                 )}
               >
                 {badge > 99 ? '99+' : badge}
@@ -667,12 +670,11 @@ export function ThemeToggle(): ReactNode {
 // ---------------------------------------------------------------- phone
 
 const PHONE_NAV: { route: Route; label: string; icon: IconName; match: Route['name'][] }[] = [
+  { route: { name: 'now' }, label: 'Now', icon: 'bolt', match: ['now'] },
   { route: { name: 'ask' }, label: 'Ask', icon: 'sparkle', match: ['ask'] },
   { route: { name: 'machines' }, label: 'Machines', icon: 'machine', match: ['machines', 'machine', 'login', 'workspaces', 'workspace', 'session', 'fanout', 'pipeline'] },
-  { route: { name: 'inbox' }, label: 'Inbox', icon: 'inbox', match: ['inbox'] },
-  { route: { name: 'knowledge' }, label: 'Knowledge', icon: 'book', match: ['knowledge'] },
-  { route: { name: 'settings', section: 'general' }, label: 'Settings', icon: 'settings', match: ['settings'] },
-];
+  { route: { name: 'more' }, label: 'More', icon: 'more', match: ['more', 'knowledge', 'settings'] },
+]
 
 function BottomNav(props: { route: Route }): ReactNode {
   const inbox = useInboxCount();
@@ -681,7 +683,7 @@ function BottomNav(props: { route: Route }): ReactNode {
     <nav className="pb-safe flex shrink-0 border-t border-border bg-panel">
       {PHONE_NAV.map((n) => {
         const active = n.match.includes(props.route.name);
-        const badge = n.label === 'Inbox' ? inbox : n.label === 'Knowledge' ? suggestions : 0;
+        const badge = n.label === 'Now' ? inbox : n.label === 'More' ? suggestions : 0;
         return (
           <button
             key={n.label}
@@ -693,7 +695,7 @@ function BottomNav(props: { route: Route }): ReactNode {
             <Icon name={n.icon} size={20} />
             {n.label}
             {badge > 0 ? (
-              <span className={cx('absolute top-1.5 left-1/2 ml-2 rounded-full px-1.5 text-[10px] font-semibold', n.label === 'Inbox' ? 'bg-warn text-white dark:text-black' : 'bg-panel-2 text-muted')}>{badge}</span>
+              <span className={cx('absolute top-1.5 left-1/2 ml-2 rounded-full px-1.5 text-[10px] font-semibold', n.label === 'Now' ? 'bg-warn text-white dark:text-black' : 'bg-panel-2 text-muted')}>{badge}</span>
             ) : null}
           </button>
         );

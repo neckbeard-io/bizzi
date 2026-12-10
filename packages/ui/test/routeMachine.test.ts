@@ -21,6 +21,6 @@ test('routeMachineId: the machine of the page in focus, else the selected machin
   assert.equal(routeMachineId({ name: 'machine', machineId: 'm_work' }, s), 'm_work');
   // Not loaded yet, or no machine of its own: the selected machine, then the connection's.
   assert.equal(routeMachineId({ name: 'session', sessionId: 'nope', tab: 'chat' }, s), 'm_selected');
-  assert.equal(routeMachineId({ name: 'inbox' }, s), 'm_selected');
+  assert.equal(routeMachineId({ name: 'now' }, s), 'm_selected');
   assert.equal(routeMachineId({ name: 'settings', section: 'general' }, { ...s, selectedMachineId: null } as BizziState), 'm_self');
 });

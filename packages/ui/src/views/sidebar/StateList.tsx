@@ -89,8 +89,10 @@ function Section(props: { section: StateSection; folded: boolean; onToggle: () =
   );
 }
 
-/** A session row of the tree, flat (no nesting), with where it lives in front of its name. */
-function StateRow(props: { item: StateSessionLine; multiMachine: boolean; active: boolean }): ReactNode {
+/** A session row of the tree, flat (no nesting), with where it lives in front of its name. Also the Now page's rows (`phone`: page colors and touch sizes). */
+export function StateRow(props: { item: StateSessionLine; multiMachine: boolean; active: boolean; phone?: boolean }): ReactNode {
+  // Narrow rows put where it lives on the second line, so the title keeps the first.
+  const where = <Where item={props.item} multiMachine={props.multiMachine} stacked={props.phone ?? false} />;
   const { item } = props;
   const online = useBizzi((s) => selectMachineOnline(s, item.machineId));
   return (
@@ -101,17 +103,17 @@ function StateRow(props: { item: StateSessionLine; multiMachine: boolean; active
         expandable={false}
         folded={false}
         onFold={noFold}
-        phone={false}
+        phone={props.phone ?? false}
         online={online}
         active={props.active}
-        lead={<Where item={item} multiMachine={props.multiMachine} />}
+        {...(props.phone ? { below: where } : { lead: where })}
       />
     </div>
   );
 }
 
 /** "▣ website" (or "▣ website · laptop" with more than one machine); for a helper "▣ ↳ Parent title". */
-function Where(props: { item: StateSessionLine; multiMachine: boolean }): ReactNode {
+function Where(props: { item: StateSessionLine; multiMachine: boolean; stacked?: boolean }): ReactNode {
   const { item } = props;
   const ws = useBizzi((s) => s.workspaces?.[item.workspaceId]);
   const machine = useBizzi((s) => (props.multiMachine ? (s.machines[item.machineId]?.name ?? (s.machine?.id === item.machineId ? s.machine.name : null)) : null));
@@ -120,7 +122,7 @@ function Where(props: { item: StateSessionLine; multiMachine: boolean }): ReactN
   const parent = item.parentTitle;
   const title = `${parent ? `Helper of “${parent}”` : 'In'}${place ? `${parent ? ' in ' : ' '}${place}` : ''}`;
   return (
-    <span className="flex max-w-[30%] min-w-0 shrink-[4] items-center gap-1 text-[11px] font-normal text-muted" title={title}>
+    <span className={cx('flex min-w-0 items-center gap-1 text-[11px] font-normal text-muted', props.stacked ? 'max-w-[60%] shrink' : 'max-w-[30%] shrink-[4]')} title={title}>
       {ws ? <WorkspaceTile workspace={ws} /> : null}
       <span className="min-w-0 truncate">
         {parent ? `↳ ${parent}` : place || 'unknown workspace'}

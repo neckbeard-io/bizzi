@@ -1,6 +1,11 @@
+import { useMemo } from 'react';
 import type { ReactNode } from 'react';
 import {
   inboxEqual,
+  nowFeed,
+  selectMachineList,
+  selectSessionsByState,
+  stateSectionsEqual,
   pipelinesEqual,
   restartPromptsEqual,
   selectInbox,
@@ -13,10 +18,11 @@ import {
   shallowEqual,
   waitingText,
   type RestartPrompt,
+  type StateSessionLine,
 } from '@bizzi/client';
 import type { SessionInfo } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../app/context.tsx';
-import { useAction, useIsWide } from '../app/hooks.ts';
+import { useAction, useIsWide, useNow } from '../app/hooks.ts';
 import { useMachineOnline } from '../app/machine.ts';
 import { MachineChip, WorkspaceTile } from '../components/labels.tsx';
 import { Icon } from '../components/icons.tsx';
@@ -29,9 +35,14 @@ import { UsageChip } from './usage/Usage.tsx';
 import { KnowledgeInbox } from './knowledge/KnowledgeInbox.tsx';
 import { ApprovalCard, QuestionCard } from './session/items.tsx';
 import { PipelineGateCard } from './pipelines/PipelineGateCard.tsx';
+import { StateRow } from './sidebar/StateList.tsx';
 
-/** Pending approvals and questions across every session (and machine), waiting sessions, knowledge suggestions. */
-export function InboxView(): ReactNode {
+/**
+ * Now (spec §11.1): everything on every machine in order of what it asks of you. First what needs you, answered
+ * right here (approvals, questions, plan gates, restart offers, machine problems, waiting sessions, knowledge
+ * suggestions); then what's working; then what finished or failed recently. The phone starts here.
+ */
+export function NowView(): ReactNode {
   const entries = useBizzi(selectInbox, inboxEqual);
   const covered = new Set(entries.map((e) => e.sessionId));
   // Every session waiting on you; the ones with an approval/question card above are skipped below.
@@ -44,9 +55,21 @@ export function InboxView(): ReactNode {
   const suggestions = useBizzi(selectKnowledgeSuggestionCount);
   const gates = useBizzi(selectPipelineGates, pipelinesEqual);
   const restarts = useBizzi(selectRestartPrompts, restartPromptsEqual);
+  const sections = useBizzi(selectSessionsByState, stateSectionsEqual);
+  // Re-evaluated each minute, so a seen session drops off the recent list once it's a day old.
+  const nowMs = useNow(60_000);
+  const feed = useMemo(() => nowFeed(sections, nowMs), [sections, nowMs]);
+  const manyMachines = useBizzi((s) => selectMachineList(s).length > 1);
+  const needsYou = entries.length > 0 || waiting.length > 0 || suggestions > 0 || unsupported.length > 0 || gates.length > 0 || restarts.length > 0;
 
   return (
-    <Page header={<PageHeader title="Inbox" subtitle="Approvals, questions, restarts and knowledge suggestions waiting for you" actions={wide ? null : <UsageChip />} />}>
+    <Page header={<PageHeader title="Now" subtitle="What needs you, what's running and what just finished, on every machine" actions={wide ? null : <UsageChip />} />}>
+      {!needsYou && feed.working.length === 0 && feed.recent.length === 0 ? (
+        <Empty icon="bolt" title="All clear">
+          Nothing needs you, nothing is running, and nothing finished in the last day.
+        </Empty>
+      ) : null}
+      {needsYou ? <SectionTitle>Needs you</SectionTitle> : null}
       {unsupported.length > 0 ? (
         <div className="mb-4 flex flex-col gap-2">
           {unsupported.map(({ machineId, agent }) => (
@@ -81,26 +104,16 @@ export function InboxView(): ReactNode {
           ))}
         </div>
       ) : null}
-      {entries.length === 0 && waiting.length === 0 && suggestions === 0 && unsupported.length === 0 && gates.length === 0 && restarts.length === 0 ? (
-        <Empty icon="inbox" title="All clear">
-          Nothing needs your attention.
-        </Empty>
-      ) : null}
       <div className="flex flex-col gap-4">
         {entries.map(({ sessionId, item }) => {
           const s = sessions[sessionId];
           return (
             <div key={`${sessionId}:${item.id}`}>
-              <a href={routeHref({ name: 'session', sessionId, tab: 'chat' })} className="mb-1.5 flex items-center gap-2 text-xs text-muted hover:text-fg">
-                <span className="font-medium text-fg">{s?.title ?? sessionId}</span>
-                {s ? (
-                  <>
-                    <span>·</span>
-                    <Where session={s} />
-                  </>
-                ) : null}
-                {s ? <span className="capitalize">· {s.agent}</span> : null}
-                <span className="ml-auto">{formatRelative(item.ts)}</span>
+              <a href={routeHref({ name: 'session', sessionId, tab: 'chat' })} className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted hover:text-fg">
+                <span className="min-w-0 basis-full truncate font-medium text-fg sm:basis-auto">{s?.title ?? sessionId}</span>
+                {s ? <Where session={s} /> : null}
+                {s ? <span className="shrink-0">· {AGENT_LABEL[s.agent]}</span> : null}
+                <span className="ml-auto shrink-0">{formatRelative(item.ts)}</span>
               </a>
               {item.kind === 'approval' ? <ApprovalCard sessionId={sessionId} item={item} compact /> : <QuestionCard sessionId={sessionId} item={item} />}
             </div>
@@ -109,8 +122,7 @@ export function InboxView(): ReactNode {
       </div>
       {waiting.filter((w) => !covered.has(w.id)).length > 0 ? (
         <>
-          <SectionTitle>Waiting sessions</SectionTitle>
-          <div className="grid gap-2">
+          <div className="mt-4 grid gap-2">
             {waiting
               .filter((w) => !covered.has(w.id))
               .map((s) => (
@@ -122,7 +134,26 @@ export function InboxView(): ReactNode {
         </>
       ) : null}
       <KnowledgeInbox />
+      <FeedSection title="Working" lines={feed.working} wide={wide} multiMachine={manyMachines} />
+      <FeedSection title="Recent" lines={feed.recent} wide={wide} multiMachine={manyMachines} />
     </Page>
+  );
+}
+
+/** Session rows (tap to open), as in the sidebar's "By state" view. */
+function FeedSection(props: { title: string; lines: readonly StateSessionLine[]; wide: boolean; multiMachine: boolean }): ReactNode {
+  if (props.lines.length === 0) return null;
+  return (
+    <>
+      <SectionTitle>
+        {props.title} <span className="font-normal tabular-nums">{props.lines.length}</span>
+      </SectionTitle>
+      <Card className="flex flex-col p-1">
+        {props.lines.map((l) => (
+          <StateRow key={l.line.sessionId} item={l} multiMachine={props.multiMachine} active={false} phone={!props.wide} />
+        ))}
+      </Card>
+    </>
   );
 }
 

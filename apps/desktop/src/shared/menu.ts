@@ -17,7 +17,7 @@ export interface UiMenuItem {
    * re-dispatches it as a `bizzi:command` window event. Set exactly one of `command` and `route`.
    */
   command?: string;
-  /** A UI hash route (`#/inbox`): clicked, the shell shows the window and opens it (IPC_NAVIGATE). */
+  /** A UI hash route (`#/now`): clicked, the shell shows the window and opens it (IPC_NAVIGATE). */
   route?: string;
   /** Electron accelerator syntax (`CmdOrCtrl+K`). */
   accelerator?: string;
@@ -156,7 +156,7 @@ export const DEFAULT_UI_MENU = {
   edit: [{ label: 'Find in Session', command: 'find', accelerator: 'CmdOrCtrl+F', registerAccelerator: false }],
   view: [
     { label: 'Machines', route: '#/machines', accelerator: 'CmdOrCtrl+1' },
-    { label: 'Inbox', route: '#/inbox', accelerator: 'CmdOrCtrl+2' },
+    { label: 'Now', route: '#/now', accelerator: 'CmdOrCtrl+2' },
     { label: 'Knowledge', route: '#/knowledge', accelerator: 'CmdOrCtrl+3' },
     { type: 'separator' },
     { label: 'Toggle Sidebar by State', command: 'group-by-state', accelerator: 'CmdOrCtrl+G', registerAccelerator: false },

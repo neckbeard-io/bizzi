@@ -120,7 +120,7 @@ function AccountMeter(props: { account: AccountUsage; now: number }): ReactNode 
   );
 }
 
-/** Phone: the most constrained login as a chip in the Machines and Inbox headers; opens the panel as a sheet. */
+/** Phone: the most constrained login as a chip in the Machines and Now headers; opens the panel as a sheet. */
 export function UsageChip(): ReactNode {
   const top = useBizzi((s) => selectAccounts(s)[0] ?? null);
   const hasWidgets = useBizzi((s) => Object.keys(s.widgets).length > 0);

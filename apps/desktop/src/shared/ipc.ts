@@ -24,7 +24,7 @@ export const IPC_BOOTSTRAP = 'bizzi:bootstrap';
 export const IPC_CONNECTION = 'bizzi:connection';
 /** Renderer → main, fire and forget: `ChromeColors` (validated in main with `parseChrome`). */
 export const IPC_CHROME = 'bizzi:chrome';
-/** Main → renderer: a UI hash route (`#/inbox`) picked from the application menu; the preload sets it. */
+/** Main → renderer: a UI hash route (`#/now`) picked from the application menu; the preload sets it. */
 export const IPC_NAVIGATE = 'bizzi:navigate';
 /**
  * Main → renderer: the command id of a menu item the UI runs where it is (`UiMenuItem.command`, a
