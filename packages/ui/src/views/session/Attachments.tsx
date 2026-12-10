@@ -213,7 +213,7 @@ function RemoveButton(props: { label: string; onClick: () => void }): ReactNode 
       type="button"
       onClick={props.onClick}
       aria-label={props.label}
-      className={cx('absolute top-0.5 right-0.5 rounded-full bg-bg/85 p-0.5 text-muted hover:text-fg', 'opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus:opacity-100')}
+      className={cx('absolute top-0.5 right-0.5 rounded-full bg-bg/85 p-0.5 text-muted hover:text-fg', 'opacity-100 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:focus:opacity-100')}
     >
       <Icon name="x" size={12} />
     </button>

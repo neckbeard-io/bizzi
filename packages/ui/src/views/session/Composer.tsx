@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { selectMachineOnline } from '@bizzi/client';
 import { useBizzi, useStore } from '../../app/context.tsx';
-import { useAction, useFocusOnOpen, useIsWide } from '../../app/hooks.ts';
+import { useHasKeyboard } from '../../app/device.ts';
+import { useAction, useFocusOnOpen } from '../../app/hooks.ts';
 import { usePane } from '../../app/panes.ts';
 import { CompletionMenu } from '../../components/CompletionMenu.tsx';
 import { ModelPicker, effortsFor, useAgentModels } from '../../components/ModelPicker.tsx';
@@ -18,7 +19,7 @@ import { AttachImageButton, AttachmentTray, useDraftAttachments } from './Attach
 export function Composer(props: { sessionId: string }): ReactNode {
   const { sessionId } = props;
   const store = useStore();
-  const wide = useIsWide();
+  const keyboard = useHasKeyboard();
   const caps = useBizzi((s) => s.capabilities[sessionId] ?? null);
   const status = useBizzi((s) => s.timelines[sessionId]?.status ?? s.sessions[sessionId]?.status ?? null);
   const activeTurn = useBizzi((s) => s.timelines[sessionId]?.activeTurnId ?? null);
@@ -138,8 +139,8 @@ export function Composer(props: { sessionId: string }): ReactNode {
         return;
       }
     }
-    // Desktop: Enter sends, Shift+Enter adds a line. Phones: the button sends.
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && wide) {
+    // With a hardware keyboard Enter sends and Shift+Enter adds a line; touch-only, Enter adds a line and the button sends.
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && keyboard) {
       e.preventDefault();
       if (!busy || canSteer) void send.run();
     }

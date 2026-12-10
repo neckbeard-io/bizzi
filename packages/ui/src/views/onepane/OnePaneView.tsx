@@ -9,7 +9,8 @@ import { selectMachineList } from '@bizzi/client';
 import type { AgentKind, MachineInfo, RouteCandidate, RouteDecisionInput, RouteSuggestion, WorkspaceInfo } from '@bizzi/protocol';
 import { openAddWorkspace } from '../../app/addWorkspace.ts';
 import { useBizzi, useStore } from '../../app/context.tsx';
-import { navigate, useAction, useFocusOnOpen, useIsWide } from '../../app/hooks.ts';
+import { useHasKeyboard } from '../../app/device.ts';
+import { navigate, useAction, useFocusOnOpen } from '../../app/hooks.ts';
 import { Icon } from '../../components/icons.tsx';
 import { PageHeader } from '../../components/layout.tsx';
 import { Button, ErrorText, Input, Kbd, Modal, Spinner, cx } from '../../components/ui.tsx';
@@ -114,7 +115,7 @@ type Suggested = { text: string; s: RouteSuggestion } | null;
 function RouteComposer(props: { sessionId?: string; onMakeRule: (workspaceId: string) => void }): ReactNode {
   const { sessionId } = props;
   const store = useStore();
-  const wide = useIsWide();
+  const keyboard = useHasKeyboard();
   const machines = useBizzi(selectMachineList, sameItems);
   const workspaces = useBizzi((s) => s.workspaces) ?? EMPTY_WS;
   const agents = useBizzi((s) => s.agents);
@@ -317,7 +318,7 @@ function RouteComposer(props: { sessionId?: string; onMakeRule: (workspaceId: st
         return;
       }
     }
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && wide) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && keyboard) {
       e.preventDefault();
       submit();
     }

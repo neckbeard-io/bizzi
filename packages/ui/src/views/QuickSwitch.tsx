@@ -8,6 +8,7 @@ import type { BizziState } from '@bizzi/client';
 import type { AgentKind, HistoryHit } from '@bizzi/protocol';
 import { useStore } from '../app/context.tsx';
 import { quickSwitchStore, requestFind, useQuickSwitchOpen } from '../app/find.ts';
+import { useHasKeyboard } from '../app/device.ts';
 import { navigate } from '../app/hooks.ts';
 import { isMac } from '../app/hotkeys.ts';
 import { Icon } from '../components/icons.tsx';
@@ -128,6 +129,7 @@ function detail(s: BizziState, e: SwitchEntry, multiMachine: boolean): string {
 function QuickSwitch(): ReactNode {
   const store = useStore();
   const [query, setQuery] = useState('');
+  const keyboard = useHasKeyboard();
   const [sel, setSel] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -285,16 +287,20 @@ function QuickSwitch(): ReactNode {
           ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border px-3 py-1.5 text-[11px] text-muted">
-          <span className="inline-flex items-center gap-1">
-            <Kbd>↑</Kbd>
-            <Kbd>↓</Kbd> move
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <Kbd>Enter</Kbd> open
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <Kbd>Esc</Kbd> close
-          </span>
+          {keyboard ? (
+            <>
+              <span className="inline-flex items-center gap-1">
+                <Kbd>↑</Kbd>
+                <Kbd>↓</Kbd> move
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Kbd>Enter</Kbd> open
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Kbd>Esc</Kbd> close
+              </span>
+            </>
+          ) : null}
           <span className="flex-1 text-right">{textQuery ? 'Names, and prompts and replies on every online machine' : `Type ${MIN_TEXT_QUERY}+ characters to search conversations too`}</span>
         </div>
       </div>

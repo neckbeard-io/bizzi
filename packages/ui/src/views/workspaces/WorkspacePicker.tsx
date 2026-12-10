@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import type { BrowseEntry, MethodResult, WorkspaceInfo } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../../app/context.tsx';
+import { useHasKeyboard } from '../../app/device.ts';
 import { navigate, useAction, useIsWide } from '../../app/hooks.ts';
 import { useMachine, useMachineOnline } from '../../app/machine.ts';
 import { Icon } from '../../components/icons.tsx';
@@ -36,6 +37,7 @@ export function WorkspacePicker(props: { machineId: string | null; initialPath?:
   const { onClose } = props;
   const store = useStore();
   const wide = useIsWide();
+  const keyboard = useHasKeyboard();
   const machineId = useBizzi((s) => props.machineId ?? s.selectedMachineId ?? s.machine?.id ?? null);
   const machine = useMachine(machineId);
   const online = useMachineOnline(machineId);
@@ -328,16 +330,22 @@ export function WorkspacePicker(props: { machineId: string | null; initialPath?:
                 <span className="text-accent-text">Already a workspace: {existing.name}</span>
               ) : exists === false && entries.length > 0 ? (
                 <span>
-                  {entries.length} matching folder{entries.length === 1 ? '' : 's'} · <Kbd>Tab</Kbd> completes
+                  {entries.length} matching folder{entries.length === 1 ? '' : 's'}
+                  {keyboard ? (
+                    <>
+                      {' '}
+                      · <Kbd>Tab</Kbd> completes
+                    </>
+                  ) : null}
                 </span>
               ) : exists === false ? (
                 <span className="text-warn">This folder doesn't exist yet</span>
-              ) : (
-                <span className="hidden sm:inline">
+              ) : keyboard ? (
+                <span>
                   <Kbd>Tab</Kbd> completes · <Kbd>↑</Kbd>
                   <Kbd>↓</Kbd> choose · <Kbd>Enter</Kbd> opens a folder or adds
                 </span>
-              )}
+              ) : null}
             </div>
           </div>
 

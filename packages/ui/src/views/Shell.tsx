@@ -482,7 +482,7 @@ function HeaderNav(props: { route: Route }): ReactNode {
         onClick={quickSwitchStore.open}
         title={`Go to… (${isMac() ? '⌘K' : 'Ctrl+K'})`}
         aria-label="Go to a session, workspace or machine"
-        className="relative flex h-8 w-8 items-center justify-center rounded-md text-muted hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+        className="relative flex h-8 w-8 items-center justify-center rounded-md text-muted pointer-coarse:h-10 pointer-coarse:w-10 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
       >
         <Icon name="search" size={17} />
       </button>
@@ -498,7 +498,7 @@ function HeaderNav(props: { route: Route }): ReactNode {
             aria-label={title}
             aria-current={active ? 'page' : undefined}
             className={cx(
-              'relative flex h-8 w-8 items-center justify-center rounded-md',
+              'relative flex h-8 w-8 items-center justify-center rounded-md pointer-coarse:h-10 pointer-coarse:w-10',
               active ? 'bg-sidebar-accent text-sidebar-accent-foreground' : 'text-muted hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
             )}
           >

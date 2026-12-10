@@ -348,7 +348,7 @@ function ThemeCard(props: { entry: Entry; mode: ThemeMode; selected: boolean; on
           type="button"
           aria-label={`Delete ${e.name}`}
           title="Delete"
-          className="absolute top-2.5 right-2.5 hidden h-6 w-6 items-center justify-center rounded bg-panel/90 text-muted group-hover:flex hover:text-err"
+          className="absolute top-2.5 right-2.5 hidden h-6 w-6 items-center justify-center rounded bg-panel/90 text-muted group-hover:flex pointer-coarse:flex hover:text-err"
           onClick={() => {
             if (window.confirm(`Delete the theme "${e.name}"? Every device loses it.`)) void del.run();
           }}
