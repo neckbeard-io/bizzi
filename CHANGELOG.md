@@ -22,6 +22,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - The hub's log now records who asked for each pairing code (device, kind and name, never the code) and, for every newly paired device or machine, whose code it used and where it connected from. So you can trace any machine on your hub back to the device that let it in.
 
 ### Fixed
+- When bizzi restarts onto a new build (an update or a local install), this computer drops off the hub for about a second instead of about six: the new build is set up while the old one still runs, and the machine stays online until its sessions have stopped.
 - Agent sessions and terminals get the same PATH however bizzi was started. Opened from the Dock, Finder or at login, bizzi used to hand them only the system's minimal PATH, so tools installed with Homebrew or set up in your shell profile (node, npx, uvx and the like) went missing, and MCP servers that need them failed to start. bizzi now reads the PATH from your login shell when it starts.
 - On phones, the top of every page no longer sits under the status bar, so the page title and its buttons (such as **Add workspace**) can be tapped again.
 - The message box's effort chip always shows the effort level: "default effort" until a Claude session reports its level, which now happens at its first tool call instead of the end of its first reply.

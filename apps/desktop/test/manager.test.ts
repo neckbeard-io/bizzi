@@ -238,6 +238,51 @@ test('a relaunch with a different core id restarts the owned core on the new cod
   assert.equal(JSON.parse(await readFile(join(dir, 'desktop-core.json'), 'utf8')).coreId, 'bbbb2222');
 });
 
+test('an out-of-date core keeps serving while the new one is prepared', async (t) => {
+  const dir = await tempDir(t);
+  const first = manager(dir, {}, { coreId: 'aaaa1111' });
+  const old = await first.m.start();
+  assert.ok(old);
+  await first.m.detach();
+
+  // Copying and checking the new core takes a while; the old one must still be up meanwhile.
+  let oldAliveWhilePreparing: boolean | null = null;
+  const second = manager(dir, {}, {
+    coreId: 'bbbb2222',
+    resolveLaunch: async () => {
+      oldAliveWhilePreparing = isPidAlive(old.pid);
+      await new Promise((r) => setTimeout(r, 50));
+      return { command: process.execPath, args: [STUB], env: {} };
+    },
+  });
+  t.after(() => second.m.stop());
+  const conn = await second.m.start();
+  assert.ok(conn);
+  assert.equal(oldAliveWhilePreparing, true, 'the launch was resolved before the old core was stopped');
+  assert.equal(isPidAlive(old.pid), false, 'the out-of-date core was stopped');
+  assert.equal(second.m.runningCoreId, 'bbbb2222');
+});
+
+test('when the new core cannot be prepared, the out-of-date one keeps running and is adopted', async (t) => {
+  const dir = await tempDir(t);
+  const first = manager(dir, {}, { coreId: 'aaaa1111' });
+  const old = await first.m.start();
+  assert.ok(old);
+  await first.m.detach();
+
+  const second = manager(dir, {}, {
+    coreId: 'bbbb2222',
+    resolveLaunch: async () => {
+      throw new Error('no copy');
+    },
+  });
+  t.after(() => second.m.stop());
+  const conn = await second.m.start();
+  assert.equal(conn?.pid, old.pid);
+  assert.equal(second.m.status.state, 'attached');
+  assert.equal(second.m.runningCoreId, 'aaaa1111');
+});
+
 test('an out-of-date core busy with turns is told to stop without waiting for them', async (t) => {
   const dir = await tempDir(t);
   // A core whose drain would take a minute (turns in flight).
