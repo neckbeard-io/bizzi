@@ -17,7 +17,7 @@ export interface DesktopMenuItem {
   command?: string;
   /** A hash route (`#/now`) the shell opens when clicked. */
   route?: string;
-  /** Electron accelerator syntax (`CmdOrCtrl+K`); the shell's own keys (⌘C, ⇧⌘W, ⌘, …) are dropped. */
+  /** Electron accelerator syntax (`CmdOrCtrl+K`); the shell's own keys (⌘C, ⌘Q, ⌘, …) are dropped. */
   accelerator?: string;
   /** false: shown only; the key reaches the page (for the UI's switchable hotkeys). Default true. */
   registerAccelerator?: boolean;
@@ -41,7 +41,7 @@ export const APP_MENU: DesktopMenu = {
     // Ends the open session (reopenable from the sidebar's Ended group); elsewhere it closes the window.
     { label: 'Close Session', command: 'close-session', accelerator: 'CmdOrCtrl+W', registerAccelerator: false },
     // Closes the focused pane only; what it shows keeps running.
-    { label: 'Close Pane', command: 'close-pane', accelerator: 'CmdOrCtrl+Alt+W', registerAccelerator: false },
+    { label: 'Close Pane', command: 'close-pane', accelerator: 'CmdOrCtrl+Shift+W', registerAccelerator: false },
   ],
   edit: [{ label: 'Find in Session', command: 'find', accelerator: 'CmdOrCtrl+F', registerAccelerator: false }],
   view: [

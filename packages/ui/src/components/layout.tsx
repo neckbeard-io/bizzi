@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { useIsWide } from '../app/hooks.ts';
 import { panesStore, usePane } from '../app/panes.ts';
-import { hotkeyLabel, isMacPlatform } from '../lib/hotkeys.ts';
+import { HOTKEYS, hotkeyLabel, isMacPlatform } from '../lib/hotkeys.ts';
 import { IconButton, cx } from './ui.tsx';
 
 /**
@@ -58,7 +58,7 @@ export function PageHeader(props: { title: ReactNode; subtitle?: ReactNode; back
 
 /** Closes the pane, not what it shows: a session in it keeps running (spec §11.1 Panes). */
 function ClosePaneButton(props: { id: string }): ReactNode {
-  const key = hotkeyLabel({ key: 'w', alt: true }, isMacPlatform(window.bizzi?.platform ?? navigator.platform));
+  const key = hotkeyLabel(HOTKEYS.find((h) => h.id === 'closePane')!, isMacPlatform(window.bizzi?.platform ?? navigator.platform));
   // Set apart from the page's own actions (a session's red delete sits right before it).
   return (
     <div className="-mr-1 flex shrink-0 items-center border-l border-border pl-1.5">

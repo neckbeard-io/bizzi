@@ -18,6 +18,7 @@ function actions() {
       showCoreLog: () => calls.push('log'),
       openDataDir: () => calls.push('data'),
       checkForUpdates: () => calls.push('updates'),
+      closeWindow: () => calls.push('close'),
     },
   };
 }
@@ -113,15 +114,21 @@ test('⌘N, ⌘T, ⌘W, ⌘G, ⌘F and ⌘K are shown but left to the page (the 
   for (const bad of ['rm -rf', 'New', '-x', 'a--b', 'x'.repeat(65), 42, null]) assert.equal(isCommandId(bad), false, String(bad));
 });
 
-test('nothing else in the menu takes ⌘W: Close Window is ⇧⌘W, the Window menu has no Close', () => {
-  const { a } = actions();
+test('nothing else in the menu takes ⌘W or ⇧⌘W: Close Window has no key, the Window menu has no Close', () => {
+  const { a, calls } = actions();
   for (const platform of ['darwin', 'linux', 'win32'] as const) {
     const all = items(appMenu(platform, a));
     assert.deepEqual(
-      all.filter((m) => m.role === 'close').map((m) => m.accelerator),
-      ['CmdOrCtrl+Shift+W'],
-      platform,
+      all.filter((m) => m.role === 'close'),
+      [],
+      `${platform}: the close role would take ⌘W`,
     );
+    const close = all.find((m) => m.label === 'Close Window');
+    assert.ok(close, platform);
+    assert.equal(close.accelerator, undefined, platform);
+    (close.click as () => void)();
+    assert.equal(calls.at(-1), 'close');
+    assert.ok(!shellAccelerators(platform).has(acceleratorKey('CmdOrCtrl+Shift+W', platform === 'darwin')), `${platform}: ⇧⌘W is free for the UI`);
     const win = all.find((m) => m.role === 'windowMenu');
     assert.ok(Array.isArray(win?.submenu), `${platform}: explicit Window menu`);
   }
@@ -190,7 +197,7 @@ test('a page’s menu is checked: bad entries dropped, separators tidied, the sh
         { label: 'Bad id', command: 'rm -rf /' },
         { label: 'Bad route', route: 'https://evil.example' },
         { label: 'Steals copy', command: 'copy2', accelerator: 'CmdOrCtrl+C' },
-        { label: 'Steals close window', command: 'cw', accelerator: 'Cmd+Shift+W' },
+        { label: 'Steals settings', command: 'cw', accelerator: 'Cmd+,' },
         { label: 'Same key again', command: 'again', accelerator: 'CmdOrCtrl+k' },
         { label: 'Bad accel', command: 'bad', accelerator: 'K' },
         { type: 'separator' },
@@ -205,7 +212,7 @@ test('a page’s menu is checked: bad entries dropped, separators tidied, the sh
       { label: 'Ok', command: 'ok', accelerator: 'Cmd+K', registerAccelerator: false },
       { type: 'separator' },
       { label: 'Steals copy', command: 'copy2' },
-      { label: 'Steals close window', command: 'cw' },
+      { label: 'Steals settings', command: 'cw' },
       { label: 'Same key again', command: 'again' },
       { label: 'Bad accel', command: 'bad' },
     ],

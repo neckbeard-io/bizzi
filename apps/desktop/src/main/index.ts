@@ -696,6 +696,7 @@ function setAppMenu(menu: UiMenu | null): void {
     showCoreLog: () => shell.showItemInFolder(logFile),
     openDataDir: () => void shell.openPath(dataDir),
     checkForUpdates: () => checkForUpdates(),
+    closeWindow: () => win?.close(),
   };
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu(process.platform, actions, uiMenu ?? undefined)));
 }
