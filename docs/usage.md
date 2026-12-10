@@ -19,7 +19,7 @@ Billing classes (`metered` / `plan` / `budgetless`) are defined in spec §12.3 a
 | Claude (Agent SDK) | `getContextUsage()` → `totalTokens`, `percentage` | `maxTokens` / `rawMaxTokens`; `modelUsage[].contextWindow` on results | yes: categories with `id` (system_prompt, system_tools, mcp_tools, memory_files, skills, messages, autocompact_buffer, free_space, …) and `kind` (used / free / buffer / deferred) | compact-boundary messages |
 | Codex (app-server) | `ThreadTokenUsage.last` (the latest turn's input = what's in the window) | `modelContextWindow` | no | context-compaction events (verify) |
 | OpenCode v2 | latest assistant message tokens | model `limit.context` (models.dev) | no | `compaction` config (`keep.tokens`, `buffer`) |
-| agy (ACP) | `usage_update.used` (after each model call, on start, reload and model change) | `usage_update.size` | no | `compaction_update` (reported as `context.compacted`) |
+| agy (ACP) | `usage_update.used` (after each model call, on start, reload and model change) | `usage_update.size` | no | `compaction_update` (`in_progress` / `failed` / `cancelled` as `context.compacting`, `completed` as `context.compacted`) |
 | terminal mode | none | none | none | none |
 
 Today `Usage` (`packages/protocol/src/model.ts`) carries `contextWindow` but not occupancy, and `usage.updated` is the running session total. A running total is not context: summing tokens over turns overcounts, and compaction resets occupancy.
@@ -31,7 +31,8 @@ New event `context.updated { used, window, usable?, compactAt?, categories?: { i
 - `used` comes from the agent's own figure when it has one (Claude, Codex `last`), never from summing turns.
 - `usable` = window minus the agent's compaction buffer, when known. Warnings key off `usable`, not `window`.
 - `categories` only where the agent reports them (Claude). bizzi adds its own row, **bizzi overhead**, for what bizzi injects (knowledge rules, the knowledge and agent-to-agent MCP tools), estimated from the tool schemas and instruction text it sends.
-- `context.compacted { before, after }` when the agent compacts.
+- `context.compacting { state: 'started' | 'failed' | 'cancelled', error? }` while the agent compacts, from agents that say when compaction starts (Claude's `compacting` status, Codex's compaction item, ACP `compaction_update`). The timeline shows "compacting context…" and the context bar "compacting…" until `context.compacted` (or a failure) arrives. A compaction still running when its turn ends, or when the agent process is replaced, shows as stopped.
+- `context.compacted { before, after }` when the agent has compacted.
 - `context.cleared { previousRef? }` after `session.clear` (`/clear` in the composer): the agent process is stopped and a fresh one starts without resuming, so the context starts from zero. The bizzi session, its timeline, spend and budget carry on; the context bar is empty until the new process reports.
 - Agents without data report nothing; the UI shows "context unknown", never a guess.
 

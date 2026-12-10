@@ -668,7 +668,11 @@ export class ClaudeSession implements AdapterSession {
           this.#info.permissionMode = m.permissionMode;
           this.#emit({ type: 'session.info', data: { permissionMode: m.permissionMode } });
         }
-        if (m.status === 'compacting' || m.compact_result) this.#raw(m);
+        if (m.status === 'compacting') this.#emit({ type: 'context.compacting', data: { state: 'started' } });
+        else if (m.compact_result === 'failed') {
+          const error = typeof m.compact_error === 'string' && m.compact_error ? { error: m.compact_error } : {};
+          this.#emit({ type: 'context.compacting', data: { state: 'failed', ...error } });
+        }
         return;
       }
       case 'task_started': {

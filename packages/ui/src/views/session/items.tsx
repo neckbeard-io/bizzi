@@ -130,13 +130,23 @@ function RestartRow(props: { item: RestartItem }): ReactNode {
   );
 }
 
+/** Divider for a context compaction: a spinner while the agent compacts, then the sizes before and after. */
 function CompactRow(props: { item: CompactItem }): ReactNode {
   const c = props.item;
   const sizes = c.before !== undefined && c.after !== undefined ? ` · ${formatTokens(c.before)} → ${formatTokens(c.after)}` : '';
+  const text =
+    c.state === 'compacting'
+      ? 'compacting context…'
+      : c.state === 'done'
+        ? `context compacted${sizes}`
+        : c.state === 'failed'
+          ? `compaction failed${c.error ? `: ${c.error}` : ''}`
+          : 'compaction stopped';
   return (
-    <div className="flex items-center gap-3 text-xs text-muted" role="separator">
+    <div className={cx('flex items-center gap-3 text-xs', c.state === 'failed' ? 'text-err' : 'text-muted')} role="separator">
       <span className="h-px flex-1 bg-border" />
-      <span>context compacted{sizes}</span>
+      {c.state === 'compacting' ? <Spinner size={11} /> : null}
+      <span>{text}</span>
       <span className="h-px flex-1 bg-border" />
     </div>
   );

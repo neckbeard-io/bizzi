@@ -596,6 +596,9 @@ export class AcpSession implements AdapterSession {
         return;
       case 'compaction_update':
         if (u.status === 'completed') this.#emit({ type: 'context.compacted', data: {} });
+        else if (u.status === 'in_progress') this.#emit({ type: 'context.compacting', data: { state: 'started' } });
+        else if (u.status === 'failed') this.#emit({ type: 'context.compacting', data: { state: 'failed', ...(u.error ? { error: u.error } : {}) } });
+        else if (u.status === 'cancelled') this.#emit({ type: 'context.compacting', data: { state: 'cancelled' } });
         return;
       case 'notice':
         if (u.severity === 'error' || u.severity === 'warning') {

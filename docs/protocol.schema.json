@@ -1166,6 +1166,12 @@
           "$ref": "#/$defs/session:context.updated"
         }
       },
+      "context.compacting": {
+        "description": "The agent started compacting its context (`state: 'started'`), or the compaction stopped without finishing (`'failed'` with `error`, `'cancelled'`). A finished compaction is `context.compacted`. Agents that can't tell when compaction starts never emit it.",
+        "data": {
+          "$ref": "#/$defs/session:context.compacting"
+        }
+      },
       "context.compacted": {
         "data": {
           "$ref": "#/$defs/session:context.compacted"
@@ -8526,6 +8532,21 @@
           ],
           "properties": {
             "type": {
+              "const": "context.compacting"
+            },
+            "data": {
+              "$ref": "#/$defs/session:context.compacting"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "data"
+          ],
+          "properties": {
+            "type": {
               "const": "context.compacted"
             },
             "data": {
@@ -8769,6 +8790,7 @@
         "question.resolved",
         "usage.updated",
         "context.updated",
+        "context.compacting",
         "context.compacted",
         "background.updated",
         "context.cleared",
@@ -13667,6 +13689,25 @@
           "type": "number"
         }
       }
+    },
+    "session:context.compacting": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "started",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
+      ]
     },
     "session:context.updated": {
       "$ref": "#/$defs/ContextUsage"

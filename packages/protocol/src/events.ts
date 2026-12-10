@@ -146,6 +146,12 @@ export interface SessionEventMap {
   'usage.updated': Usage;
   /** Current context-window occupancy (usage.md §1.2). Agents without data never emit it. */
   'context.updated': ContextUsage;
+  /**
+   * The agent started compacting its context (`state: 'started'`), or the compaction stopped without
+   * finishing (`'failed'` with `error`, `'cancelled'`). A finished compaction is `context.compacted`.
+   * Agents that can't tell when compaction starts never emit it.
+   */
+  'context.compacting': { state: 'started' | 'failed' | 'cancelled'; error?: string };
   'context.compacted': { before?: number; after?: number };
   /**
    * The full set of background work the agent is running now (REPLACE semantics; `[]` when none is left).
