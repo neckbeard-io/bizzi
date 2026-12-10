@@ -77,7 +77,7 @@ Folder. The entries for UI features (New Workspace… ⌘N, New Session ⌘T, Cl
 ⌘F, Machines ⌘1, Go to… ⌘K, …) come from the UI: it sends them with `window.bizzi.setMenu` over
 `bizzi:menu` (`UiMenu`, `src/shared/menu.ts`; the UI's copy is `packages/ui/src/lib/appMenu.ts`), and main
 validates them and rebuilds the menu. Until a page sends its entries, and for older UIs that never do, the
-shell shows `DEFAULT_UI_MENU`. An entry either opens a hash route (`#/inbox`, sent over `bizzi:navigate`;
+shell shows `DEFAULT_UI_MENU`. An entry either opens a hash route (`#/now`, sent over `bizzi:navigate`;
 the preload sets it only if it is a `#/…` route) or sends its command id back over `bizzi:command`, which
 the preload re-dispatches as a `bizzi:command` window event. So a menu entry for a new UI feature is a UI
 change, not a new app.

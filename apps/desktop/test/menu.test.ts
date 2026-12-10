@@ -68,7 +68,7 @@ test('items open their UI routes and actions; accelerators are unique', () => {
   click(byLabel(menu, 'New Prompt…'));
   click(byLabel(menu, 'Pair a Device…'));
   click(byLabel(menu, 'Settings…'));
-  click(byLabel(menu, 'Inbox'));
+  click(byLabel(menu, 'Now'));
   click(byLabel(menu, 'Back'));
   click(byLabel(menu, 'Show Core Log'));
   click(byLabel(menu, 'Open Data Folder'));
@@ -78,7 +78,7 @@ test('items open their UI routes and actions; accelerators are unique', () => {
     'nav #/ask',
     'nav #/settings/devices',
     `nav ${SHELL_ROUTES.settings}`,
-    'nav #/inbox',
+    'nav #/now',
     'back',
     'log',
     'data',

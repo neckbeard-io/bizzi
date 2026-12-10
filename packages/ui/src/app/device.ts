@@ -1,6 +1,6 @@
 // The device's input (touch, hardware keyboard) as a store; see lib/device.ts. Width stays `useIsWide`.
 import { useSyncExternalStore } from 'react';
-import { deviceInput, isHardwareKey } from '../lib/device.ts';
+import { deviceInput, isHardwareKey, softKeyboardShown } from '../lib/device.ts';
 import type { DeviceInput } from '../lib/device.ts';
 import { loadString, saveString } from '../lib/storage.ts';
 
@@ -29,17 +29,51 @@ function update(): void {
 if (hasWindow) {
   coarseQuery?.addEventListener('change', update);
   anyFineQuery?.addEventListener('change', update);
-  // Remembered per device: a tablet that once had its keyboard attached keeps hotkeys on offer.
-  if (!seen) {
-    const onKey = (e: KeyboardEvent): void => {
-      if (!isHardwareKey(e)) return;
+  // Remembered per device: a phone or tablet that has a keyboard attached keeps hotkeys on offer...
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (seen || !isHardwareKey(e)) return;
       seen = true;
       saveString(SEEN_KEY, '1');
-      window.removeEventListener('keydown', onKey, { capture: true });
       update();
-    };
-    window.addEventListener('keydown', onKey, { capture: true });
-  }
+    },
+    { capture: true },
+  );
+  // ...until the on-screen keyboard opens, which it only does with no hardware keyboard attached: then Enter
+  // goes back to adding a line, and the next hardware key brings hotkeys back.
+  let baseline = viewportHeight();
+  let width = window.innerWidth;
+  const onResize = (): void => {
+    const h = viewportHeight();
+    // Rotation or a resized window: a new baseline, not a keyboard.
+    if (window.innerWidth !== width) {
+      width = window.innerWidth;
+      baseline = h;
+      return;
+    }
+    if (!editing()) {
+      baseline = Math.max(baseline, h);
+      return;
+    }
+    if (seen && state.touch && softKeyboardShown(baseline, h)) {
+      seen = false;
+      saveString(SEEN_KEY, '0');
+      update();
+    }
+  };
+  window.addEventListener('resize', onResize);
+  window.visualViewport?.addEventListener('resize', onResize);
+}
+
+/** The visible height: the visual viewport where there is one (it shrinks for the on-screen keyboard), else the window's. */
+function viewportHeight(): number {
+  return Math.min(window.innerHeight, window.visualViewport?.height ?? window.innerHeight);
+}
+
+function editing(): boolean {
+  const el = document.activeElement;
+  return el instanceof HTMLElement && (el.matches('input, textarea, [contenteditable]:not([contenteditable="false"])') || el.closest('.xterm') !== null);
 }
 
 export const deviceStore = {

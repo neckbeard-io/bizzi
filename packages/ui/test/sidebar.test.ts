@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { BizziClient } from '@bizzi/client';
 import type { ChannelEvent } from '@bizzi/protocol';
 import { isEmptyPrefs, mergePrefs, prefsDiff, reconcilePrefs } from '../src/lib/prefs.ts';
-import { desktopRedirect, parseHash, routeHref } from '../src/lib/router.ts';
+import { desktopRedirect, parseHash, phoneStartRedirect, routeHref } from '../src/lib/router.ts';
 import { IDLE_FOLD_AT, readGroupBy, readSectionFolds, sectionFolded } from '../src/lib/sidebarTree.ts';
 import {
   AUTO_MAX,
@@ -103,7 +103,14 @@ test('routes: #/machine/<id> and the old #/m/<id>; desktop redirects list pages 
   assert.deepEqual(desktopRedirect({ name: 'workspaces' }, true, 'm_mini'), { name: 'machine', machineId: 'm_mini' });
   assert.equal(desktopRedirect({ name: 'machines' }, false, 'm_laptop'), null, 'kept on the phone');
   assert.equal(desktopRedirect({ name: 'machines' }, true, null), null, 'nothing to open yet');
-  assert.equal(desktopRedirect({ name: 'inbox' }, true, 'm_laptop'), null);
+  assert.equal(desktopRedirect({ name: 'now' }, true, 'm_laptop'), null);
+  assert.deepEqual(desktopRedirect({ name: 'more' }, true, null), { name: 'settings', section: 'general' }, 'More is a phone page');
+  assert.equal(desktopRedirect({ name: 'more' }, false, null), null);
+  // The phone starts on Now; a page in the hash, or a wide screen, keeps its own.
+  assert.deepEqual(phoneStartRedirect('', false), { name: 'now' });
+  assert.deepEqual(phoneStartRedirect('#/', false), { name: 'now' });
+  assert.equal(phoneStartRedirect('#/machines', false), null);
+  assert.equal(phoneStartRedirect('', true), null);
   assert.equal(desktopRedirect({ name: 'machine', machineId: 'm_mini' }, true, 'm_laptop'), null);
 });
 

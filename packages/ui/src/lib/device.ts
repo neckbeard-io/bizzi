@@ -38,3 +38,11 @@ export function isHardwareKey(e: KeyEventLike): boolean {
 export function deviceInput(media: { coarse: boolean; anyFine: boolean }, hardwareKeySeen: boolean): DeviceInput {
   return { touch: media.coarse, keyboard: media.anyFine || hardwareKeySeen };
 }
+
+/**
+ * Whether the visible height dropped the way it does when an on-screen keyboard opens: by at least a
+ * quarter, and by more than a toolbar or banner could (120 px).
+ */
+export function softKeyboardShown(baseline: number, current: number): boolean {
+  return baseline > 0 && current < baseline * 0.75 && baseline - current > 120;
+}

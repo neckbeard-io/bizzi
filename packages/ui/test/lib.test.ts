@@ -47,13 +47,16 @@ test('routes round-trip', () => {
   const routes: Route[] = [
     { name: 'machine' },
     { name: 'workspaces' },
-    { name: 'inbox' },
+    { name: 'now' },
+    { name: 'more' },
     { name: 'workspace', workspaceId: 'w_1' },
     { name: 'session', sessionId: 's_1', tab: 'chat' },
     { name: 'session', sessionId: 's/odd', tab: 'changes' },
   ];
   for (const r of routes) assert.deepEqual(parseHash(routeHref(r)), r);
   assert.deepEqual(parseHash(''), { name: 'workspaces' });
+  // Old links and notifications still land on Now.
+  assert.deepEqual(parseHash('#/inbox'), { name: 'now' });
   assert.deepEqual(parseHash('#/s/s_1/bogus'), { name: 'session', sessionId: 's_1', tab: 'chat' });
 });
 

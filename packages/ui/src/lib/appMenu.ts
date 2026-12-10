@@ -15,7 +15,7 @@ export interface DesktopMenuItem {
   label: string;
   /** Sent back as a `bizzi:command` window event when clicked. Exactly one of `command` and `route`. */
   command?: string;
-  /** A hash route (`#/inbox`) the shell opens when clicked. */
+  /** A hash route (`#/now`) the shell opens when clicked. */
   route?: string;
   /** Electron accelerator syntax (`CmdOrCtrl+K`); the shell's own keys (⌘C, ⇧⌘W, ⌘, …) are dropped. */
   accelerator?: string;
@@ -46,7 +46,7 @@ export const APP_MENU: DesktopMenu = {
   edit: [{ label: 'Find in Session', command: 'find', accelerator: 'CmdOrCtrl+F', registerAccelerator: false }],
   view: [
     { label: 'Machines', route: '#/machines', accelerator: 'CmdOrCtrl+1' },
-    { label: 'Inbox', route: '#/inbox', accelerator: 'CmdOrCtrl+2' },
+    { label: 'Now', route: '#/now', accelerator: 'CmdOrCtrl+2' },
     { label: 'Knowledge', route: '#/knowledge', accelerator: 'CmdOrCtrl+3' },
     { type: 'separator' },
     { label: 'Toggle Sidebar by State', command: 'group-by-state', accelerator: 'CmdOrCtrl+G', registerAccelerator: false },

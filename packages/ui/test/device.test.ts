@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deviceInput, isHardwareKey } from '../src/lib/device.ts';
+import { deviceInput, isHardwareKey, softKeyboardShown } from '../src/lib/device.ts';
 import type { KeyEventLike } from '../src/lib/device.ts';
 
 const key = (k: string, mods: Partial<KeyEventLike> = {}): KeyEventLike => ({ key: k, metaKey: false, ctrlKey: false, altKey: false, ...mods });
@@ -31,4 +31,14 @@ test('device: touch and keyboard are independent of each other', () => {
   assert.deepEqual(deviceInput({ coarse: true, anyFine: false }, true), { touch: true, keyboard: true });
   // Desktop.
   assert.deepEqual(deviceInput({ coarse: false, anyFine: true }, false), { touch: false, keyboard: true });
+});
+
+test('device: the on-screen keyboard is a big drop in visible height, not a banner', () => {
+  // Phone portrait: 844 px, keyboard takes ~330.
+  assert.equal(softKeyboardShown(844, 510), true);
+  // Tablet landscape: 768 px, keyboard takes ~300.
+  assert.equal(softKeyboardShown(768, 460), true);
+  // A banner or toolbar appearing.
+  assert.equal(softKeyboardShown(844, 780), false);
+  assert.equal(softKeyboardShown(0, 0), false);
 });

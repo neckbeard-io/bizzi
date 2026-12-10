@@ -19,7 +19,10 @@ export type Route =
   | { name: 'pipeline'; pipelineId: string }
   /** An `agent.login` terminal session with the login helper. */
   | { name: 'login'; sessionId: string }
-  | { name: 'inbox' }
+  /** What needs you, what's running and what just finished, on every machine (spec §11.1); `#/inbox` too. The phone's start page. */
+  | { name: 'now' }
+  /** The phone's "More" tab: Knowledge, Settings and the rest; on desktop it opens Settings. */
+  | { name: 'more' }
   | { name: 'knowledge' }
   | { name: 'settings'; section: SettingsSection }
   /** One-pane mode (spec §11.2): one composer that routes the prompt; with `sessionId`, follow-ups continue it. */
@@ -38,8 +41,11 @@ export function parseHash(hash: string): Route {
       return parts[1] ? { name: 'machine', machineId: parts[1] } : { name: 'machine' };
     case 'm':
       return parts[1] ? { name: 'machine', machineId: parts[1] } : { name: 'machines' };
+    case 'now':
     case 'inbox':
-      return { name: 'inbox' };
+      return { name: 'now' };
+    case 'more':
+      return { name: 'more' };
     case 'knowledge':
       return { name: 'knowledge' };
     case 'ask':
@@ -73,8 +79,10 @@ export function routeHref(r: Route): string {
       return '#/machines';
     case 'machine':
       return r.machineId ? `#/machine/${encodeURIComponent(r.machineId)}` : '#/machine';
-    case 'inbox':
-      return '#/inbox';
+    case 'now':
+      return '#/now';
+    case 'more':
+      return '#/more';
     case 'knowledge':
       return '#/knowledge';
     case 'ask':
@@ -101,9 +109,17 @@ export function routeHref(r: Route): string {
  * open the selected machine's page instead (or the first machine's). Returns null when no redirect applies.
  */
 export function desktopRedirect(r: Route, wide: boolean, machineId: string | null): Route | null {
-  if (!wide || !machineId) return null;
+  if (!wide) return null;
+  if (r.name === 'more') return { name: 'settings', section: 'general' };
+  if (!machineId) return null;
   if (r.name === 'machines' || r.name === 'workspaces') return { name: 'machine', machineId };
   return null;
+}
+
+/** Phone: opening the app without a page (no hash, or `#/`) starts on Now; wide screens keep their start page. */
+export function phoneStartRedirect(hash: string, wide: boolean): Route | null {
+  if (wide) return null;
+  return hash.replace(/^#\/?/, '') === '' ? { name: 'now' } : null;
 }
 
 /** A pairing link the app was opened with (`…/#/pair?code=…` or `?pair=…`), e.g. from a hub's QR code. */
