@@ -5,6 +5,7 @@ import { panesStore, paneHref, takeOpenRequest, usePane } from './panes.ts';
 import type { Route } from '../lib/router.ts';
 import type { ModePref } from '../lib/theme/types.ts';
 import { useThemeMode } from './theme.ts';
+import { useHasKeyboard } from './device.ts';
 
 function subscribeHash(cb: () => void): () => void {
   window.addEventListener('hashchange', cb);
@@ -56,18 +57,19 @@ export function useIsWide(): boolean {
 
 /**
  * Puts the caret (at the end of any draft) in `ref` once, the first time `enabled` is true, so a freshly
- * opened session is ready to type into. Wide screens only, since on phones focus pops up the keyboard. Leaves
+ * opened session is ready to type into. Only with a hardware keyboard: on touch-only phones and tablets focus
+ * pops up the on-screen keyboard over what you opened. Leaves
  * focus alone when you're already typing somewhere else or a dialog is open.
  */
 export function useFocusOnOpen(ref: RefObject<HTMLTextAreaElement | HTMLInputElement | null>, enabled: boolean): void {
-  const wide = useIsWide();
+  const keyboard = useHasKeyboard();
   // A pane that isn't focused (restored beside others) leaves the caret where it is: focusing into it
   // would make it the focused pane.
   const background = usePane()?.focused === false;
   const done = useRef(false);
   useEffect(() => {
     const el = ref.current;
-    if (done.current || !enabled || !wide || !el || el.disabled) return;
+    if (done.current || !enabled || !keyboard || !el || el.disabled) return;
     done.current = true;
     if (background) return;
     const active = document.activeElement;
@@ -75,7 +77,7 @@ export function useFocusOnOpen(ref: RefObject<HTMLTextAreaElement | HTMLInputEle
     el.focus({ preventScroll: true });
     const end = el.value.length;
     el.setSelectionRange(end, end);
-  }, [ref, enabled, wide]);
+  }, [ref, enabled, keyboard]);
 }
 
 export type ThemePref = ModePref;

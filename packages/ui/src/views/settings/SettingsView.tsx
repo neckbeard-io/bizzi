@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { useBizzi, useBizziContext } from '../../app/context.tsx';
+import { useHasKeyboard } from '../../app/device.ts';
 import { navigate } from '../../app/hooks.ts';
 import { Page, PageHeader, SectionTitle } from '../../components/layout.tsx';
 import { Button, Card, Tabs } from '../../components/ui.tsx';
@@ -23,12 +24,11 @@ import { updateBridge } from '../../lib/updates.ts';
  */
 export function SettingsView(props: { section: SettingsSection }): ReactNode {
   const hub = useBizzi((s) => s.role === 'hub');
-  const items: { value: SettingsSection; label: string }[] = [
-    { value: 'general', label: 'Appearance' },
-    { value: 'hotkeys', label: 'Hotkeys' },
-    { value: 'knowledge', label: 'Knowledge' },
-    { value: 'permissions', label: 'Permissions' },
-  ];
+  // Hotkeys need a hardware keyboard: not on a touch-only phone or tablet (lib/device.ts).
+  const keyboard = useHasKeyboard();
+  const items: { value: SettingsSection; label: string }[] = [{ value: 'general', label: 'Appearance' }];
+  if (keyboard) items.push({ value: 'hotkeys', label: 'Hotkeys' });
+  items.push({ value: 'knowledge', label: 'Knowledge' }, { value: 'permissions', label: 'Permissions' });
   if (hub) items.push({ value: 'devices', label: 'Devices & machines' }, { value: 'fleet', label: 'Fleet' });
   // The desktop app updates itself and the Android app takes ui builds from its hub; browsers get new UI
   // from the server they talk to.
@@ -36,7 +36,7 @@ export function SettingsView(props: { section: SettingsSection }): ReactNode {
   const updates = updateBridge() !== undefined || phone;
   if (updates) items.push({ value: 'updates', label: 'Updates' });
   items.push({ value: 'connection', label: 'Connection' });
-  const section = ((props.section === 'devices' || props.section === 'fleet') && !hub) || (props.section === 'updates' && !updates) ? 'general' : props.section;
+  const section = items.some((i) => i.value === props.section) ? props.section : 'general';
   return (
     <Page header={<PageHeader title="Settings" subtitle="For the whole app; machine settings are on each machine's page" />}>
       <Tabs<SettingsSection> className="mb-4" value={section} onChange={(s) => navigate({ name: 'settings', section: s }, { replace: true })} items={items} />

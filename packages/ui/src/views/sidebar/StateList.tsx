@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { STATE_SECTIONS, selectMachineList, selectMachineOnline, selectSessionsByState, stateSectionsEqual } from '@bizzi/client';
 import type { StateSection, StateSessionLine } from '@bizzi/client';
 import { useBizzi } from '../../app/context.tsx';
+import { useHasKeyboard } from '../../app/device.ts';
 import { isMac } from '../../app/hotkeys.ts';
 import { Icon } from '../../components/icons.tsx';
 import { WorkspaceTile } from '../../components/labels.tsx';
@@ -28,6 +29,7 @@ const noFold = (): void => {};
  */
 export function StateList(props: { activeSessionId: string | null }): ReactNode {
   const sections = useBizzi(selectSessionsByState, stateSectionsEqual);
+  const keyboard = useHasKeyboard();
   const multiMachine = useBizzi((s) => selectMachineList(s).length > 1);
   const [folds, setFolds] = useState<Record<string, boolean>>(() => readSectionFolds(loadJson(SECTION_FOLDS_KEY)));
   const toggle = useCallback((key: string, folded: boolean) => {
@@ -41,7 +43,7 @@ export function StateList(props: { activeSessionId: string | null }): ReactNode 
     const hk = HOTKEYS.find((h) => h.id === 'groupByState')!;
     return (
       <div className="px-2 py-1 text-xs text-muted">
-        No live sessions. Start one from a workspace: switch to Workspaces ({hotkeyLabel(hk, isMac())}).
+        No live sessions. Start one from a workspace: switch to Workspaces{keyboard ? ` (${hotkeyLabel(hk, isMac())})` : ''}.
       </div>
     );
   }

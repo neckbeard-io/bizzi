@@ -155,14 +155,14 @@ function MachineSection(props: {
         onContextMenu={contextMenuHandler(() => machineMenu(store, m, { collapsed, onToggle: () => props.onToggle(m.id) }), m.name)}
         className={cx(
           'group relative flex items-center rounded-md pr-1.5',
-          phone ? 'min-h-11' : 'h-8',
+          phone ? 'min-h-11' : 'h-8 pointer-coarse:h-11',
           props.active ? (phone ? 'bg-panel-2' : ROW_SELECTED) : phone ? 'active:bg-panel-2' : ROW_HOVER,
         )}
       >
         <button
           type="button"
           onClick={() => props.onToggle(m.id)}
-          className={cx('flex shrink-0 items-center justify-center rounded-md text-muted hover:text-fg', phone ? 'h-11 w-9' : 'h-8 w-6')}
+          className={cx('flex shrink-0 items-center justify-center rounded-md text-muted hover:text-fg', phone ? 'h-11 w-9' : 'h-8 w-6 pointer-coarse:h-11 pointer-coarse:w-8')}
           aria-expanded={!collapsed}
           aria-label={collapsed ? `Expand ${m.name}` : `Collapse ${m.name}`}
         >
@@ -192,7 +192,8 @@ function MachineSection(props: {
           {totals ? <span className={cx('shrink-0 text-[11px] tabular-nums', summary.waiting > 0 ? 'text-warn' : 'text-muted')}>{totals}</span> : null}
         </a>
         {phone ? null : (
-          // Hover actions overlay the totals, so they never change the row's width.
+          // Hover actions overlay the totals, so they never change the row's width. Touch screens (a tablet's
+          // sidebar) have no hover: the same actions are on the row's long-press menu.
           <span className={cx('absolute top-1/2 right-1 hidden -translate-y-1/2 items-center gap-0.5 rounded-md pl-1 group-focus-within:flex group-hover:flex', props.active ? 'bg-row-selected' : 'bg-row-hover')}>
             <button
               type="button"
@@ -330,7 +331,7 @@ function WorkspaceNode(props: {
         }, w.name)}
         className={cx(
           'group relative flex items-center rounded-md pr-2',
-          phone ? 'min-h-11 text-sm' : 'h-7 text-[13px]',
+          phone ? 'min-h-11 text-sm' : 'h-7 text-[13px] pointer-coarse:h-10',
           highlighted ? (phone ? 'bg-panel-2' : ROW_SELECTED) : phone ? 'active:bg-panel-2' : ROW_HOVER,
           here ? 'font-medium text-fg' : 'text-fg/90',
         )}
@@ -388,7 +389,7 @@ function WorkspaceNode(props: {
         <a
           data-fit-ignore
           href={routeHref({ name: 'session', sessionId: row.urgent.sessionId, tab: 'chat' })}
-          className={cx('flex items-center gap-1.5 truncate rounded-md pr-2 pl-10 text-xs text-muted hover:text-fg', phone ? 'min-h-11 hover:bg-panel-2' : `h-6 ${ROW_HOVER}`)}
+          className={cx('flex items-center gap-1.5 truncate rounded-md pr-2 pl-10 text-xs text-muted hover:text-fg', phone ? 'min-h-11 hover:bg-panel-2' : `h-6 pointer-coarse:h-9 ${ROW_HOVER}`)}
           title={`${AGENT_LABEL[row.urgent.agent]}: ${row.urgent.text}`}
         >
           <StateSymbol state={row.urgent.state} size={12} />
@@ -419,7 +420,7 @@ function WorkspaceNode(props: {
                   <a
                     key={`ended:${item.parentId}`}
                     href={routeHref({ name: 'session', sessionId: item.parentId, tab: 'chat' })}
-                    className={cx('flex items-center rounded-md pr-2 text-[11px] text-muted hover:text-fg', phone ? 'min-h-9 active:bg-panel-2' : `h-5 ${ROW_HOVER}`)}
+                    className={cx('flex items-center rounded-md pr-2 text-[11px] text-muted hover:text-fg', phone ? 'min-h-9 active:bg-panel-2' : `h-5 pointer-coarse:h-8 ${ROW_HOVER}`)}
                     style={{ paddingLeft: nestPadding(item.indent) + CARET_SLOT + (phone ? 24 : 20) }}
                     title="Helpers of this session that have ended: open it to see them"
                   >
@@ -514,7 +515,7 @@ export function SessionLeaf(props: { line: SessionBreakdownLine; indent: number;
         <button
           type="button"
           onClick={() => props.onFold(l.sessionId)}
-          className={cx('flex shrink-0 items-center justify-center rounded text-muted hover:text-fg', phone ? 'h-11' : 'h-7')}
+          className={cx('flex shrink-0 items-center justify-center rounded text-muted hover:text-fg', phone ? 'h-11' : 'h-7 pointer-coarse:h-10')}
           style={{ width: CARET_SLOT }}
           aria-expanded={!props.folded}
           aria-label={`${props.folded ? 'Show' : 'Hide'} the helpers of ${l.title} (${helpersLabel})`}
@@ -526,7 +527,7 @@ export function SessionLeaf(props: { line: SessionBreakdownLine; indent: number;
         <span className="shrink-0" style={{ width: CARET_SLOT }} />
       )}
       <a href={routeHref({ name: 'session', sessionId: l.sessionId, tab: 'chat' })} className="block min-w-0 flex-1 pr-2" title={title} aria-current={props.active ? 'page' : undefined}>
-        <span className={cx('flex items-center gap-1.5', phone ? 'min-h-11 text-sm' : 'h-7 text-[13px]')}>
+        <span className={cx('flex items-center gap-1.5', phone ? 'min-h-11 text-sm' : 'h-7 text-[13px] pointer-coarse:h-10')}>
           <AgentMark agent={l.agent} state={l.state} size={phone ? 18 : 14} title={`${AGENT_LABEL[l.agent]} · ${MARK_LABEL[l.state]}`} />
           {l.mode === 'terminal' ? <Icon name="terminal" size={12} className="shrink-0 text-muted" /> : null}
           {props.lead}

@@ -491,6 +491,8 @@ Rules: color only carries state (identity colors below are the one exception, an
 
 **Phone:** same structure; bottom nav Machines · Inbox · Knowledge · Settings, where Machines is the tree and tapping a machine tile opens its page. Rows 1 and 2 only (row 3 folds into a PR icon on row 1). More than three marks collapse to counts (`⚠1 ◐2 ●3`). 44 px hit targets; tapping row 2 jumps straight to the waiting session; the Inbox tab badge is the total waiting count across machines; machine sections collapse and remember their state.
 
+**Layout and input are separate (phones, tablets).** Screen width picks the layout: under 768 px the phone layout (one column, bottom nav), wider the sidebar and panes. Input is decided on its own (`packages/ui/src/lib/device.ts`, `useDevice()`): *touch* is a coarse primary pointer; *keyboard* is a fine pointer anywhere (`any-pointer: fine`) or a key only a hardware keyboard sends (a ⌘/Ctrl/Alt chord, Tab, Esc, arrows) seen once on that device. A touch tablet gets the wide layout with touch-sized sidebar rows (`pointer-coarse:` variants) and no hover-only controls; without a keyboard there are no hotkeys or key hints, Enter adds a line, and composers don't take focus on open (that would pop up the on-screen keyboard). Hover-revealed controls use `pointer-fine:` or `pointer-coarse:`, never a width breakpoint.
+
 ### 11.2 One-pane mode (later)
 
 One composer, no navigation: you type what you want, and bizzi decides where it runs. The tree and session views stay available; one-pane mode is a front door, not a replacement.
