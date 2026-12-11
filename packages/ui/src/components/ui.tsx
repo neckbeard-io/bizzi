@@ -203,10 +203,16 @@ export function Textarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>): Re
   return <textarea className={cx('w-full rounded-md border border-border bg-panel px-2.5 py-2 text-sm placeholder:text-muted/70 focus:border-accent focus:outline-none', className)} {...rest} />;
 }
 
-export function Checkbox(props: { checked: boolean; onChange: (v: boolean) => void; label: string }): ReactNode {
+export function Checkbox(props: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }): ReactNode {
   return (
-    <label className="inline-flex cursor-pointer items-center gap-2 text-sm select-none">
-      <input type="checkbox" className="h-4 w-4 accent-[var(--primary)]" checked={props.checked} onChange={(e) => props.onChange(e.target.checked)} />
+    <label className={cx('inline-flex items-center gap-2 text-sm select-none', props.disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')}>
+      <input
+        type="checkbox"
+        className="h-4 w-4 accent-[var(--primary)]"
+        checked={props.checked}
+        disabled={props.disabled}
+        onChange={(e) => props.onChange(e.target.checked)}
+      />
       {props.label}
     </label>
   );

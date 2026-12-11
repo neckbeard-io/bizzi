@@ -4219,6 +4219,29 @@
         "version"
       ]
     },
+    "MachineGroup": {
+      "description": "A user-made set of machines that share global knowledge (`UserPrefs.machineGroups`).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "machineIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "machineIds"
+      ]
+    },
     "MachineInfo": {
       "type": "object",
       "properties": {
@@ -9505,6 +9528,17 @@
         "sessionExtras": {
           "description": "What bizzi adds to agent sessions on every machine: rules, the memory digest, the machine card and the bizzi-memory / bizzi-agents tools. `false` turns all of it off everywhere (the hub sends it to each machine, which keeps the last value it got); unset means on. Each machine also has its own switch (`KnowledgeSettings.enabled`); a session gets bizzi's additions only when both are on.",
           "type": "boolean"
+        },
+        "knowledgeIsolation": {
+          "description": "Keep knowledge on the machine that wrote it (knowledge.md §9.6). Unset or true: a machine receives and sees only its own rules and memories, the global ones written on machines in its group (`machineGroups`), and those the user shared with every machine. `false`: every machine gets everything, as before. The hub sends it to each machine, like `sessionExtras`.",
+          "type": "boolean"
+        },
+        "machineGroups": {
+          "description": "Machines that share their global knowledge with each other while `knowledgeIsolation` is on. A machine is in at most one group.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MachineGroup"
+          }
         }
       }
     },
@@ -11616,6 +11650,17 @@
             "sessionExtras": {
               "description": "What bizzi adds to agent sessions on every machine: rules, the memory digest, the machine card and the bizzi-memory / bizzi-agents tools. `false` turns all of it off everywhere (the hub sends it to each machine, which keeps the last value it got); unset means on. Each machine also has its own switch (`KnowledgeSettings.enabled`); a session gets bizzi's additions only when both are on.",
               "type": "boolean"
+            },
+            "knowledgeIsolation": {
+              "description": "Keep knowledge on the machine that wrote it (knowledge.md §9.6). Unset or true: a machine receives and sees only its own rules and memories, the global ones written on machines in its group (`machineGroups`), and those the user shared with every machine. `false`: every machine gets everything, as before. The hub sends it to each machine, like `sessionExtras`.",
+              "type": "boolean"
+            },
+            "machineGroups": {
+              "description": "Machines that share their global knowledge with each other while `knowledgeIsolation` is on. A machine is in at most one group.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/MachineGroup"
+              }
             }
           }
         }

@@ -33,14 +33,14 @@ export interface KnowledgeSettings {
   policy: PolicyConfig;
   /** Per-project policy (replaces preset, merges overrides over the global ones). */
   projects?: Record<string, Partial<PolicyConfig>>;
-  /** Scope used when an agent write omits `scope` (§3.3). Default: project. */
+  /** Scope used when an agent write omits `scope` (§3.3). Default: workspace. */
   defaultAgentScope: SessionScopeLevel;
 }
 
 export const DEFAULT_SETTINGS: KnowledgeSettings = {
   enabled: true,
   policy: { preset: 'balanced' },
-  defaultAgentScope: 'project',
+  defaultAgentScope: 'workspace',
 };
 
 const row = (session: PolicyDecision, workspace: PolicyDecision, project: PolicyDecision, machine: PolicyDecision, global: PolicyDecision) => ({

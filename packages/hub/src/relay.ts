@@ -13,6 +13,7 @@ import {
   NO_CAPABILITIES,
   UPDATE_NODE_METHODS,
   PROTOCOL_VERSION,
+  knowledgeReach,
   newId,
   sessionChannel,
   type AgentCapabilities,
@@ -25,6 +26,7 @@ import {
   type MachineBuild,
   type MachineInfo,
   type SessionInfo,
+  type UserPrefs,
   type WidgetValue,
   type WorkspaceInfo,
 } from '@bizzi/protocol';
@@ -125,7 +127,7 @@ export class Relay {
     this.auth = o.auth;
     this.logger = o.logger;
     this.version = o.version;
-    this.knowledge = new KnowledgeSync({ store: o.store, logger: o.logger });
+    this.knowledge = new KnowledgeSync({ store: o.store, logger: o.logger, reach: (machineId) => knowledgeReach(this.store.prefs.get(), machineId) });
     this.router = o.router ?? new Router({ logger: o.logger });
     if (o.publicUrl) this.publicUrl = o.publicUrl.replace(/\/+$/, '');
     let hubId = this.store.getMeta('hubId');
@@ -361,22 +363,26 @@ export class Relay {
     });
     for (const s of sessions) if (s.machineId === link.machineId) link.watch(sessionChannel(s.id));
     if (this.#links.get(link.machineId) === link) {
-      this.knowledge.attach(link);
-      this.#pushSessionExtras(link);
+      // Prefs first: the node checks what belongs on it against them before knowledge arrives.
+      void this.#pushNodePrefs(link).then(() => {
+        if (this.#links.get(link.machineId) === link) this.knowledge.attach(link);
+      });
     }
   }
 
   /**
-   * The everywhere switch for bizzi's additions to agent sessions (`UserPrefs.sessionExtras`) lives
-   * with the hub's prefs; each node gets it on link and on every change and keeps it, so it holds while
-   * the hub is away. A node without the pref drops the unknown key.
+   * The prefs nodes act on themselves live with the hub's prefs: the everywhere switch for bizzi's
+   * additions to agent sessions (`sessionExtras`) and knowledge isolation with its machine groups
+   * (knowledge.md §9.6). Each node gets them on link and on every change and keeps them, so they hold
+   * while the hub is away. A node without one of these prefs drops the unknown key. Never rejects.
    */
-  #pushSessionExtras(only?: LinkHandle): void {
-    const sessionExtras = this.store.prefs.get().sessionExtras !== false;
-    for (const link of only ? [only] : this.#links.values()) {
-      link.request('prefs.set', { prefs: { sessionExtras } }).catch((err: unknown) => {
-        this.logger.log('warn', 'could not send the session extras switch to a machine', { machineId: link.machineId, err });
-      });
+  async #pushNodePrefs(link: LinkHandle): Promise<void> {
+    const p = this.store.prefs.get();
+    const prefs = { sessionExtras: p.sessionExtras !== false, knowledgeIsolation: p.knowledgeIsolation !== false, machineGroups: p.machineGroups ?? [] };
+    try {
+      await link.request('prefs.set', { prefs });
+    } catch (err) {
+      this.logger.log('warn', 'could not send node prefs to a machine', { machineId: link.machineId, err });
     }
   }
 
@@ -511,10 +517,19 @@ export class Relay {
       case 'prefs.get':
         return { prefs: this.store.prefs.get() };
       case 'prefs.set': {
-        const before = this.store.prefs.get().sessionExtras !== false;
+        const before = this.store.prefs.get();
         const prefs = this.store.prefs.set(p);
         this.bus.appendGlobal({ type: 'prefs.updated', data: { prefs } });
-        if ((prefs.sessionExtras !== false) !== before) this.#pushSessionExtras();
+        const reachChanged = knowledgeReachKey(prefs) !== knowledgeReachKey(before);
+        // Machines offline now catch up when they link (prefs first, then knowledge from the start).
+        if (reachChanged) this.knowledge.resetPushes();
+        if (reachChanged || (prefs.sessionExtras !== false) !== (before.sessionExtras !== false)) {
+          for (const link of this.#links.values()) {
+            void this.#pushNodePrefs(link).then(() => {
+              if (reachChanged && this.#links.get(link.machineId) === link) this.knowledge.resend(link.machineId);
+            });
+          }
+        }
         return { prefs };
       }
       // ---- Web Push (tech-choices.md D9): hub-local, never relayed.
@@ -677,4 +692,9 @@ function isBaseline(b: unknown): b is ContextBaseline {
   if (!b || typeof b !== 'object') return false;
   const v = b as Partial<ContextBaseline>;
   return typeof v.agent === 'string' && typeof v.tokens === 'number' && Number.isFinite(v.tokens) && typeof v.samples === 'number';
+}
+
+/** Compares what decides where knowledge goes (isolation and groups). */
+function knowledgeReachKey(p: UserPrefs): string {
+  return JSON.stringify([p.knowledgeIsolation !== false, (p.machineGroups ?? []).map((g) => [g.id, [...g.machineIds].sort()])]);
 }

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { shallowEqual } from '@bizzi/client';
-import type { AgentKind, KnowledgeItemInfo, KnowledgeScope, KnowledgeScopeLevel } from '@bizzi/protocol';
+import { KNOWLEDGE_ALL_MACHINES_TAG, isReservedKnowledgeTag, type AgentKind, type KnowledgeItemInfo, type KnowledgeScope, type KnowledgeScopeLevel } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { useAction } from '../../app/hooks.ts';
 import { useTargetMachineId } from '../../app/machine.ts';
@@ -35,7 +35,9 @@ export function KnowledgeEditor(props: { target: EditorTarget; onClose: () => vo
   const [scopeProject, setScopeProject] = useState(editing?.scope.projectId ?? projects[0]?.projectId ?? '');
   const [appliesTo, setAppliesTo] = useState<AgentKind[]>(editing?.appliesTo ?? []);
   const [kind, setKind] = useState(editing?.kind ?? (type === 'memory' ? 'fact' : ''));
-  const [tags, setTags] = useState((editing?.tags ?? []).join(', '));
+  const [tags, setTags] = useState((editing?.tags ?? []).filter((t) => !isReservedKnowledgeTag(t)).join(', '));
+  const [allMachines, setAllMachines] = useState(editing?.tags.includes(KNOWLEDGE_ALL_MACHINES_TAG) ?? false);
+  const isolated = useBizzi((s) => s.prefs?.knowledgeIsolation !== false);
 
   const workspaces = useMemo(() => Object.values(ctx.workspaces ?? {}).sort((a, b) => a.name.localeCompare(b.name)), [ctx.workspaces]);
   const machines = useMemo(() => Object.values(ctx.machines).sort((a, b) => a.name.localeCompare(b.name)), [ctx.machines]);
@@ -56,7 +58,10 @@ export function KnowledgeEditor(props: { target: EditorTarget; onClose: () => vo
   const valid = title.trim().length > 0 && scopeComplete(scope);
 
   const save = useAction(async () => {
-    const common = { title: title.trim(), body, scope, appliesTo, tags: parseTags(tags) };
+    // Reserved tags aren't typed: "share with every machine" is the checkbox, any others are kept as they were.
+    const reserved = (editing?.tags ?? []).filter((t) => isReservedKnowledgeTag(t) && t !== KNOWLEDGE_ALL_MACHINES_TAG);
+    const shared = level === 'global' && allMachines ? [KNOWLEDGE_ALL_MACHINES_TAG] : [];
+    const common = { title: title.trim(), body, scope, appliesTo, tags: [...parseTags(tags).filter((t) => !isReservedKnowledgeTag(t)), ...reserved, ...shared] };
     if (editing) await store.updateKnowledge({ id: editing.id, ...common });
     else {
       const params: Parameters<typeof store.addKnowledge>[0] = { type, ...common };
@@ -111,7 +116,7 @@ export function KnowledgeEditor(props: { target: EditorTarget; onClose: () => vo
         <Field label="Details" className="sm:col-span-2">
           <Textarea value={body} onChange={(e) => setBody(e.target.value)} rows={5} placeholder="Markdown welcome" />
         </Field>
-        <Field label="Scope" hint={SCOPE_HELP[level]}>
+        <Field label="Scope" hint={level === 'global' && isolated ? (allMachines ? 'You, every project, on every machine' : 'You, every project, on this machine and its group') : SCOPE_HELP[level]}>
           <Select value={level} onChange={(e) => setLevel(e.target.value as KnowledgeScopeLevel)}>
             {levels.map((l) => (
               <option key={l} value={l}>
@@ -172,6 +177,11 @@ export function KnowledgeEditor(props: { target: EditorTarget; onClose: () => vo
               <Input value={scopeProject} onChange={(e) => setScopeProject(e.target.value)} placeholder="p_…" spellCheck={false} autoCapitalize="off" />
             )}
           </Field>
+        ) : level === 'global' && isolated ? (
+          <div className="flex flex-col justify-end pb-1">
+            <Checkbox checked={allMachines} onChange={setAllMachines} label="Share with every machine" />
+            <div className="pl-6 text-xs text-muted">Off: only the machine that wrote it and the machines in its group.</div>
+          </div>
         ) : (
           <div className="hidden sm:block" />
         )}

@@ -1,7 +1,7 @@
 // The single write pipeline (§3): every write (UI, MCP tool, harvest, extraction) resolves its
 // scope, is deduped, and goes through the policy engine, which decides active vs suggested.
 
-import { BizziError } from '@bizzi/protocol';
+import { BizziError, isReservedKnowledgeTag } from '@bizzi/protocol';
 import type { AgentKind } from '@bizzi/protocol';
 import { decide, loadSettings, policySourceOf } from './policy.ts';
 import type { KnowledgeSettings, PolicyDecision } from './policy.ts';
@@ -161,7 +161,9 @@ export function addKnowledge(store: KnowledgeStore, input: AddInput, origin: Wri
       ...(input.kind ? { kind: input.kind } : {}),
       title: input.title,
       body: input.body,
-      tags: input.tags ?? [],
+      // Reserved `bizzi:` tags (e.g. shared with every machine) are the user's: agents can't add them.
+      // Edits arrive with the old version's reserved tags already carried over (updateKnowledge).
+      tags: origin.via === 'ui' || input.supersedes?.length ? (input.tags ?? []) : (input.tags ?? []).filter((t) => !isReservedKnowledgeTag(t)),
       source: sourceOf(origin),
       status: decision === 'suggest' ? 'suggested' : 'active',
       ...(input.supersedes ? { supersedes: input.supersedes } : {}),
@@ -194,6 +196,11 @@ function assertAccess(item: KnowledgeItem, ctx: KnowledgeContext | undefined): v
   throw new BizziError('not_found', `knowledge item not found or not visible here: ${item.id}`);
 }
 
+/** An agent's tags for an edit: its own, minus any reserved ones, plus the reserved ones the item had. */
+function keepReservedTags(next: string[], cur: string[]): string[] {
+  return [...next.filter((t) => !isReservedKnowledgeTag(t)), ...cur.filter(isReservedKnowledgeTag)];
+}
+
 /**
  * Edit an item: writes a new item that `supersedes` the old one (auditable, reversible).
  * The new version goes through the policy engine; the old one is retired only once it is live.
@@ -223,7 +230,7 @@ export function updateKnowledge(
       title: patch.title ?? cur.title,
       body: patch.body ?? cur.body,
       ...(kind !== undefined ? { kind } : {}),
-      tags: patch.tags ?? cur.tags,
+      tags: origin.via === 'ui' ? (patch.tags ?? cur.tags) : keepReservedTags(patch.tags ?? cur.tags, cur.tags),
       ...(appliesTo && appliesTo.length > 0 ? { appliesTo } : {}),
       scope,
       supersedes: [id],

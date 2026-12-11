@@ -5,11 +5,12 @@
 //   push  `knowledge.sync.push` the items other machines changed since the node's last `rseq`.
 // A pull runs when a node links and on every `knowledge.changed` it emits; a push runs when it links
 // and whenever a pull from another machine brought something new. Each pull also reports the node's
-// store id; when it changes (the database was replaced) both directions start over. Every node gets every item: the
-// store's visibility rules scope them at read time, and any node can show and edit any scope.
+// store id; when it changes (the database was replaced) both directions start over. The hub keeps every item, but
+// with knowledge isolation on (knowledge.md §9.6) a node is only pushed what belongs on it (`knowledgeBelongsOn`);
+// with it off, every node gets every item and the store's visibility rules scope them at read time.
 // Work is serialized per link, so a node never sees its own pull and push interleave.
 
-import { BizziError, type KnowledgeRecord, type Logger } from '@bizzi/protocol';
+import { BizziError, knowledgeBelongsOn, type KnowledgeRecord, type Logger } from '@bizzi/protocol';
 import type { LinkHandle } from './relay.ts';
 import type { HubStore } from './store.ts';
 
@@ -20,6 +21,8 @@ export interface KnowledgeSyncOptions {
   logger: Logger;
   /** Items per request (default 500). */
   pageSize?: number;
+  /** The machines whose global knowledge `machineId` takes (`knowledgeReach`); undefined = everything. Default: everything. */
+  reach?: (machineId: string) => string[] | undefined;
 }
 
 interface LinkState {
@@ -37,12 +40,35 @@ export class KnowledgeSync {
   readonly #store: HubStore;
   readonly #log: Logger;
   readonly #page: number;
+  readonly #reach: (machineId: string) => string[] | undefined;
   readonly #links = new Map<string, LinkState>();
 
   constructor(o: KnowledgeSyncOptions) {
     this.#store = o.store;
     this.#log = o.logger.child({ component: 'knowledge-sync' });
     this.#page = o.pageSize ?? 500;
+    this.#reach = o.reach ?? (() => undefined);
+  }
+
+  /**
+   * What belongs where changed (isolation or groups): every machine, linked or not, is pushed everything
+   * again from the start on its next push, filtered by its new reach. Call `resend` for the linked ones
+   * once they have the new prefs.
+   */
+  resetPushes(): void {
+    this.#store.resetKnowledgePushes();
+  }
+
+  /**
+   * Push a linked machine everything again from the start, filtered by its reach. The node keeps
+   * whichever copy is newer, so repeats are harmless.
+   */
+  resend(machineId: string): void {
+    const st = this.#links.get(machineId);
+    if (!st || st.unsupported) return;
+    this.#store.setKnowledgeCursor(machineId, { ...this.#store.knowledgeCursor(machineId), pushedRseq: 0 });
+    st.push = true;
+    this.#kick(st);
   }
 
   /** A node link finished its initial sync: pull what it changed, push what it missed. */
@@ -163,14 +189,25 @@ export class KnowledgeSync {
       const cursor = this.#store.knowledgeCursor(machineId);
       const rows = this.#store.knowledgeAfter(cursor.pushedRseq, this.#page);
       if (rows.length === 0) break;
-      // The machine a version came from already has it (unless its store was replaced since).
-      const items = rows.filter((r) => st.pushAll || r.fromMachine !== machineId).map((r) => r.record);
+      // The machine a version came from already has it (unless its store was replaced since), and a
+      // machine only gets what belongs on it.
+      const reach = this.#reach(machineId);
+      const items = rows.filter((r) => (st.pushAll || r.fromMachine !== machineId) && belongsOn(r.record, machineId, reach)).map((r) => r.record);
       if (items.length > 0) await st.link.request('knowledge.sync.push', { machineId, items });
       if (!this.#store.isOpen || this.#links.get(machineId) !== st) return;
       this.#store.setKnowledgeCursor(machineId, { ...this.#store.knowledgeCursor(machineId), pushedRseq: rows[rows.length - 1]!.rseq });
       if (rows.length < this.#page) break;
     }
     st.pushAll = false;
+  }
+}
+
+/** A record too malformed to place goes nowhere (the receiving node would reject it anyway). */
+function belongsOn(record: KnowledgeRecord, machineId: string, reach: string[] | undefined): boolean {
+  try {
+    return knowledgeBelongsOn(record, machineId, reach);
+  } catch {
+    return false;
   }
 }
 

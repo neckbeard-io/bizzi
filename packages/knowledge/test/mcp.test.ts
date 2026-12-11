@@ -69,7 +69,7 @@ test('bizzi-memory MCP server over stdio, end to end', async () => {
     assert.match(instructions, /workspace" = only this directory on this machine/);
     assert.match(instructions, /available in this session: global, machine, project, workspace, session/);
     const memAdd = (await client.listTools()).tools.find((t) => t.name === 'memory_add')!;
-    assert.match(memAdd.description ?? '', /If you omit scope, "project" is used/);
+    assert.match(memAdd.description ?? '', /If you omit scope, "workspace" is used/);
 
     // memory_add: live at project scope (balanced policy).
     const added = await call(client, 'memory_add', {
@@ -80,7 +80,7 @@ test('bizzi-memory MCP server over stdio, end to end', async () => {
     assert.equal(added.isError, undefined);
     const sc = added.structuredContent as { id: string; status: string; scope: string; scopeDefaulted: boolean };
     assert.equal(sc.status, 'active');
-    assert.equal(sc.scope, 'project');
+    assert.equal(sc.scope, 'workspace');
     assert.equal(sc.scopeDefaulted, true);
     assert.match(textOf(added), /live now/);
 

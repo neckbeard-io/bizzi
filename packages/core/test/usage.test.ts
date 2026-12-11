@@ -228,3 +228,18 @@ test('agent profiles in prefs: validated, replaced as a whole, unknown agents dr
   ]);
   assert.deepEqual(mergeUserPrefs({ themeId: 'a', agentProfiles: [{ id: 'p', agent: 'codex', name: 'x' }] }, { agentProfiles: [] }), { themeId: 'a', agentProfiles: [] });
 });
+
+test('prefs: knowledge isolation and machine groups (one group per machine)', () => {
+  const groups = [{ id: 'g1', name: ' personal ', machineIds: ['m_A', 'm_B', 'm_A'] }];
+  assert.deepEqual(parseUserPrefsPatch({ prefs: { knowledgeIsolation: false, machineGroups: groups } }), {
+    knowledgeIsolation: false,
+    machineGroups: [{ id: 'g1', name: 'personal', machineIds: ['m_A', 'm_B'] }],
+  });
+  assert.throws(() => parseUserPrefsPatch({ prefs: { knowledgeIsolation: 'yes' } }), { code: 'bad_request' });
+  assert.throws(
+    () => parseUserPrefsPatch({ prefs: { machineGroups: [...groups, { id: 'g2', name: 'work', machineIds: ['m_B'] }] } }),
+    /m_B is in two groups/,
+  );
+  assert.throws(() => parseUserPrefsPatch({ prefs: { machineGroups: [{ id: 'g1', name: '', machineIds: [] }] } }), { code: 'bad_request' });
+  assert.deepEqual(mergeUserPrefs({ knowledgeIsolation: false }, { machineGroups: [] }), { knowledgeIsolation: false, machineGroups: [] });
+});

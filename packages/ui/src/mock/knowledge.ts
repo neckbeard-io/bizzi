@@ -240,7 +240,7 @@ export class MockKnowledge implements MockModule {
   private readonly items = new Map<string, KnowledgeItemInfo>();
   /** Live changes not dismissed yet. */
   private readonly notices = new Set<string>();
-  private settings: KnowledgeSettings = { enabled: true, preset: 'balanced', defaultAgentScope: 'project' };
+  private settings: KnowledgeSettings = { enabled: true, preset: 'balanced', defaultAgentScope: 'workspace' };
   /** workspace id → its AGENTS.md (absent: no file yet). */
   private readonly agentsMd = new Map<string, string>();
 

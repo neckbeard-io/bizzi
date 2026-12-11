@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { selectKnowledgeNoticeCount, selectKnowledgeSuggestionCount } from '@bizzi/client';
 import type { ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import type { AgentKind, KnowledgeItemInfo, KnowledgeScopeLevel } from '@bizzi/protocol';
+import { KNOWLEDGE_ALL_MACHINES_TAG, type AgentKind, type KnowledgeItemInfo, type KnowledgeScopeLevel } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { navigate, useAction } from '../../app/hooks.ts';
 import { useTargetMachineId } from '../../app/machine.ts';
@@ -256,11 +256,17 @@ const KnowledgeRow = memo(function KnowledgeRow(props: { item: KnowledgeItemInfo
         </button>
       ) : null}
       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted">
-        {it.tags.map((t) => (
-          <span key={t} className="rounded bg-panel-2 px-1.5 py-0.5">
-            #{t}
-          </span>
-        ))}
+        {it.tags.map((t) =>
+          t === KNOWLEDGE_ALL_MACHINES_TAG ? (
+            <span key={t} className="rounded bg-panel-2 px-1.5 py-0.5 text-fg">
+              every machine
+            </span>
+          ) : (
+            <span key={t} className="rounded bg-panel-2 px-1.5 py-0.5">
+              #{t}
+            </span>
+          ),
+        )}
         <span className="ml-auto">
           {provenance}
           {src.userRequested ? ' at your request' : ''} · {formatRelative(it.updatedAt)}

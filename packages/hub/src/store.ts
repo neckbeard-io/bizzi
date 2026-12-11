@@ -564,6 +564,11 @@ export class HubStore {
       .run(machineId, c.storeId ?? null, c.pulledHlc ?? null, c.pushedRseq);
   }
 
+  /** Push every machine everything again from the start (what belongs where changed, knowledge.md §9.6). */
+  resetKnowledgePushes(): void {
+    this.#db.prepare('UPDATE knowledge_cursors SET pushed_rseq = 0').run();
+  }
+
   // --- per-login usage (one row per machine that reported the login) ----------------------------
 
   putUsage(machineId: string, u: AccountUsage): void {

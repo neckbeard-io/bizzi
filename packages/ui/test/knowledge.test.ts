@@ -214,7 +214,7 @@ test('mock knowledge: list filters, inbox, accept with scope, forget, settings',
   assert.equal((await store.listKnowledge()).some((i) => i.id === item.id), false);
 
   const s = await store.setKnowledgeSettings({ preset: 'strict' });
-  assert.deepEqual(s, { enabled: true, preset: 'strict', defaultAgentScope: 'project' });
+  assert.deepEqual(s, { enabled: true, preset: 'strict', defaultAgentScope: 'workspace' });
 });
 
 test('promotion candidates: active memories that reach the workspace, not promoted yet, most specific first', () => {

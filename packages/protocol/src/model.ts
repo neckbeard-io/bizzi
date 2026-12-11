@@ -746,6 +746,22 @@ export interface UserPrefs {
    * (`KnowledgeSettings.enabled`); a session gets bizzi's additions only when both are on.
    */
   sessionExtras?: boolean;
+  /**
+   * Keep knowledge on the machine that wrote it (knowledge.md §9.6). Unset or true: a machine receives
+   * and sees only its own rules and memories, the global ones written on machines in its group
+   * (`machineGroups`), and those the user shared with every machine. `false`: every machine gets
+   * everything, as before. The hub sends it to each machine, like `sessionExtras`.
+   */
+  knowledgeIsolation?: boolean;
+  /** Machines that share their global knowledge with each other while `knowledgeIsolation` is on. A machine is in at most one group. */
+  machineGroups?: MachineGroup[];
+}
+
+/** A user-made set of machines that share global knowledge (`UserPrefs.machineGroups`). */
+export interface MachineGroup {
+  id: string;
+  name: string;
+  machineIds: string[];
 }
 
 /**

@@ -25,7 +25,7 @@ Instructions have converged on `AGENTS.md`, and skills mostly on `.agents/skills
 ### 2.1 Scopes
 
 ```
-global                     you, everywhere, every machine
+global                     you, every project (on every machine only when shared, §9.6)
  └─ machine                one machine, every project ("on server-a, scratch space is /data")
  └─ project                one project, every machine and workspace
      └─ workspace          one directory on one machine ("always do this, but only here")
@@ -63,7 +63,7 @@ interface KnowledgeItem {
 }
 ```
 
-Replicated through the hub with tombstones for forgets ([topology.md](topology.md) §5.1, §9.4 below): every node has a full copy and resolves visibility locally, so everything works offline.
+Replicated through the hub with tombstones for forgets ([topology.md](topology.md) §5.1, §9.4 below): every node has a copy of what belongs on it (§9.6) and resolves visibility locally, so everything works offline.
 
 ## 3. Control across agents: one pipeline, whichever agent
 
@@ -101,7 +101,7 @@ Batched inbox cards, one per finished session ("3 suggested memories, 1 rule"); 
 ### 3.3 Default scope for agent writes (a user setting)
 
 - The MCP tools take an explicit `scope` with guidance in the tool description ("workspace = only this directory on this machine; project = this project everywhere; …").
-- When the agent omits it: the user setting decides, default **project**.
+- When the agent omits it: the user setting decides, default **workspace** (the narrowest scope that outlives the session; it was `project` until 2026-12-11, and nothing sets project ids yet).
 - Optional: a cheap model reclassifies (e.g. absolute paths → machine/workspace; personal style → global) and flags its change in the inbox card.
 
 ### 3.3a On/off (user settings: every machine, and per machine)
@@ -291,9 +291,22 @@ Every node has its own knowledge store; the hub replicates it, so a global rule 
 - **When it runs:** pull and push when a node links; a pull on every `knowledge.changed` the node emits; a push to every other linked node when a pull brought something new. Work is serialized per link. A version is never pushed back to the machine it came from.
 - **Offline:** a node works from its local copy, and its store is its outbox. Edits made while it's offline are pulled when it reconnects. Edits made elsewhere wait in the hub's copy until it reconnects.
 - **Replaced store:** a new `storeId` (fresh data dir, restored backup) makes the hub pull everything from the node and push everything to it, the node's own old items included.
-- **Every node gets every item.** This is single-user (spec decision 1), and visibility already scopes items at read time: a `machine` rule for the mac mini sits unused in the laptop's store. In exchange, the knowledge page on any machine shows and edits every scope, including a machine that's offline.
+- **Each node gets what belongs on it** (§9.6). The hub keeps every item; with knowledge isolation off, every node gets every item too and visibility scopes them at read time.
 - Not replicated: the acceptance policy and other store settings, and harvest bookkeeping. Both stay per node.
 - An older node without `knowledge.sync.*` answers `unsupported`; the hub leaves it alone.
+
+### 9.6 Isolation and machine groups (built 2026-12-11)
+
+One person's machines aren't one pool: a work laptop and personal machines on the same hub shouldn't see each other's knowledge, in either direction. Ids already keep scoped items apart (a workspace is a random `w_…` id on one machine, so two workspaces with the same name on two machines never match), but `global` items applied everywhere, and every node stored every other node's items.
+
+- **`UserPrefs.knowledgeIsolation`** (unset = on): knowledge stays on the machine that wrote it. A machine holds and sees its own items, `global` and `project` items written on machines in its group, `tag` items (the user's, applied by tag), machine items written elsewhere for it, and `global` items the user shared with every machine. Off: every machine gets everything, as before.
+- **`UserPrefs.machineGroups`**: user-made sets of machines that share their global knowledge (e.g. compy + the laptop at home, apart from the work laptop). A machine is in at most one group. None by default.
+- **Shared with every machine:** the reserved tag `bizzi:all-machines` on a `global` item, set only from the knowledge editor ("Share with every machine"). Agent writes can't add or remove `bizzi:` tags; an agent's edit keeps the ones the item had.
+- **Home:** the machine a `machine` item names, else the one that wrote the version (`source.machineId`). `knowledgeBelongsOn` in `@bizzi/protocol` is the one rule both sides use.
+- **Hub:** keeps every item; pushes each node only what belongs on it. The prefs live with the hub's prefs and go to each node on link (before knowledge sync starts) and on change, like `sessionExtras`; a change to isolation or groups resends from the start of the hub's log, filtered by the new reach.
+- **Node:** on start and whenever the prefs change, drops what doesn't belong on it from its own store (a hard delete without a tombstone or a clock tick, so nothing replicates and the hub keeps its copy). It also refuses incoming items that don't belong, so an older hub that sends everything doesn't undo it. It never drops what it wrote.
+- **Agents:** the default write scope is `workspace`, and the bizzi-memory instructions say that even `global` stays on this machine and its group unless the user shares it.
+- **Older nodes** ignore the prefs; the hub still filters what it pushes them, and they drop other machines' items once they update.
 
 ### 9.5 Delivery
 

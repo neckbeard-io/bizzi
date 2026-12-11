@@ -515,6 +515,25 @@ export class KnowledgeStore {
     });
   }
 
+  /**
+   * Remove every item `keep` rejects from this store only (knowledge.md §9.6): a hard delete with no
+   * tombstone and no clock tick, so nothing replicates and the other machines keep their copies.
+   * Returns the removed ids.
+   */
+  drop(keep: (item: KnowledgeItem) => boolean): string[] {
+    return this.transaction(() => {
+      const gone: string[] = [];
+      const del = this.#db.prepare('DELETE FROM items WHERE id = ?');
+      for (const row of this.#db.prepare('SELECT * FROM items').all() as Row[]) {
+        const item = rowToItem(row);
+        if (keep(item)) continue;
+        del.run(item.id);
+        gone.push(item.id);
+      }
+      return gone;
+    });
+  }
+
   /** Highest HLC in the store (replication cursor). */
   maxHlc(): string | undefined {
     const row = this.#db.prepare('SELECT MAX(hlc) AS h FROM items').get() as Row | undefined;
