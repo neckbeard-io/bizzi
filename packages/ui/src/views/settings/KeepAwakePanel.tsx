@@ -10,12 +10,14 @@ const MODE_LABEL: Record<KeepAwakeMode, string> = {
   off: 'Never',
   turns: 'While a turn runs',
   turns_and_background: 'While a turn runs or background work is going',
+  always: 'Always',
 };
 
 const MODE_HINT: Record<KeepAwakeMode, string> = {
   off: 'The machine sleeps on its usual schedule, even mid-turn.',
   turns: 'While an agent works on a turn or a terminal session is busy, plus a minute and a half after.',
   turns_and_background: 'Also while an agent watches background work between turns (a CI run, a dev server, a subagent).',
+  always: 'Whenever bizzi runs, so you can reach it from your other devices any time, even when nothing is running. Pair it with "Only on a power adapter" so it still sleeps on battery.',
 };
 
 /**

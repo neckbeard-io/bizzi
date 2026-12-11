@@ -598,8 +598,8 @@ export class MockCore implements MockHost {
           // The demo's fixed work per machine decides whether the new setting holds it.
           const work = MOCK_KEEP_AWAKE_WORK[m.id] ?? { turns: 0, background: 0 };
           const turns = mode === 'off' ? 0 : work.turns;
-          const background = mode === 'turns_and_background' ? work.background : 0;
-          const ka: KeepAwakeState = { ...cur, settings, turns, background, active: cur.supported && turns + background > 0 };
+          const background = mode === 'turns_and_background' || mode === 'always' ? work.background : 0;
+          const ka: KeepAwakeState = { ...cur, settings, turns, background, active: cur.supported && (mode === 'always' || turns + background > 0) };
           if (ka.active) ka.since = cur.since ?? new Date().toISOString();
           else delete ka.since;
           next.keepAwake = ka;

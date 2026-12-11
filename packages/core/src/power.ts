@@ -200,7 +200,8 @@ export class KeepAwake {
     this.#retryMs = opts.retryMs ?? 30_000;
     this.#handoffMs = opts.handoffMs ?? 60_000;
     this.#state = this.#compute();
-    this.#published = JSON.stringify(this.#state);
+    this.#published = JSON.stringify(this.#state);    // Mode `always` holds from the start, before any work is reported.
+    if (this.#settings.mode === 'always') this.#reconcile(false);
   }
 
   get settings(): KeepAwakeSettings {
@@ -253,8 +254,13 @@ export class KeepAwake {
     const mode = this.#settings.mode;
     return {
       turns: mode === 'off' ? 0 : this.#work.turns,
-      background: mode === 'turns_and_background' ? this.#work.background : 0,
+      background: mode === 'turns_and_background' || mode === 'always' ? this.#work.background : 0,
     };
+  }
+
+  /** Whether the setting wants a hold now: mode `always`, or work that counts. */
+  #wants(counted: KeepAwakeWork): boolean {
+    return this.#settings.mode === 'always' || counted.turns + counted.background > 0;
   }
 
   #onBatteryBlocked(): boolean {
@@ -264,7 +270,7 @@ export class KeepAwake {
   #reconcile(immediate: boolean): void {
     if (this.#closed) return;
     const counted = this.#counted();
-    const wanted = this.#backend !== undefined && counted.turns + counted.background > 0;
+    const wanted = this.#backend !== undefined && this.#wants(counted);
     const needsPower = this.#backend !== undefined && !this.#settings.onBattery && (wanted || this.#hold !== undefined);
     if (needsPower) {
       this.#startPolling();
@@ -380,7 +386,7 @@ export class KeepAwake {
     if (this.#since) state.since = this.#since;
     if (this.#lingerUntil !== undefined && this.#hold) state.lingerUntil = new Date(this.#lingerUntil).toISOString();
     if (this.#power && this.#backend) state.power = this.#power.source;
-    if (counted.turns + counted.background > 0 && this.#onBatteryBlocked()) state.pausedOnBattery = true;
+    if (this.#wants(counted) && this.#onBatteryBlocked()) state.pausedOnBattery = true;
     return state;
   }
 

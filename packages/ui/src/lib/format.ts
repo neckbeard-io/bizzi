@@ -190,8 +190,10 @@ export function keepAwakeSummary(k: KeepAwakeState | undefined): string | undefi
   const why: string[] = [];
   if (k.turns) why.push(`${k.turns} ${k.turns === 1 ? 'turn' : 'turns'} running`);
   if (k.background) why.push(`${k.background} ${k.background === 1 ? 'session' : 'sessions'} with background work`);
-  if (k.pausedOnBattery) return `Not keeping awake on battery (${why.join(', ')})`;
+  const always = k.settings.mode === 'always';
+  if (k.pausedOnBattery) return why.length ? `Not keeping awake on battery (${why.join(', ')})` : 'Not keeping awake on battery';
   if (!k.active) return undefined;
+  if (always) return why.length ? `Keeping awake always (${why.join(', ')})` : 'Keeping awake always';
   if (why.length === 0) return 'Keeping awake a little longer after the last work ended';
   return `Keeping awake: ${why.join(', ')}`;
 }

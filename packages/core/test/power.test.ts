@@ -75,8 +75,9 @@ test('defaults: active turns only, on a power adapter only', () => {
 
 test('parseKeepAwakeSettings merges a partial object and rejects bad values', () => {
   assert.deepEqual(parseKeepAwakeSettings({ mode: 'turns_and_background' }, DEFAULT_KEEP_AWAKE), { mode: 'turns_and_background', onBattery: false });
+  assert.deepEqual(parseKeepAwakeSettings({ mode: 'always' }, DEFAULT_KEEP_AWAKE), { mode: 'always', onBattery: false });
   assert.deepEqual(parseKeepAwakeSettings({ onBattery: true }, DEFAULT_KEEP_AWAKE), { mode: 'turns', onBattery: true });
-  for (const bad of [null, 'off', [], { mode: 'always' }, { onBattery: 'yes' }]) {
+  for (const bad of [null, 'off', [], { mode: 'forever' }, { onBattery: 'yes' }]) {
     assert.throws(() => parseKeepAwakeSettings(bad, DEFAULT_KEEP_AWAKE), (e: unknown) => e instanceof BizziError && e.code === 'bad_request', JSON.stringify(bad));
   }
 });
@@ -177,6 +178,28 @@ test('on battery: paused unless onBattery, and the hold follows the power source
   ka.close();
 });
 
+test("mode 'always' holds with no work, follows the power source, and never lingers out", async () => {
+  const { ka, power } = make({ mode: 'always' }, { powerPollMs: 20, lingerMs: 10 });
+  ka.update({ turns: 0, background: 0 });
+  await waitFor(() => ka.state().active, 2000, 'held with nothing running');
+  ka.update({ turns: 1, background: 2 });
+  ka.update({ turns: 0, background: 0 });
+  await sleep(40);
+  assert.equal(ka.state().active, true, 'still held after work ends (no linger)');
+  assert.equal(ka.state().lingerUntil, undefined);
+  assert.equal(power.holds, 1);
+  // Adapter only: unplugged releases it, plugged back in takes it again.
+  power.source = 'battery';
+  await waitFor(() => !ka.state().active, 2000, 'release on battery');
+  assert.equal(ka.state().pausedOnBattery, true);
+  power.source = 'ac';
+  await waitFor(() => ka.state().active, 2000, 'hold on AC again');
+  // Narrowing to 'turns' with nothing running releases at once.
+  ka.setSettings({ mode: 'turns', onBattery: false });
+  assert.equal(ka.state().active, false);
+  ka.close();
+});
+
 test('no backend on this OS: supported false, nothing is held', async () => {
   const { ka } = make({}, { backend: null });
   ka.update({ turns: 1, background: 0 });
@@ -265,7 +288,7 @@ test('node: a running turn holds the machine awake; machine.set keepAwake change
     fake.sessions[0]!.emitEvent({ type: 'background.updated', data: { tasks: [] } });
     await waitFor(() => node.machine.keepAwake?.active === false, 2000, 'released after background work');
 
-    await assert.rejects(node.call('machine.set', { keepAwake: { mode: 'always' as never } }), (e: unknown) => e instanceof BizziError && e.code === 'bad_request');
+    await assert.rejects(node.call('machine.set', { keepAwake: { mode: 'forever' as never } }), (e: unknown) => e instanceof BizziError && e.code === 'bad_request');
     await node.call('machine.set', { keepAwake: { onBattery: true } });
     log.stop();
   } finally {
