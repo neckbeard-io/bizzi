@@ -583,3 +583,21 @@ test('a reply that ends by asking the user marks the session asks until the next
   const done4 = await ch.waitFor('turn.completed', (e) => e.data.turnId === fourth.turnId);
   assert.equal(done4.data.asks, undefined);
 });
+
+test('session.mcp: reaches the running agent when it supports the action, refused otherwise', async (t) => {
+  const fake = new FakeAdapter({ capabilities: { mcpControl: ['reconnect'] } });
+  const { node, workspace } = await setup(t, [fake]);
+  const session = await idleSession(node, workspace.id);
+  const ch = record(node, sessionChannel(session.id));
+
+  await node.call('session.mcp', { sessionId: session.id, server: 'linear', action: 'reconnect' });
+  assert.deepEqual(fake.last?.mcpActions, ['reconnect linear']);
+  await ch.waitFor('session.info', (e) => e.data.mcpServers?.[0]?.status === 'connected');
+
+  await assert.rejects(node.call('session.mcp', { sessionId: session.id, server: 'linear', action: 'disable' }), rejectsWith('unsupported'));
+  await assert.rejects(
+    node.call('session.mcp', { sessionId: session.id, server: 'linear', action: 'restart' as 'reconnect' }),
+    rejectsWith('bad_request'),
+  );
+  assert.deepEqual(fake.last?.mcpActions, ['reconnect linear']);
+});

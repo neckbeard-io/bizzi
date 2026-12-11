@@ -169,6 +169,15 @@
         "$ref": "#/$defs/result:session.context"
       }
     },
+    "session.mcp": {
+      "description": "Act on one MCP server of the session's running agent (capability `mcpControl` lists the actions). Resolves once the agent has done it; the new state arrives as `session.info.mcpServers`. `agent_unavailable` when the agent isn't running (it connects every server when it next starts).",
+      "params": {
+        "$ref": "#/$defs/params:session.mcp"
+      },
+      "result": {
+        "$ref": "#/$defs/result:session.mcp"
+      }
+    },
     "session.create": {
       "params": {
         "$ref": "#/$defs/params:session.create"
@@ -1594,6 +1603,13 @@
         "accountUsage": {
           "description": "The adapter emits `account.usage` snapshots (usage.md §3).",
           "type": "boolean"
+        },
+        "mcpControl": {
+          "description": "What `session.mcp` can do to one of the running agent's MCP servers (absent: nothing).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/McpServerAction"
+          }
         }
       },
       "required": [
@@ -4449,8 +4465,17 @@
         "at"
       ]
     },
+    "McpServerAction": {
+      "description": "What `session.mcp` does to one server: `reconnect` retries a failed, stale or logged-out server; `enable` / `disable` switch it on or off the way the agent's own command does (Claude saves it in its settings).",
+      "type": "string",
+      "enum": [
+        "reconnect",
+        "enable",
+        "disable"
+      ]
+    },
     "McpServerState": {
-      "description": "One MCP server a session's agent has loaded (`session.info.mcpServers`), as the agent reports it. Display only: bizzi doesn't configure these yet (spec §6.8). Servers come from the agent's own config plus the ones bizzi injects (`bizzi: true`).",
+      "description": "One MCP server a session's agent has loaded (`session.info.mcpServers`), as the agent reports it. bizzi doesn't configure these (spec §6.8), but can reconnect, enable or disable one in a running session (`session.mcp`). Servers come from the agent's own config plus the ones bizzi injects (`bizzi: true`).",
       "type": "object",
       "properties": {
         "name": {
@@ -4512,6 +4537,7 @@
         "sessions.list",
         "session.get",
         "session.context",
+        "session.mcp",
         "session.create",
         "session.fork",
         "session.delete",
@@ -5575,6 +5601,25 @@
             },
             "params": {
               "$ref": "#/$defs/params:session.context"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "session.mcp"
+            },
+            "params": {
+              "$ref": "#/$defs/params:session.mcp"
             }
           }
         },
@@ -11778,6 +11823,25 @@
         "seq"
       ]
     },
+    "params:session.mcp": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "server": {
+          "type": "string"
+        },
+        "action": {
+          "$ref": "#/$defs/McpServerAction"
+        }
+      },
+      "required": [
+        "sessionId",
+        "server",
+        "action"
+      ]
+    },
     "params:session.reopen": {
       "type": "object",
       "properties": {
@@ -13246,6 +13310,9 @@
       "required": [
         "seenThrough"
       ]
+    },
+    "result:session.mcp": {
+      "$ref": "#/$defs/Empty"
     },
     "result:session.reopen": {
       "type": "object",

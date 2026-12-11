@@ -1,7 +1,7 @@
 /**
- * Slash commands in the composer. bizzi's own (`/clear`) work on every structured agent and run
- * as session methods; the agent's advertised ones (`session.info.commands`) are sent as the message
- * text, which the agent runs itself.
+ * Slash commands in the composer. bizzi's own run in bizzi: `/clear` on every structured agent, `/mcp`
+ * (the MCP server list) where the agent reports its servers. The agent's advertised ones
+ * (`session.info.commands`) are sent as the message text, which the agent runs itself.
  */
 export interface SlashCommand {
   /** Without the leading slash. */
@@ -15,11 +15,20 @@ export interface SlashCommand {
   aliasOf?: string;
 }
 
-export type BuiltinCommand = 'clear';
+export type BuiltinCommand = 'clear' | 'mcp';
 
 export const BUILTIN_COMMANDS: readonly SlashCommand[] = [
   { name: 'clear', description: 'Fresh conversation: the agent forgets everything so far', builtin: true, aliases: ['new', 'reset'] },
+  { name: 'mcp', description: 'MCP servers: status, reconnect, enable or disable', builtin: true },
 ];
+
+/** Built-ins only some sessions have; without one, its name goes to the agent like any other command. */
+export interface BuiltinAvailability {
+  /** The session shows an MCP server list (the agent reports its servers or can act on them). */
+  mcp?: boolean;
+}
+
+const available = (name: string, has: BuiltinAvailability): boolean => name !== 'mcp' || has.mcp === true;
 
 /** Every name a built-in answers to, its aliases included. */
 const ALIASES: Readonly<Record<string, BuiltinCommand>> = Object.fromEntries(
@@ -29,12 +38,12 @@ const ALIASES: Readonly<Record<string, BuiltinCommand>> = Object.fromEntries(
 const MAX_SHOWN = 8;
 
 /** bizzi's commands first, then the agent's, each name once (bizzi's win). */
-export function sessionCommands(advertised: readonly { name: string; description?: string }[] | undefined): SlashCommand[] {
-  const out: SlashCommand[] = [...BUILTIN_COMMANDS];
+export function sessionCommands(advertised: readonly { name: string; description?: string }[] | undefined, has: BuiltinAvailability = {}): SlashCommand[] {
+  const out: SlashCommand[] = BUILTIN_COMMANDS.filter((c) => available(c.name, has));
   const seen = new Set(out.map((c) => c.name));
   for (const c of advertised ?? []) {
     const name = c.name.replace(/^\/+/, '').trim();
-    if (!name || /\s/.test(name) || seen.has(name) || ALIASES[name]) continue;
+    if (!name || /\s/.test(name) || seen.has(name) || (ALIASES[name] && available(ALIASES[name], has))) continue;
     seen.add(name);
     out.push(c.description ? { name, description: c.description } : { name });
   }
@@ -85,10 +94,11 @@ export function commandDetail(c: SlashCommand): string | undefined {
   return [c.description, names].filter(Boolean).join(' · ') || undefined;
 }
 
-/** A draft that is exactly a built-in command (`/clear`, `/new`, `/reset`), else null. */
-export function builtinCommand(text: string): BuiltinCommand | null {
+/** A draft that is exactly a built-in command this session has (`/clear`, `/new`, `/reset`, `/mcp`), else null. */
+export function builtinCommand(text: string, has: BuiltinAvailability = {}): BuiltinCommand | null {
   const m = /^\/(\w+)$/.exec(text.trim());
-  return m ? (ALIASES[m[1]!.toLowerCase()] ?? null) : null;
+  const cmd = m ? ALIASES[m[1]!.toLowerCase()] : undefined;
+  return cmd && available(cmd, has) ? cmd : null;
 }
 
 /** The draft with its first word replaced by the picked command and one space after it. */

@@ -21,6 +21,8 @@ export interface ClaudeQuery extends AsyncIterable<SDKMessage> {
   getContextUsage?(opts?: { detail?: 'summary' | 'full' }): Promise<SDKControlGetContextUsageResponse>;
   accountInfo?(): Promise<AccountInfo>;
   mcpServerStatus?(): Promise<McpServerStatus[]>;
+  reconnectMcpServer?(serverName: string): Promise<void>;
+  toggleMcpServer?(serverName: string, enabled: boolean): Promise<void>;
   supportedModels?(): Promise<ModelInfo[]>;
   /** The SDK's `get_settings` control request (not in its typings); `applied.effort` is the next turn's level. */
   getSettings?(): Promise<{ applied?: { effort?: string | null } }>;

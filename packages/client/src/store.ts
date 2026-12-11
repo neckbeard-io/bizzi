@@ -32,6 +32,7 @@ import type {
   MethodParams,
   ModelOption,
   NativeSession,
+  McpServerAction,
   MethodResult,
   OrchestrationSettings,
   PipelineInfo,
@@ -974,6 +975,11 @@ export class BizziStore {
   /** `session.context`: the agent's breakdown with details and what bizzi added at the last start. */
   async sessionContext(sessionId: string): Promise<MethodResult<'session.context'>> {
     return this.client.request('session.context', { sessionId });
+  }
+
+  /** `session.mcp`: reconnect, enable or disable one of the running agent's MCP servers. */
+  async sessionMcp(sessionId: string, server: string, action: McpServerAction): Promise<void> {
+    await this.client.request('session.mcp', { sessionId, server, action });
   }
 
   /** User-wide prefs; an older server without `prefs.*` leaves them null. */

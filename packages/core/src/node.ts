@@ -815,6 +815,12 @@ class Node implements BizziNode {
       },
       'session.get': (p) => s.get(reqString(p, 'sessionId')),
       'session.context': (p) => s.context(reqString(p, 'sessionId')),
+      'session.mcp': async (p) => {
+        const action = oneOf(p, 'action', ['reconnect', 'enable', 'disable'] as const);
+        if (!action) throw new BizziError('bad_request', 'action is required');
+        await s.mcp(reqString(p, 'sessionId'), reqString(p, 'server'), action);
+        return {};
+      },
       'session.create': async (p) => {
         const params: MethodParams<'session.create'> = {
           workspaceId: reqString(p, 'workspaceId'),

@@ -25,6 +25,7 @@ import {
   type BillingClass,
   type InputBlock,
   type Logger,
+  type McpServerAction,
   type MethodParams,
   type NativeSession,
   type QuestionAnswers,
@@ -687,6 +688,27 @@ export class Sessions {
       if (usage) out.usage = usage;
     }
     return out;
+  }
+
+  /**
+   * `session.mcp`: reconnect, enable or disable one of the running agent's MCP servers. It never starts
+   * the agent: a fresh start connects every server anyway.
+   */
+  async mcp(id: string, server: string, action: McpServerAction): Promise<void> {
+    const rt = this.#get(id);
+    this.#assertOpen(rt);
+    if (!this.#caps(rt).mcpControl?.includes(action)) throw new BizziError('unsupported', `this agent can't ${action} an MCP server`);
+    if (rt.restarting) {
+      await this.#waitForRestart(rt);
+      this.#assertOpen(rt);
+    }
+    const handle = rt.deleted ? undefined : rt.handle;
+    if (!handle?.mcp) {
+      throw new BizziError('agent_unavailable', "the agent isn't running; it connects every MCP server when it next starts");
+    }
+    await handle.mcp(server, action).catch((err: unknown) => {
+      throw toBizziError(err, 'internal');
+    });
   }
 
   /** The running agent process: version and real executable path recorded at spawn. */
