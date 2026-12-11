@@ -96,10 +96,10 @@ function FleetRow(props: { machine: MachineInfo; targets: Partial<Record<UpdateT
   return (
     <div className="grid gap-x-4 gap-y-2 p-3 text-sm lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_16rem_18rem] lg:items-center">
       <div className="min-w-0">
-        <button type="button" className="truncate text-left font-medium hover:underline" onClick={() => !isHub && navigate({ name: 'machine', machineId: m.id })} disabled={isHub}>
+        <button type="button" className="block max-w-full truncate text-left font-medium hover:underline" title={m.name} onClick={() => !isHub && navigate({ name: 'machine', machineId: m.id })} disabled={isHub}>
           {m.name}
         </button>
-        <div className="truncate text-xs text-muted">
+        <div className="truncate text-xs text-muted" title={`${fleetKind(m)} · ${platform}`}>
           {fleetKind(m)} · {platform}
         </div>
         <div className={cx('truncate text-xs', m.online ? 'font-semibold text-ok' : 'text-muted')}>
@@ -107,11 +107,13 @@ function FleetRow(props: { machine: MachineInfo; targets: Partial<Record<UpdateT
         </div>
       </div>
       <div className="min-w-0">
-        <div className="truncate font-mono text-xs" title={build?.commit ?? undefined}>
+        <div className="truncate font-mono text-xs" title={runningVersion(m)}>
           {runningVersion(m)}
-          {commit ? <span className="text-muted"> · {commit}</span> : null}
         </div>
-        <div className="truncate text-xs text-muted">{build ? (SOURCE_LABEL[build.source ?? 'unknown'] ?? build.source) : 'build not reported'}</div>
+        <div className="truncate text-xs text-muted" title={build?.commit ?? undefined}>
+          {build ? (SOURCE_LABEL[build.source ?? 'unknown'] ?? build.source) : 'build not reported'}
+          {commit ? <span className="font-mono"> · {commit}</span> : null}
+        </div>
       </div>
       {isHub ? (
         <div className="text-xs text-muted" title="The hub updates itself last, once hub-delivered updates arrive.">
