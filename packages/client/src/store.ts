@@ -215,6 +215,12 @@ export function shallowEqual<T>(a: T, b: T): boolean {
 }
 
 const ATTENTION = new Set(['waiting_approval', 'waiting_input']);
+/**
+ * How long a message (send or steer) waits for its answer. Longer than the hub's wait on the machine (60 s), so a
+ * machine that is asleep but not yet seen as offline answers late instead of the client guessing it failed while
+ * the request is still on its way.
+ */
+const DELIVERY_TIMEOUT_MS = 75_000;
 const EMPTY_AGENTS: readonly AgentListing[] = [];
 /**
  * Global events that carry a full snapshot of something `loadAll` lists anyway. Replayed copies are
@@ -1278,11 +1284,11 @@ export class BizziStore {
   }
 
   send(sessionId: string, input: string | InputBlock[]): Promise<{ turnId: string }> {
-    return this.client.request('session.send', { sessionId, input: toInput(input) });
+    return this.client.request('session.send', { sessionId, input: toInput(input) }, { timeoutMs: DELIVERY_TIMEOUT_MS });
   }
 
   async steer(sessionId: string, input: string | InputBlock[]): Promise<void> {
-    await this.client.request('session.steer', { sessionId, input: toInput(input) });
+    await this.client.request('session.steer', { sessionId, input: toInput(input) }, { timeoutMs: DELIVERY_TIMEOUT_MS });
   }
 
   async interrupt(sessionId: string): Promise<void> {

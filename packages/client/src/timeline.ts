@@ -55,6 +55,19 @@ export function steerState(item: SteerItem, tl: Pick<Timeline, 'activeTurnId'>, 
   return tl.activeTurnId === item.turnId ? 'waiting' : 'unread';
 }
 
+/**
+ * The running turn was started with this input. A send the client gave up on (the request timed out while the
+ * machine slept, or a retry was refused because a turn is already running) can still have reached the agent:
+ * when this holds, the message went through after all. Images are compared by count, text exactly.
+ */
+export function activeTurnHasInput(tl: Timeline | undefined, input: readonly InputBlock[]): boolean {
+  const item = tl?.activeTurnId ? tl.items[`turn:${tl.activeTurnId}`] : undefined;
+  if (!item || item.kind !== 'turn' || item.agent || item.auto) return false;
+  const shape = (blocks: readonly InputBlock[]): string =>
+    JSON.stringify(blocks.map((b) => (b.type === 'image' ? 'image' : b.type === 'text' ? b.text : `file:${b.path}`)));
+  return shape(item.input) === shape(input);
+}
+
 /** Steered messages of the running turn the agent hasn't read yet (item ids, oldest first). */
 export function waitingSteers(tl: Timeline | undefined): string[] {
   if (!tl?.activeTurnId) return [];

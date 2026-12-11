@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { selectMachineOnline } from '@bizzi/client';
+import { activeTurnHasInput, selectMachineOnline } from '@bizzi/client';
+import type { InputBlock } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { useHasKeyboard } from '../../app/device.ts';
 import { useAction, useFocusOnOpen } from '../../app/hooks.ts';
@@ -32,7 +33,12 @@ export function Composer(props: { sessionId: string }): ReactNode {
   const [menuClosed, setMenuClosed] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   const pendingCaret = useRef<number | null>(null);
+  // A send that failed on this side may still have reached the agent (a machine waking from sleep answers after
+  // the client gave up): once its message shows up as the running turn, it went through, so the box clears
+  // (unless it has been edited since).
+  const failed = useRef<InputBlock[] | null>(null);
   const edit = (value: string, pos: number): void => {
+    failed.current = null;
     setText(value);
     setCaret(pos);
     setMenuClosed(false);
@@ -69,11 +75,31 @@ export function Composer(props: { sessionId: string }): ReactNode {
     if (draft.pending > 0 || !draft.hasContent(text)) return;
     const input = draft.build(text);
     if (input.length === 0) return;
-    if (busy) await store.steer(sessionId, input);
-    else await store.send(sessionId, input);
+    if (busy) {
+      await store.steer(sessionId, input);
+    } else {
+      failed.current = null;
+      try {
+        await store.send(sessionId, input);
+      } catch (err) {
+        // The retry of a send that did arrive: its turn is already running.
+        if (!activeTurnHasInput(store.getState().timelines[sessionId], input)) {
+          failed.current = input;
+          throw err;
+        }
+      }
+    }
     setText('');
     draft.clear();
   });
+  const sentAfterAll = useBizzi((s) => failed.current !== null && activeTurnHasInput(s.timelines[sessionId], failed.current));
+  useEffect(() => {
+    if (!sentAfterAll || !send.error) return;
+    failed.current = null;
+    setText('');
+    draft.clear();
+    send.reset();
+  }, [sentAfterAll, send.error]);
   const ready = draft.hasContent(text) && draft.pending === 0;
   const interrupt = useAction(() => store.interrupt(sessionId));
   const interruptRef = useRef(interrupt);

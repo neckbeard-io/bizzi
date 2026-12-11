@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { SessionEvent, SessionEventBody } from '@bizzi/protocol';
-import { emptyTimeline, reduceTimeline, timelineItems } from '../src/index.ts';
+import { activeTurnHasInput, emptyTimeline, reduceTimeline, timelineItems } from '../src/index.ts';
 
 function script(bodies: SessionEventBody[], ch = 'session:s_1'): SessionEvent[] {
   return bodies.map((b, i) => ({ ...b, ch, seq: i + 1, ts: new Date(Date.UTC(2026, 10, 5, 12, 0, i)).toISOString() }) as SessionEvent);
@@ -200,4 +200,19 @@ test('subagent messages keep the Agent call they belong to', () => {
   assert.ok(r?.kind === 'reasoning' && r.parentToolId === 'tc_a');
   const main = tl.items['msg:m2'];
   assert.ok(main?.kind === 'message' && main.parentToolId === undefined);
+});
+
+test('activeTurnHasInput: a failed send whose message is the running turn went through', () => {
+  const image = { type: 'image' as const, mediaType: 'image/png', dataBase64: 'AAAA' };
+  const sent = [{ type: 'text' as const, text: 'list the mcp servers' }, image];
+  let tl = emptyTimeline('s_1');
+  assert.equal(activeTurnHasInput(tl, sent), false);
+  tl = reduceTimeline(tl, script([{ type: 'turn.started', data: { turnId: 't_1', input: [{ type: 'text', text: 'list the mcp servers' }, { ...image, dataBase64: 'BBBB' }] } }]));
+  assert.equal(activeTurnHasInput(tl, sent), true);
+  assert.equal(activeTurnHasInput(tl, [{ type: 'text', text: 'list the mcp servers' }]), false);
+  assert.equal(activeTurnHasInput(tl, [{ type: 'text', text: 'something else' }, image]), false);
+  const done = reduceTimeline(tl, script([{ type: 'turn.completed', data: { turnId: 't_1', stopReason: 'end_turn' } }]).map((e) => ({ ...e, seq: 2 })));
+  assert.equal(activeTurnHasInput(done, sent), false);
+  const auto = reduceTimeline(emptyTimeline('s_1'), script([{ type: 'turn.started', data: { turnId: 't_2', input: sent, auto: true } }]));
+  assert.equal(activeTurnHasInput(auto, sent), false);
 });
