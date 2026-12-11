@@ -17,6 +17,7 @@ import type {
   KeepAwakeSettings,
   KeepAwakeState,
   MachineInfo,
+  McpServerState,
   MachineUpdatePrefs,
   MachineRole,
   MethodName,
@@ -102,6 +103,8 @@ export class MockCore implements MockHost {
   private readonly machineMap = new Map<string, MachineInfo>();
   private readonly workspaceMap = new Map<string, WorkspaceInfo>();
   private readonly sessionMap = new Map<string, SessionInfo>();
+  /** Each seeded session's MCP servers, so `session.mcp` can change them. */
+  private readonly mcpBySession = new Map<string, McpServerState[]>();
   private readonly runs = new Map<string, Run>();
   private readonly termLine = new Map<string, string>();
   private readonly termHandlers = new Map<string, (data: string) => void>();
@@ -241,6 +244,18 @@ export class MockCore implements MockHost {
     }
   }
 
+  private seedMcp(sessionId: string): McpServerState[] {
+    const list: McpServerState[] = [
+      { name: 'bizzi-memory', status: 'connected', bizzi: true, tools: ['memory_search', 'memory_add', 'rule_add', 'knowledge_update', 'knowledge_forget'] },
+      { name: 'bizzi-agents', status: 'connected', bizzi: true, tools: ['session_start', 'session_wait', 'session_read', 'session_stop'] },
+      { name: 'playwright', status: 'connected', source: 'user', tools: ['browser_navigate', 'browser_click', 'browser_snapshot'] },
+      { name: 'linear', status: 'needs-auth', source: 'claudeai' },
+      { name: 'postgres', status: 'failed', source: 'project', error: 'spawn uvx ENOENT' },
+    ];
+    this.mcpBySession.set(sessionId, list);
+    return list;
+  }
+
   private emitS(sessionId: string, body: SessionEventBody, ts?: string): void {
     this.emit(sessionChannel(sessionId), body, ts);
   }
@@ -300,13 +315,7 @@ export class MockCore implements MockHost {
           permissionMode: 'default',
           effort: 'high',
           commands: [{ name: '/review' }, { name: '/compact' }],
-          mcpServers: [
-            { name: 'bizzi-memory', status: 'connected', bizzi: true, tools: ['memory_search', 'memory_add', 'rule_add', 'knowledge_update', 'knowledge_forget'] },
-            { name: 'bizzi-agents', status: 'connected', bizzi: true, tools: ['session_start', 'session_wait', 'session_read', 'session_stop'] },
-            { name: 'playwright', status: 'connected', source: 'user', tools: ['browser_navigate', 'browser_click', 'browser_snapshot'] },
-            { name: 'linear', status: 'needs-auth', source: 'claudeai' },
-            { name: 'postgres', status: 'failed', source: 'project', error: 'spawn uvx ENOENT' },
-          ],
+          mcpServers: this.seedMcp(s),
         },
       },
       at(),
@@ -784,6 +793,24 @@ export class MockCore implements MockHost {
       case 'session.get': {
         const s = this.session(p.sessionId);
         return { session: { ...s }, capabilities: CAPS_BY_AGENT[s.agent] };
+      }
+      case 'session.mcp': {
+        const list = this.mcpBySession.get(String(p.sessionId));
+        const server = list?.find((m) => m.name === p.server);
+        if (!list || !server) throw new BizziError('agent_unavailable', "the agent isn't running; it connects every MCP server when it next starts");
+        // The demo's postgres stays broken (its command isn't installed); everything else comes back.
+        const { error: _error, ...rest } = server;
+        const next: McpServerState =
+          p.action === 'disable'
+            ? { ...rest, status: 'disabled' }
+            : server.name === 'postgres'
+              ? { ...server, status: 'failed' }
+              : { ...rest, status: 'connected', tools: server.tools ?? ['list_issues', 'create_issue'] };
+        const updated = list.map((m) => (m.name === server.name ? next : m));
+        this.mcpBySession.set(String(p.sessionId), updated);
+        this.emitS(String(p.sessionId), { type: 'session.info', data: { mcpServers: updated } });
+        if (next.status === 'failed') throw new BizziError('internal', `couldn't reconnect ${server.name}: ${next.error}`);
+        return {};
       }
       case 'session.context': {
         const s = this.session(p.sessionId);

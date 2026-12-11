@@ -31,6 +31,7 @@ import {
   type ApprovalRequest,
   type EmitFn,
   type InputBlock,
+  type McpServerAction,
   type McpServerSpec,
   type QuestionAnswers,
   type QuestionItem,
@@ -301,6 +302,14 @@ export class FakeSession implements AdapterSession {
   async set(opts: { model?: string; permissionMode?: string; effort?: string }): Promise<void> {
     if (opts.model) this.#model = opts.model;
     this.#emit({ type: 'session.info', data: { ...opts } });
+  }
+
+  /** Every `session.mcp` call, as `<action> <server>`. */
+  readonly mcpActions: string[] = [];
+
+  async mcp(server: string, action: McpServerAction): Promise<void> {
+    this.mcpActions.push(`${action} ${server}`);
+    this.#emit({ type: 'session.info', data: { mcpServers: [{ name: server, status: action === 'disable' ? 'disabled' : 'connected' }] } });
   }
 
   writeTerminal(data: Uint8Array): void {

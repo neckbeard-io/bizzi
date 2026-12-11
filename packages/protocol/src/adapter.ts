@@ -9,6 +9,7 @@ import type {
   ContextUsage,
   ImportedHistoryItem,
   InputBlock,
+  McpServerAction,
   ModelOption,
   NativeSession,
   QuestionAnswers,
@@ -142,6 +143,11 @@ export interface AdapterSession {
   agentVersion?(): string | undefined;
   /** The agent's context breakdown with per-row details (`session.context`); undefined when it can't say. */
   contextDetails?(): Promise<ContextUsage | undefined>;
+  /**
+   * Reconnect, enable or disable one MCP server (`session.mcp`, capability `mcpControl`). Resolves once
+   * the agent has done it; the adapter then reports the new list as `session.info.mcpServers`.
+   */
+  mcp?(server: string, action: McpServerAction): Promise<void>;
 }
 
 export interface AgentAdapter {

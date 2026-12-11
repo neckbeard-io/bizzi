@@ -26,6 +26,7 @@ import type {
   HistorySearchResult,
   InputBlock,
   InstallAction,
+  McpServerAction,
   InstallPlan,
   KnowledgeInboxCard,
   KnowledgeItemInfo,
@@ -202,6 +203,12 @@ export interface Methods {
    * added when the agent last started (absent before it started since the node did).
    */
   'session.context': { params: { sessionId: string }; result: { usage?: ContextUsage; injection?: SessionInjection } };
+  /**
+   * Act on one MCP server of the session's running agent (capability `mcpControl` lists the actions).
+   * Resolves once the agent has done it; the new state arrives as `session.info.mcpServers`.
+   * `agent_unavailable` when the agent isn't running (it connects every server when it next starts).
+   */
+  'session.mcp': { params: { sessionId: string; server: string; action: McpServerAction }; result: Empty };
   'session.create': {
     params: {
       workspaceId: string;

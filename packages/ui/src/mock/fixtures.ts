@@ -133,6 +133,7 @@ const CLAUDE_CAPS: AgentCapabilities = {
   skills: true,
   images: true,
   mcpInjection: 'launch',
+  mcpControl: ['reconnect', 'enable', 'disable'],
   instructionInjection: 'system-append',
   usage: 'tokens+cost',
   terminal: true,

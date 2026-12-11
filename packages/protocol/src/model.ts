@@ -514,8 +514,8 @@ export const MAX_BACKGROUND_DESCRIPTION = 200;
 
 /**
  * One MCP server a session's agent has loaded (`session.info.mcpServers`), as the agent reports it.
- * Display only: bizzi doesn't configure these yet (spec §6.8). Servers come from the agent's own config
- * plus the ones bizzi injects (`bizzi: true`).
+ * bizzi doesn't configure these (spec §6.8), but can reconnect, enable or disable one in a running
+ * session (`session.mcp`). Servers come from the agent's own config plus the ones bizzi injects (`bizzi: true`).
  */
 export interface McpServerState {
   name: string;
@@ -532,6 +532,12 @@ export interface McpServerState {
   tools?: string[];
   error?: string;
 }
+
+/**
+ * What `session.mcp` does to one server: `reconnect` retries a failed, stale or logged-out server;
+ * `enable` / `disable` switch it on or off the way the agent's own command does (Claude saves it in its settings).
+ */
+export type McpServerAction = 'reconnect' | 'enable' | 'disable';
 
 export const MAX_MCP_SERVERS = 100;
 export const MAX_MCP_TOOLS = 200;

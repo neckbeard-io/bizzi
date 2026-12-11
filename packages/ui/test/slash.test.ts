@@ -59,3 +59,13 @@ test('aliases show up in the menu under the name you typed', () => {
   assert.equal(commandDetail({ name: 'compact' }), undefined);
   assert.equal(builtinCommand(`/${n[0]!.name}`), 'clear');
 });
+
+test('/mcp is bizzi\'s only where the session shows an MCP list; elsewhere it goes to the agent', () => {
+  const advertised = [{ name: 'mcp', description: 'Manage MCP servers' }, { name: 'compact' }];
+  assert.deepEqual(sessionCommands(advertised).map((c) => [c.name, c.builtin ?? false]), [['clear', true], ['mcp', false], ['compact', false]]);
+  assert.deepEqual(sessionCommands(advertised, { mcp: true }).map((c) => [c.name, c.builtin ?? false]), [['clear', true], ['mcp', true], ['compact', false]]);
+  assert.equal(builtinCommand('/mcp'), null);
+  assert.equal(builtinCommand(' /MCP ', { mcp: true }), 'mcp');
+  assert.equal(builtinCommand('/mcp reconnect linear', { mcp: true }), null);
+  assert.equal(builtinCommand('/clear', { mcp: true }), 'clear');
+});

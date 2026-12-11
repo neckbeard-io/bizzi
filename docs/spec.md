@@ -307,22 +307,27 @@ Any agent or shell in a PTY under a small detached per-session supervisor (survi
 
 agy in terminal mode (its TUI) takes `--conversation`, `--model`, `--effort` and `--mode` at launch (checked against `agy --help` 1.5.20); everything else happens in the TUI.
 
-### 6.8 MCP servers: shown, not yet configured
+### 6.8 MCP servers: shown and reconnected, not yet configured
 
-**Built (display).** Structured sessions report the MCP servers their agent has loaded in `session.info.mcpServers` (`McpServerState[]`, REPLACE semantics: the full list each time). Each entry has a name, a status (`connected`, `pending`, `needs-auth`, `failed`, `disabled`), where the agent's config defines it (`source`), `bizzi: true` for the servers bizzi injects (bizzi-memory, bizzi-agents), the tool names when connected, and the error. The session header shows an `MCP n` chip that leads with the worst state (✗ failed, ⚠ needs login, ◐ starting); clicking it lists every server with its tools.
+**Built (display).** Structured sessions report the MCP servers their agent has loaded in `session.info.mcpServers` (`McpServerState[]`, REPLACE semantics: the full list each time). Each entry has a name, a status (`connected`, `pending`, `needs-auth`, `failed`, `disabled`), where the agent's config defines it (`source`), `bizzi: true` for the servers bizzi injects (bizzi-memory, bizzi-agents), the tool names when connected, and the error. The session header shows an `MCP n` chip that leads with the worst state (✗ failed, ⚠ needs login, ◐ starting); clicking it lists every server with its tools. Typing `/mcp` in the message box opens the same list (a bizzi command wherever the session has a list; elsewhere `/mcp` goes to the agent as before).
+
+**Built (reconnect, enable, disable).** `session.mcp { sessionId, server, action }` acts on one server of the running agent: `reconnect` drops the connection and connects again (a failed server, a stale one, or one you just logged in to outside bizzi), `enable` / `disable` switch it on or off the way the agent's own `/mcp` does. Capability `mcpControl` lists the actions an agent supports; the list shows a button for each (Reconnect stands out on failed and needs-login servers, and a "Reconnect n" button retries every broken one at once). It resolves once the agent has done it and the adapter re-reads the list, so the new state (or the error) shows right away; an error also reaches the caller. It never starts the agent: when the agent isn't running it fails with `agent_unavailable`, since a fresh start connects every server anyway.
+
+- **Claude:** the SDK's `reconnectMcpServer(name)` and `toggleMcpServer(name, enabled)`, then `mcpServerStatus()` with fresh polling while the server is starting. Like Claude Code's own `/mcp`, a toggle is saved in Claude's settings (`disabledMcpServers`), so it carries over to later sessions in that project.
+- **Codex, OpenCode, agy:** not wired (Codex's app server only reloads its whole MCP config, `config/mcpServer/reload`). No `mcpControl`, so the list stays read-only for them.
 
 - **Claude:** `mcpServerStatus()` once the session starts, again whenever a turn's `init` message shows different states, and every 3 s (up to a minute) while a server is still starting.
 - **Codex:** `mcpServerStatus/list` at start, updated by `mcpServer/startupStatus/updated` notifications, and listed again (debounced) when a server comes up so its tools show.
 - **Not yet:** OpenCode (its server has an MCP status endpoint; not wired), agy (ACP doesn't report MCP status) and terminal sessions (nothing to read), API chat (no MCP). These never send the field, so no chip shows.
 - The list is what the agent last reported. After the agent process exits it stays as it was until the session resumes and reports again.
 
-**Not built: configuring MCP servers.** bizzi can't yet add, remove, enable, disable or log in to an MCP server. Servers come from each agent's own config (`claude mcp`, `~/.claude.json`, `.mcp.json`; Codex `config.toml`; OpenCode `opencode.json`) plus what bizzi injects at launch (§6 `mcpInjection`, §12.5). Open design questions for when it's built:
+**Not built: configuring MCP servers.** bizzi can't yet add, remove or log in to an MCP server, and it only enables or disables one through a running agent. Servers come from each agent's own config (`claude mcp`, `~/.claude.json`, `.mcp.json`; Codex `config.toml`; OpenCode `opencode.json`) plus what bizzi injects at launch (§6 `mcpInjection`, §12.5). Open design questions for when it's built:
 
 1. **Where a server is defined.** Either bizzi keeps one list per scope (machine, project, workspace, like knowledge scopes) and injects it into every agent at launch, or bizzi writes each agent's own config files. Injection works the same across agents and leaves their files alone, but servers bizzi adds wouldn't exist outside bizzi. Writing config files is the opposite.
 2. **Secrets.** Env vars and headers (API tokens) belong in bizzi's secret store, never in the wire protocol or the event log.
-3. **OAuth logins** (`needs-auth`): Claude and Codex each run their own MCP OAuth flow (Codex: `mcpServer/oauthLogin`). A "Log in" button per server would start the agent's flow and show its URL like `login.prompt`.
+3. **OAuth logins** (`needs-auth`): Claude and Codex each run their own MCP OAuth flow (Codex: `mcpServer/oauthLogin`). A "Log in" button per server would start the agent's flow and show its URL like `login.prompt`. Claude's CLI has control requests for it (`mcp_authenticate`, `mcp_oauth_callback_url`) that the SDK doesn't document yet.
 4. **Applying changes to a live session**: Claude can swap servers mid-session (`setMcpServers`); Codex and OpenCode need a restart or a runtime registration. The UI has to say which applies.
-5. **Per-session toggles** (switching a server off for one session to save context) versus persistent config.
+5. **Toggles without a running agent.** Disable in the list goes through the running Claude agent (which saves it); switching servers off for any agent, or before a session starts, needs bizzi-side config.
 
 ## 7. ADE provisioning
 

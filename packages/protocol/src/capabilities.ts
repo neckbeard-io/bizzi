@@ -1,4 +1,4 @@
-import type { SessionMode } from './model.ts';
+import type { McpServerAction, SessionMode } from './model.ts';
 
 /** What an agent adapter supports. UIs gate controls on this, never on the agent name. */
 export interface AgentCapabilities {
@@ -37,6 +37,8 @@ export interface AgentCapabilities {
   backgroundTasks?: boolean;
   /** The adapter emits `account.usage` snapshots (usage.md §3). */
   accountUsage?: boolean;
+  /** What `session.mcp` can do to one of the running agent's MCP servers (absent: nothing). */
+  mcpControl?: McpServerAction[];
 }
 
 export const NO_CAPABILITIES: AgentCapabilities = {

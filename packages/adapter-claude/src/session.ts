@@ -11,6 +11,7 @@ import type {
   EmitFn,
   InputBlock,
   Logger,
+  McpServerAction,
   McpServerState,
   PlanItem,
   QuestionAnswers,
@@ -1059,6 +1060,23 @@ export class ClaudeSession implements AdapterSession {
         void this.#refreshMcp();
       }, this.#cfg.mcpPollMs ?? 3000);
       this.#mcpTimer.unref?.();
+    }
+  }
+
+  /** `session.mcp`: reconnect, enable or disable one server, then report the new list. */
+  async mcp(server: string, action: McpServerAction): Promise<void> {
+    this.#assertRunning();
+    const q = this.#q!;
+    if (!(action === 'reconnect' ? q.reconnectMcpServer : q.toggleMcpServer)) {
+      throw new BizziError('unsupported', `this Claude Code version can't ${action} an MCP server`);
+    }
+    try {
+      if (action === 'reconnect') await q.reconnectMcpServer!(server);
+      else await q.toggleMcpServer!(server, action === 'enable');
+    } finally {
+      // Fresh polls: a reconnect can leave the server starting for a while, and a failure still changes its state.
+      this.#mcpPolls = 0;
+      await this.#refreshMcp();
     }
   }
 

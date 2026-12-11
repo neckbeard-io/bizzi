@@ -83,6 +83,7 @@ const STRUCTURED_CAPABILITIES: AgentCapabilities = {
   skills: true,
   images: true,
   mcpInjection: 'launch',
+  mcpControl: ['reconnect', 'enable', 'disable'],
   instructionInjection: 'system-append',
   usage: 'tokens+cost',
   terminal: false,

@@ -16,6 +16,7 @@ import { isStopKey } from '../../lib/hotkeys.ts';
 import { applyCommand, builtinCommand, commandDetail, matchCommands, sessionCommands, slashQuery } from '../../lib/slash.ts';
 import type { SlashCommand } from '../../lib/slash.ts';
 import { AttachImageButton, AttachmentTray, useDraftAttachments } from './Attachments.tsx';
+import { McpServersModal } from './McpChip.tsx';
 
 export function Composer(props: { sessionId: string }): ReactNode {
   const { sessionId } = props;
@@ -26,6 +27,8 @@ export function Composer(props: { sessionId: string }): ReactNode {
   const activeTurn = useBizzi((s) => s.timelines[sessionId]?.activeTurnId ?? null);
   const online = useBizzi((s) => selectMachineOnline(s, s.sessions[sessionId]?.machineId));
   const advertised = useBizzi((s) => s.timelines[sessionId]?.info.commands);
+  const hasMcpList = useBizzi((s) => (s.timelines[sessionId]?.info.mcpServers?.length ?? 0) > 0 || (s.capabilities[sessionId]?.mcpControl?.length ?? 0) > 0);
+  const [mcpOpen, setMcpOpen] = useState(false);
   // Unsent text survives reloads and app restarts.
   const [text, setText] = useDraft(sessionId);
   const [caret, setCaret] = useState(0);
@@ -46,7 +49,8 @@ export function Composer(props: { sessionId: string }): ReactNode {
   };
   const draft = useDraftAttachments({ text, onChange: edit, textarea: ref, images: caps?.images ?? true });
 
-  const commands = useMemo(() => sessionCommands(advertised), [advertised]);
+  const builtins = useMemo(() => ({ mcp: hasMcpList }), [hasMcpList]);
+  const commands = useMemo(() => sessionCommands(advertised, builtins), [advertised, builtins]);
   const query = menuClosed ? null : slashQuery(text, caret);
   const menu = useMemo(
     () => (query === null ? [] : matchCommands(commands, query).map((c) => {
@@ -65,7 +69,13 @@ export function Composer(props: { sessionId: string }): ReactNode {
   useFocusOnOpen(ref, !closed);
 
   const send = useAction(async () => {
-    if (builtinCommand(text) === 'clear') {
+    const builtin = builtinCommand(text, builtins);
+    if (builtin === 'mcp') {
+      setMcpOpen(true);
+      setText('');
+      return;
+    }
+    if (builtin === 'clear') {
       if (busy) throw new Error('The agent is working: wait for it or stop it before clearing.');
       await store.clearSession(sessionId);
       setText('');
@@ -187,6 +197,7 @@ export function Composer(props: { sessionId: string }): ReactNode {
 
   return (
     <div className="pb-safe shrink-0 border-t border-border bg-panel">
+      {mcpOpen ? <McpServersModal sessionId={sessionId} onClose={() => setMcpOpen(false)} /> : null}
       <div className="mx-auto max-w-3xl px-3 pt-2 pb-2 md:px-5">
         <ErrorText error={send.error ?? interrupt.error ?? draft.error} />
         <div className="relative">

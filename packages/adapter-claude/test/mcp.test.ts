@@ -70,3 +70,63 @@ test('session reports MCP servers at start, polls while one is starting, and re-
   assert.equal(reads, settled);
   await session.stop();
 });
+
+test('session.mcp: reconnect and enable/disable reach the SDK, then the new list is reported', async () => {
+  let statuses: Partial<McpServerStatus>[] = [{ name: 'linear', status: 'failed', source: 'user', error: 'timed out' }];
+  const calls: string[] = [];
+  const fq = fakeQueryFn(
+    () => {},
+    (q) =>
+      Object.assign(q, {
+        mcpServerStatus: async () => statuses,
+        reconnectMcpServer: async (name: string) => {
+          calls.push(`reconnect ${name}`);
+          statuses = [{ name, status: 'connected', source: 'user' }];
+        },
+        toggleMcpServer: async (name: string, enabled: boolean) => {
+          calls.push(`${enabled ? 'enable' : 'disable'} ${name}`);
+          statuses = [{ name, status: enabled ? 'connected' : 'disabled', source: 'user' }];
+        },
+      }),
+  );
+  const adapter = new ClaudeAdapter({ claudePath: null, queryFn: fq.queryFn, hasTranscript: async () => true, mcpPollMs: 5 });
+  assert.deepEqual(adapter.capabilities('structured').mcpControl, ['reconnect', 'enable', 'disable']);
+  const c = collector();
+  const session = await adapter.start(base, c.emit, { logger: silentLogger });
+  const last = () => c.of('session.info').flatMap((i) => (i.mcpServers ? [i.mcpServers] : [])).at(-1);
+  await waitFor(() => last()?.[0]?.status === 'failed');
+
+  await session.mcp!('linear', 'reconnect');
+  assert.equal(last()?.[0]?.status, 'connected');
+  await session.mcp!('linear', 'disable');
+  assert.equal(last()?.[0]?.status, 'disabled');
+  await session.mcp!('linear', 'enable');
+  assert.deepEqual(calls, ['reconnect linear', 'disable linear', 'enable linear']);
+  assert.equal(last()?.[0]?.status, 'connected');
+  await session.stop();
+});
+
+test('session.mcp: a failed reconnect still re-reads the list, and the error reaches the caller', async () => {
+  let reads = 0;
+  const fq = fakeQueryFn(
+    () => {},
+    (q) =>
+      Object.assign(q, {
+        mcpServerStatus: async () => {
+          reads++;
+          return [{ name: 'linear', status: 'failed', error: reads > 1 ? 'still down' : 'timed out' }];
+        },
+        reconnectMcpServer: async () => {
+          throw new Error('connection refused');
+        },
+      }),
+  );
+  const adapter = new ClaudeAdapter({ claudePath: null, queryFn: fq.queryFn, hasTranscript: async () => true, mcpPollMs: 5 });
+  const c = collector();
+  const session = await adapter.start(base, c.emit, { logger: silentLogger });
+  await waitFor(() => reads === 1);
+  await assert.rejects(session.mcp!('linear', 'reconnect'), /connection refused/);
+  const last = c.of('session.info').flatMap((i) => (i.mcpServers ? [i.mcpServers] : [])).at(-1);
+  assert.equal(last?.[0]?.error, 'still down');
+  await session.stop();
+});
