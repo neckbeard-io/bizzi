@@ -71,8 +71,12 @@ export class MockThemes implements MockModule {
           if (typeof r.sessionExtras !== 'boolean') throw new BizziError('bad_request', 'prefs.sessionExtras must be a boolean');
           patch.sessionExtras = r.sessionExtras;
         }
+        if (r.knowledgeIsolation !== undefined) patch.knowledgeIsolation = r.knowledgeIsolation === true;
+        if (Array.isArray(r.machineGroups)) patch.machineGroups = r.machineGroups as UserPrefs['machineGroups'];
         this.prefs = mergePrefs(this.prefs, patch);
         if (patch.sessionExtras !== undefined) this.prefs.sessionExtras = patch.sessionExtras;
+        if (patch.knowledgeIsolation !== undefined) this.prefs.knowledgeIsolation = patch.knowledgeIsolation;
+        if (patch.machineGroups !== undefined) this.prefs.machineGroups = patch.machineGroups;
         // Agent profiles are replaced as a whole (the real server validates each one).
         if (Array.isArray(r.agentProfiles)) this.prefs.agentProfiles = structuredClone(r.agentProfiles) as UserPrefs['agentProfiles'];
         if (r.preferredProfiles && typeof r.preferredProfiles === 'object') this.prefs.preferredProfiles = { ...(r.preferredProfiles as UserPrefs['preferredProfiles']) };

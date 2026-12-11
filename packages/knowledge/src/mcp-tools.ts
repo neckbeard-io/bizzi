@@ -27,14 +27,16 @@ const SCOPE_GUIDE =
   'Scopes: "workspace" = only this directory on this machine; "project" = this project on every machine and ' +
   'workspace; "machine" = this machine, every project: facts about this computer itself (local paths, installed ' +
   'tools), not notes about a server you reach from it, which belong in the workspace you work on them from; "global" = you, ' +
-  'everywhere (personal style and preferences); "session" = this session only (scratch notes). "tag" items apply ' +
-  'on every machine with that tag; the user sets them, so you see them but cannot write at that scope.';
+  'in every project (personal style and preferences); "session" = this session only (scratch notes). "tag" items apply ' +
+  'on every machine with that tag; the user sets them, so you see them but cannot write at that scope. Unless the ' +
+  'user shares it, knowledge stays on the machine it was written on (and the machines the user grouped with it), so ' +
+  'even "global" doesn\'t reach the user\'s other machines. Prefer the narrowest scope that holds, usually "workspace".';
 
 export function serverInstructions(ctx: KnowledgeContext): string {
   const available = SESSION_SCOPE_LEVELS.filter((l) => contextHasLevel(l, ctx));
   return [
-    'bizzi-memory is a knowledge store shared by every coding agent (Claude, Codex, OpenCode, agy) and every machine ' +
-      'the user works on. Rules (prescriptive: "always use pnpm") are injected into every matching session; memories ' +
+    'bizzi-memory is a knowledge store shared by every coding agent (Claude, Codex, OpenCode, agy) on this machine ' +
+      '(and, if the user chose, their other machines). Rules (prescriptive: "always use pnpm") are injected into every matching session; memories ' +
       '(descriptive: "staging DB is on server-a:5433") are retrieved by relevance.',
     'When to use it:',
     '- Search (memory_search) before investigating something a previous session may already have figured out.',
@@ -181,7 +183,7 @@ export function createKnowledgeMcpServer(store: KnowledgeStore, ctx: KnowledgeCo
       title: 'Search bizzi memory',
       description:
         'Ranked full-text search over the memories (or rules) visible to this session: global, this machine, ' +
-        'this project, this workspace and this session, written by any agent on any machine. Use it before ' +
+        'this project, this workspace and this session, written by any agent. Use it before ' +
         're-investigating something; results are ranked by relevance, scope specificity and recency.',
       inputSchema: {
         query: z.string().min(1).describe('Keywords or a short natural-language question.'),

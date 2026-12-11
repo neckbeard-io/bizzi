@@ -11,6 +11,7 @@ import {
   type AgentKind,
   type AgentProfile,
   type DensityPref,
+  type MachineGroup,
   type SessionMode,
   type ThemeFile,
   type UserPrefs,
@@ -82,6 +83,45 @@ export function parseUserPrefsPatch(params: unknown): Partial<UserPrefs> {
     if (typeof r.sessionExtras !== 'boolean') throw new BizziError('bad_request', 'prefs.sessionExtras must be a boolean');
     out.sessionExtras = r.sessionExtras;
   }
+  if (r.knowledgeIsolation !== undefined) {
+    if (typeof r.knowledgeIsolation !== 'boolean') throw new BizziError('bad_request', 'prefs.knowledgeIsolation must be a boolean');
+    out.knowledgeIsolation = r.knowledgeIsolation;
+  }
+  if (r.machineGroups !== undefined) out.machineGroups = parseMachineGroups(r.machineGroups);
+  return out;
+}
+
+const MAX_MACHINE_GROUPS = 32;
+const MAX_GROUP_NAME = 60;
+const MAX_GROUP_MACHINES = 64;
+const GROUP_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+
+/** Validate the whole `machineGroups` list (it replaces the stored one). A machine may be in one group only. */
+function parseMachineGroups(raw: unknown): MachineGroup[] {
+  if (!Array.isArray(raw)) throw new BizziError('bad_request', 'prefs.machineGroups must be an array');
+  if (raw.length > MAX_MACHINE_GROUPS) throw new BizziError('bad_request', `at most ${MAX_MACHINE_GROUPS} machine groups`);
+  const out: MachineGroup[] = [];
+  const ids = new Set<string>();
+  const owner = new Map<string, string>();
+  for (const item of raw) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) throw new BizziError('bad_request', 'a machine group must be an object');
+    const r = item as Record<string, unknown>;
+    if (typeof r.id !== 'string' || !GROUP_ID_RE.test(r.id)) throw new BizziError('bad_request', 'machine group id is invalid');
+    if (ids.has(r.id)) throw new BizziError('bad_request', `duplicate machine group id ${r.id}`);
+    const name = typeof r.name === 'string' ? r.name.trim() : '';
+    if (!name || name.length > MAX_GROUP_NAME) throw new BizziError('bad_request', `machine group name must be 1-${MAX_GROUP_NAME} characters`);
+    if (!Array.isArray(r.machineIds) || r.machineIds.length > MAX_GROUP_MACHINES || !r.machineIds.every((m) => typeof m === 'string' && m.length > 0 && m.length <= 200)) {
+      throw new BizziError('bad_request', `machine group ${name}: machineIds must be at most ${MAX_GROUP_MACHINES} machine ids`);
+    }
+    const machineIds = [...new Set(r.machineIds as string[])];
+    for (const m of machineIds) {
+      const other = owner.get(m);
+      if (other !== undefined) throw new BizziError('bad_request', `machine ${m} is in two groups (${other} and ${name}); a machine can be in one group`);
+      owner.set(m, name);
+    }
+    ids.add(r.id);
+    out.push({ id: r.id, name, machineIds });
+  }
   return out;
 }
 
@@ -135,6 +175,8 @@ export function mergeUserPrefs(current: UserPrefs, patch: Partial<UserPrefs>): U
   if (patch.agentProfiles !== undefined) next.agentProfiles = patch.agentProfiles.map((p) => ({ ...p }));
   if (patch.preferredProfiles !== undefined) next.preferredProfiles = { ...patch.preferredProfiles };
   if (patch.sessionExtras !== undefined) next.sessionExtras = patch.sessionExtras;
+  if (patch.knowledgeIsolation !== undefined) next.knowledgeIsolation = patch.knowledgeIsolation;
+  if (patch.machineGroups !== undefined) next.machineGroups = patch.machineGroups.map((g) => ({ ...g, machineIds: [...g.machineIds] }));
   return next;
 }
 

@@ -99,20 +99,20 @@ test('agent writes through the pipeline honor the stored policy', () => {
   assert.equal(strictMem.item.status, 'suggested');
 });
 
-test('default scope for agent writes: setting, default project, fallback when the context lacks it', () => {
+test('default scope for agent writes: setting, default workspace, fallback when the context lacks it', () => {
   const { store } = memStore();
   const r = addKnowledge(store, { type: 'memory', kind: 'fact', title: 'no scope', body: 'b' }, originFromContext(CTX));
   assert.equal(r.scopeDefaulted, true);
-  assert.deepEqual(r.item.scope, { level: 'project', projectId: P1 });
+  assert.deepEqual(r.item.scope, { level: 'workspace', workspaceId: CTX.workspaceId });
 
   assert.equal(defaultScopeLevel(DEFAULT_SETTINGS, { machineId: M1, workspaceId: 'w' }), 'workspace');
   assert.equal(defaultScopeLevel(DEFAULT_SETTINGS, { machineId: M1 }), 'machine');
   assert.equal(defaultScopeLevel({ defaultAgentScope: 'session' }, { machineId: M1, projectId: P1 }), 'machine');
   assert.equal(defaultScopeLevel({ defaultAgentScope: 'global' }, CTX), 'global');
 
-  saveSettings(store, { defaultAgentScope: 'workspace' });
-  const w = addKnowledge(store, { type: 'memory', kind: 'fact', title: 'ws', body: 'b' }, originFromContext(CTX));
-  assert.deepEqual(w.item.scope, { level: 'workspace', workspaceId: CTX.workspaceId });
+  saveSettings(store, { defaultAgentScope: 'project' });
+  const w = addKnowledge(store, { type: 'memory', kind: 'fact', title: 'proj', body: 'b' }, originFromContext(CTX));
+  assert.deepEqual(w.item.scope, { level: 'project', projectId: P1 });
 
   assert.throws(
     () => addKnowledge(store, { type: 'memory', kind: 'fact', title: 'x', body: 'b', scope: 'project' }, originFromContext({ agent: 'codex', machineId: M1 })),

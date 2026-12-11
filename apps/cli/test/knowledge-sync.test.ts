@@ -87,8 +87,8 @@ async function startMachine(dataDir: string, name: string): Promise<Machine> {
   return { node, runtime, codex };
 }
 
-test('a rule written on one machine reaches a Codex session on another; offline edits catch up', async (t) => {
-  const dirs = { hub: tempDir(), a: tempDir(), b: tempDir(), ws: tempDir() };
+test('a rule written on one machine reaches a Codex session on a grouped one, never an ungrouped one; offline edits catch up', async (t) => {
+  const dirs = { hub: tempDir(), a: tempDir(), b: tempDir(), w: tempDir(), ws: tempDir() };
   const hub = await startHub({ dataDir: dirs.hub, port: 0, version: '0.0.0-test', logger, onSetupCode: () => {} });
   const setup = readFileSync(hub.setupCodeFile, 'utf8').trim();
   const { credential: owner } = await pairWithHub({ hubUrl: hub.url, code: setup, kind: 'device', name: 'phone' });
@@ -99,6 +99,9 @@ test('a rule written on one machine reaches a Codex session on another; offline 
 
   const a = await startMachine(dirs.a, 'laptop');
   const b = await startMachine(dirs.b, 'mini');
+  const w = await startMachine(dirs.w, 'work');
+  // Knowledge stays on its machine by default; the laptop and the mini share theirs, the work machine doesn't.
+  await client.call('prefs.set', { prefs: { machineGroups: [{ id: 'home', name: 'home', machineIds: [a.node.machine.id, b.node.machine.id] }] } });
   const creds = new Map<Machine, HubCredential>();
   const linkUp = async (m: Machine) => {
     let cred = creds.get(m);
@@ -112,7 +115,7 @@ test('a rule written on one machine reaches a Codex session on another; offline 
   };
   t.after(async () => {
     client.close();
-    for (const m of [a, b]) {
+    for (const m of [a, b, w]) {
       await m.link?.close();
       await m.node.close();
       m.runtime.close();
@@ -124,12 +127,18 @@ test('a rule written on one machine reaches a Codex session on another; offline 
   // A has a rule before either machine ever linked; B has a memory.
   const storeA = a.runtime.store(a.node.machine.id);
   const storeB = b.runtime.store(b.node.machine.id);
+  const storeW = w.runtime.store(w.node.machine.id);
   await a.node.call('knowledge.add', { type: 'rule', title: 'No AI attribution', body: 'Never add AI attribution to commits.', scope: { level: 'global' } });
   await b.node.call('knowledge.add', { type: 'memory', title: 'Mini has Xcode', body: 'Xcode 27 lives on the mac mini.', scope: { level: 'global' } });
+  const work = (await w.node.call('knowledge.add', { type: 'rule', title: 'Work only', body: 'File tickets by email.', scope: { level: 'global' } })).item;
+  await linkUp(w);
   await linkUp(a);
   await linkUp(b);
   await waitFor(() => storeB.list({ type: 'rule' }).length === 1, 'the rule on B');
   await waitFor(() => storeA.list({ type: 'memory' }).length === 1, 'the memory on A');
+  await waitFor(() => hub.relay.store.countKnowledge() === 3, 'the hub has all three');
+  assert.deepEqual(storeW.list({}).map((i) => i.id), [work.id], 'the work machine gets nothing from the others');
+  assert.equal(storeA.get(work.id) ?? storeB.get(work.id), undefined, 'and gives them nothing');
 
   // A rule added through the hub on A shows up in a Codex session started on B.
   await client.call('knowledge.add', {
@@ -161,5 +170,6 @@ test('a rule written on one machine reaches a Codex session on another; offline 
   );
   assert.deepEqual(edited.supersedes, [attribution.id]);
   await waitFor(() => storeA.get(attribution.id)?.status === 'superseded', 'the old version superseded on A');
-  assert.equal(hub.relay.store.countKnowledge(), 4);
+  assert.equal(hub.relay.store.countKnowledge(), 5);
+  assert.deepEqual(storeW.list({}).map((i) => i.id), [work.id]);
 });

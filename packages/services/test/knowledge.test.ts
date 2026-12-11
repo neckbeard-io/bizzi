@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { FakeAdapter } from '@bizzi/core/testing';
-import { KnowledgeStore, addKnowledge, claudeMemoryDir } from '@bizzi/knowledge';
+import { KnowledgeStore, addKnowledge, claudeMemoryDir, updateKnowledge } from '@bizzi/knowledge';
 import { BizziError, type KnowledgeItemInfo } from '@bizzi/protocol';
 import { createKnowledgeExtension, type KnowledgeExtension } from '../src/index.ts';
 import { harness, tempDir, waitFor, type Harness } from './helpers.ts';
@@ -161,7 +161,7 @@ describe('knowledge extension', () => {
 
   it('settings get / set with preset, defaultAgentScope and overrides', async () => {
     const { ext, h, store } = await setup();
-    assert.deepEqual((await h.call(ext, 'knowledge.settings.get', {})).settings, { enabled: true, preset: 'balanced', defaultAgentScope: 'project' });
+    assert.deepEqual((await h.call(ext, 'knowledge.settings.get', {})).settings, { enabled: true, preset: 'balanced', defaultAgentScope: 'workspace' });
     const { settings } = await h.call(ext, 'knowledge.settings.set', {
       settings: { preset: 'strict', defaultAgentScope: 'workspace', overrides: { agentMemory: { session: 'live' } } },
     });
@@ -344,7 +344,7 @@ describe('knowledge extension', () => {
 
     // A record from another machine: newer than ours wins, older (or the same) doesn't.
     const mine = store().require(ids[0]!);
-    const remote = { ...mine, title: 'One (edited elsewhere)', hlc: `${'9'.repeat(15)}-000000-m_OTHER`, source: { machineId: 'm_OTHER', via: 'ui' } };
+    const remote = { ...mine, title: 'One (edited elsewhere)', hlc: `${'9'.repeat(15)}-000000-m_OTHER` };
     const stale = { ...store().require(ids[1]!), title: 'stale', hlc: `${'0'.repeat(15)}-000000-m_OTHER` };
     const before = changedIds(h).length;
     const res = await h.call(ext, 'knowledge.sync.push', { items: [remote, stale, { id: 'k_BAD' }] });
@@ -357,5 +357,61 @@ describe('knowledge extension', () => {
     const p3 = await h.call(ext, 'knowledge.sync.pull', { since: remote.hlc });
     assert.deepEqual(p3.items.map((i: { id: string }) => i.id), [later.id]);
     await assert.rejects(h.call(ext, 'knowledge.sync.push', { items: 'nope' }), isCode('bad_request'));
+  });
+
+  it('isolation: keeps only what belongs on this machine, following the machine groups in prefs', async () => {
+    const { ext, h, store } = await setup();
+    const self = h.node.machine.id;
+    const { item: tmpl } = await h.call(ext, 'knowledge.add', { type: 'rule', title: 'Mine, global', body: 'b', scope: { level: 'global' } });
+    let n = 0;
+    const from = (machineId: string, over: Record<string, unknown> = {}) => ({
+      ...store().require(tmpl.id),
+      id: `k_REMOTE${++n}`,
+      title: `remote ${n}`,
+      hlc: `${'9'.repeat(15)}-${String(n).padStart(6, '0')}-${machineId}`,
+      source: { machineId, via: 'tool', agent: 'claude' },
+      ...over,
+    });
+
+    // Default (isolation on, no groups): another machine's global and machine items are refused, the ones
+    // the user shared with every machine and tag items are taken.
+    const refused = [from('m_WORK'), from('m_WORK', { scope: { level: 'machine', machineId: 'm_WORK' } })];
+    const shared = from('m_WORK', { tags: ['bizzi:all-machines'] });
+    const tagged = from('m_WORK', { scope: { level: 'tag', tag: 'gui' } });
+    const res = await h.call(ext, 'knowledge.sync.push', { items: [...refused, shared, tagged] });
+    assert.equal(res.applied, 2);
+    assert.equal(store().get(refused[0]!.id), undefined);
+    assert.ok(store().get(shared.id) && store().get(tagged.id));
+
+    // Isolation off: everything is taken.
+    await h.node.call('prefs.set', { prefs: { knowledgeIsolation: false } });
+    const personal = from('m_HOME');
+    const workMachine = from('m_WORK', { scope: { level: 'machine', machineId: 'm_WORK' } });
+    assert.equal((await h.call(ext, 'knowledge.sync.push', { items: [personal, workMachine] })).applied, 2);
+
+    // On again with a group: the group's global items stay, the rest is dropped from this store only
+    // (no tombstone, so the other machines keep theirs).
+    const before = store().maxHlc();
+    await h.node.call('prefs.set', { prefs: { knowledgeIsolation: true, machineGroups: [{ id: 'g1', name: 'personal', machineIds: [self, 'm_HOME'] }] } });
+    await waitFor(() => store().get(workMachine.id) === undefined, 'work machine item dropped');
+    assert.ok(store().get(personal.id), 'a grouped machine\'s global item stays');
+    assert.deepEqual(store().changesSince(before), [], 'dropping writes no new version');
+    await waitFor(() => changedIds(h).some((ids) => ids.includes(workMachine.id)), 'knowledge.changed for the drop');
+
+    // Leaving the group drops its items; this machine's own and the shared ones stay.
+    await h.node.call('prefs.set', { prefs: { machineGroups: [] } });
+    await waitFor(() => store().get(personal.id) === undefined, 'ungrouped item dropped');
+    assert.ok(store().get(tmpl.id) && store().get(shared.id) && store().get(tagged.id));
+  });
+
+  it('agents can neither add nor remove the shared-with-every-machine tag', async () => {
+    const { ext, h, store } = await setup();
+    const origin = { via: 'tool' as const, machineId: h.node.machine.id, agent: 'claude' as const, sessionId: 's_1' };
+    const { item: shared } = await h.call(ext, 'knowledge.add', { type: 'memory', kind: 'preference', title: 'Shared', body: 'b', tags: ['bizzi:all-machines'], scope: { level: 'global' } });
+    assert.deepEqual(shared.tags, ['bizzi:all-machines'], 'the user sets it from the UI');
+    const { item } = addKnowledge(store(), { type: 'memory', kind: 'fact', title: 'Agent', body: 'b', tags: ['x', 'bizzi:all-machines'], scope: 'global' }, origin);
+    assert.deepEqual(item.tags, ['x']);
+    const { item: edited } = updateKnowledge(store(), shared.id, { tags: ['y'] }, origin);
+    assert.deepEqual(edited.tags, ['y', 'bizzi:all-machines']);
   });
 });

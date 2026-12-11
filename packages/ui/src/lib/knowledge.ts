@@ -24,7 +24,7 @@ export const KNOWLEDGE_AGENTS: readonly AgentKind[] = AGENT_KINDS.filter((a) => 
 export const MEMORY_KINDS: readonly string[] = ['fact', 'preference', 'decision', 'gotcha', 'procedure', 'reference', 'todo'];
 
 export const SCOPE_HELP: Record<KnowledgeScopeLevel, string> = {
-  global: 'You, everywhere, on every machine',
+  global: 'You, every project (other machines only through a group or sharing)',
   tag: 'Every machine with this tag, every project',
   machine: 'One machine, every project on it',
   project: 'One project, on every machine and workspace',

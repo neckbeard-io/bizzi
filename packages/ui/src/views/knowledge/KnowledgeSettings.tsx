@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { KnowledgeScopeLevel, KnowledgeSettings as Settings } from '@bizzi/protocol';
+import type { KnowledgeScopeLevel, MachineGroup, KnowledgeSettings as Settings } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { useAction } from '../../app/hooks.ts';
 import { Icon } from '../../components/icons.tsx';
 import { SectionTitle } from '../../components/layout.tsx';
-import { Card, Checkbox, ErrorText, Select, Spinner, cx } from '../../components/ui.tsx';
+import { Button, Card, Checkbox, ErrorText, IconButton, Input, Select, Spinner, cx } from '../../components/ui.tsx';
 import { AGENT_SCOPE_LEVELS, PRESETS, SCOPE_HELP } from '../../lib/knowledge.ts';
 
 /** The on/off switches (every machine, this machine), the acceptance preset (what goes live vs. into the inbox) and the default scope for agent writes. */
@@ -86,6 +86,8 @@ export function KnowledgeSettings(): ReactNode {
         {saveEverywhere.error ? <ErrorText error={saveEverywhere.error} /> : null}
       </Card>
 
+      {prefs ? <MachineSharing /> : null}
+
       <SectionTitle
         actions={
           save.busy ? (
@@ -142,13 +144,109 @@ export function KnowledgeSettings(): ReactNode {
           {AGENT_SCOPE_LEVELS.map((l) => (
             <option key={l} value={l}>
               {l}
-              {l === 'project' ? ' (recommended)' : ''}
+              {l === 'workspace' ? ' (recommended)' : ''}
             </option>
           ))}
           {!AGENT_SCOPE_LEVELS.includes(settings.defaultAgentScope) ? <option value={settings.defaultAgentScope}>{settings.defaultAgentScope}</option> : null}
         </Select>
       </Card>
       <ErrorText error={save.error} className="mt-2" />
+    </>
+  );
+}
+
+/**
+ * Knowledge isolation and machine groups (knowledge.md §9.6): user prefs, kept by the hub and sent to
+ * every machine, which then holds only what belongs on it.
+ */
+function MachineSharing(): ReactNode {
+  const store = useStore();
+  const prefs = useBizzi((s) => s.prefs);
+  const machines = useBizzi((s) => s.machines);
+  const save = useAction(async (patch: { knowledgeIsolation?: boolean; machineGroups?: MachineGroup[] }) => {
+    await store.savePrefs(patch);
+  });
+  const isolated = prefs?.knowledgeIsolation !== false;
+  const groups = prefs?.machineGroups ?? [];
+  const list = Object.values(machines).sort((a, b) => a.name.localeCompare(b.name));
+  const nameOf = (id: string) => machines[id]?.name ?? id;
+  const groupOf = (machineId: string) => groups.find((g) => g.machineIds.includes(machineId));
+  const setGroups = (next: MachineGroup[]) => void save.run({ machineGroups: next });
+  const update = (id: string, change: (g: MachineGroup) => MachineGroup) => setGroups(groups.map((g) => (g.id === id ? change(g) : g)));
+  const toggle = (g: MachineGroup, machineId: string, on: boolean) =>
+    update(g.id, (cur) => ({ ...cur, machineIds: on ? [...cur.machineIds, machineId] : cur.machineIds.filter((m) => m !== machineId) }));
+  const addGroup = () => {
+    const taken = new Set(groups.map((g) => g.name));
+    let name = 'Group';
+    for (let i = 2; taken.has(name); i++) name = `Group ${i}`;
+    setGroups([...groups, { id: `g-${crypto.randomUUID()}`, name, machineIds: [] }]);
+  };
+
+  return (
+    <>
+      <SectionTitle actions={save.busy ? <Spinner size={12} className="text-muted" /> : null}>Sharing between machines</SectionTitle>
+      <Card className="space-y-3 p-4">
+        <div>
+          <Checkbox checked={isolated} disabled={save.busy} onChange={(v) => void save.run({ knowledgeIsolation: v })} label="Keep knowledge on the machine that wrote it" />
+          <div className="pl-6 text-xs text-muted">
+            {isolated
+              ? 'Each machine holds and sees only its own rules and memories, the global ones from machines in its group, tag items, and the ones you share with every machine. Your hub keeps a copy of everything.'
+              : 'Every machine gets every rule and memory. Global ones apply everywhere; the rest only where their scope matches.'}
+          </div>
+        </div>
+        {isolated ? (
+          <div className="space-y-2 border-t border-border pt-3">
+            <div className="text-sm">Machine groups</div>
+            <div className="text-xs text-muted">Machines in a group share their global knowledge with each other. A machine can be in one group.</div>
+            {groups.map((g) => (
+              <div key={g.id} className="space-y-2 rounded-md border border-border p-3">
+                <div className="flex items-center gap-2">
+                  <Input
+                    key={g.name}
+                    defaultValue={g.name}
+                    aria-label="Group name"
+                    className="flex-1"
+                    maxLength={60}
+                    onBlur={(e) => {
+                      const name = e.target.value.trim();
+                      if (name && name !== g.name) update(g.id, (cur) => ({ ...cur, name }));
+                      else e.target.value = g.name;
+                    }}
+                  />
+                  <IconButton icon="trash" label={`Delete group ${g.name}`} disabled={save.busy} onClick={() => setGroups(groups.filter((x) => x.id !== g.id))} />
+                </div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1">
+                  {list.map((m) => {
+                    const other = groupOf(m.id);
+                    const inOther = other !== undefined && other.id !== g.id;
+                    return (
+                      <div key={m.id}>
+                        <Checkbox
+                          checked={g.machineIds.includes(m.id)}
+                          disabled={save.busy || inOther}
+                          onChange={(v) => toggle(g, m.id, v)}
+                          label={inOther ? `${m.name} (in ${other.name})` : m.name}
+                        />
+                      </div>
+                    );
+                  })}
+                  {g.machineIds
+                    .filter((id) => !machines[id])
+                    .map((id) => (
+                      <div key={id}>
+                        <Checkbox checked disabled={save.busy} onChange={() => toggle(g, id, false)} label={`${nameOf(id)} (not connected)`} />
+                      </div>
+                    ))}
+                </div>
+              </div>
+            ))}
+            <Button size="sm" icon="plus" disabled={save.busy} onClick={addGroup}>
+              New group
+            </Button>
+          </div>
+        ) : null}
+        <ErrorText error={save.error} />
+      </Card>
     </>
   );
 }

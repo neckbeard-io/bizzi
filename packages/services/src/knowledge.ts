@@ -14,6 +14,8 @@ import {
   BizziError,
   GLOBAL_CHANNEL,
   isMachineTag,
+  knowledgeBelongsOn,
+  knowledgeReach,
   type AgentKind,
   type ChannelEvent,
   type KnowledgeInboxCard,
@@ -23,6 +25,7 @@ import {
   type KnowledgeScope as WireScope,
   type KnowledgeSettings as WireSettings,
   type SessionInfo,
+  type UserPrefs,
   type WorkspaceInfo,
 } from '@bizzi/protocol';
 import {
@@ -212,6 +215,8 @@ export function createKnowledgeExtension(opts: KnowledgeExtensionOptions): Knowl
   const lastStatus = new Map<string, SessionInfo['status']>();
   const harvests = new Set<Promise<unknown>>();
   const claudeHome = opts.claudeHome ?? join(homedir(), '.claude');
+  /** The machines whose global knowledge this one takes (knowledge.md §9.6); undefined = isolation off. Read from prefs on first use. */
+  let reach: { value: string[] | undefined } | undefined;
 
   function getStore(ctx: ExtensionContext): KnowledgeStore {
     if (!store) {
@@ -248,6 +253,41 @@ export function createKnowledgeExtension(opts: KnowledgeExtensionOptions): Knowl
     } catch (err) {
       ctx.logger.log('warn', 'knowledge poll failed', { err: String(err) });
     }
+  }
+
+  async function currentReach(ctx: ExtensionContext): Promise<string[] | undefined> {
+    if (!reach) {
+      let prefs: UserPrefs = {};
+      try {
+        prefs = (await ctx.node.call('prefs.get', {})).prefs;
+      } catch (err) {
+        ctx.logger.log('warn', 'could not read prefs for knowledge isolation; keeping knowledge on this machine', { err: String(err) });
+      }
+      reach ??= { value: knowledgeReach(prefs, ctx.node.machine.id) };
+    }
+    return reach.value;
+  }
+
+  /**
+   * Drop what doesn't belong on this machine (knowledge.md §9.6): other machines' items it got before
+   * isolation was on, or from machines no longer in its group. Local only; the hub keeps its copy.
+   */
+  async function applyReach(ctx: ExtensionContext): Promise<void> {
+    const value = await currentReach(ctx);
+    if (value === undefined) return;
+    const self = ctx.node.machine.id;
+    const gone = getStore(ctx).drop((item) => knowledgeBelongsOn(item, self, value));
+    if (gone.length === 0) return;
+    ctx.logger.log('info', 'dropped knowledge that belongs to other machines', { count: gone.length });
+    changed(ctx, gone);
+  }
+
+  function onPrefs(ctx: ExtensionContext, prefs: UserPrefs): void {
+    const next = knowledgeReach(prefs, ctx.node.machine.id);
+    const before = reach?.value;
+    reach = { value: next };
+    if (before !== undefined && next !== undefined && before.length === next.length && before.every((m) => next.includes(m))) return;
+    track(applyReach(ctx).catch((err) => ctx.logger.log('warn', 'knowledge isolation check failed', { err: String(err) })));
   }
 
   function origin(ctx: ExtensionContext, scope?: KnowledgeScope): WriteOrigin {
@@ -325,6 +365,11 @@ export function createKnowledgeExtension(opts: KnowledgeExtensionOptions): Knowl
   }
 
   function onGlobal(ctx: ExtensionContext, ev: ChannelEvent): void {
+    if (ev.type === 'prefs.updated') {
+      onPrefs(ctx, ev.data.prefs);
+      return;
+    }
+    if (opts.harvest === false) return;
     if (ev.type === 'workspace.created' || ev.type === 'workspace.removed') {
       // Watch first, then harvest, so a memory saved in between isn't missed.
       track(syncWatches(ctx).catch((err) => ctx.logger.log('warn', 'memory watch update failed', { err: String(err) })));
@@ -544,8 +589,13 @@ export function createKnowledgeExtension(opts: KnowledgeExtensionOptions): Knowl
         return { items, more: page.length > limit, storeId: st.storeId };
       }),
 
-      'knowledge.sync.push': w((p, ctx, st) => {
+      'knowledge.sync.push': async (raw: unknown, ctx: ExtensionContext) => {
+        const p = asParams(raw);
+        checkMachine(p, ctx.node.machine.id);
+        const st = getStore(ctx);
         if (!Array.isArray(p.items)) throw new BizziError('bad_request', 'items must be an array');
+        const self = ctx.node.machine.id;
+        const value = await currentReach(ctx);
         const parsed: KnowledgeItem[] = [];
         for (const raw of p.items) {
           try {
@@ -555,26 +605,34 @@ export function createKnowledgeExtension(opts: KnowledgeExtensionOptions): Knowl
             ctx.logger.log('warn', 'skipping invalid replicated knowledge record', { id: (raw as { id?: unknown })?.id, err: String(err) });
           }
         }
-        const applied = st.transaction(() => parsed.filter((item) => st.applyRemote(item)));
+        // An older hub sends everything; keep only what belongs here (knowledge.md §9.6).
+        const mine = parsed.filter((item) => knowledgeBelongsOn(item, self, value));
+        const applied = st.transaction(() => mine.filter((item) => st.applyRemote(item)));
         if (applied.length > 0) changed(ctx, applied);
         return { applied: applied.length };
-      }),
+      },
     },
 
     start(ctx) {
       ctxRef = ctx;
+      // Only live events: skip what's already in the log (the bus replays synchronously).
+      let replaying = true;
+      const since = (ctx.node as { bus?: { lastSeq?(ch: string): number } }).bus?.lastSeq?.(GLOBAL_CHANNEL) ?? 0;
+      globalSub = ctx.node.subscribe(GLOBAL_CHANNEL, since, (ev) => {
+        if (replaying) {
+          if (ev.type === 'session.updated' || ev.type === 'session.created') lastStatus.set(ev.data.session.id, ev.data.session.status);
+          return;
+        }
+        onGlobal(ctx, ev);
+      });
+      replaying = false;
+      // After start returns: the node answers prefs.get once it is up.
+      track(
+        new Promise<void>((resolve) => setImmediate(resolve))
+          .then(() => (ctxRef === ctx ? applyReach(ctx) : undefined))
+          .catch((err) => ctx.logger.log('warn', 'knowledge isolation check on start failed', { err: String(err) })),
+      );
       if (opts.harvest !== false) {
-        // Only live events: skip what's already in the log (the bus replays synchronously).
-        let replaying = true;
-        const since = (ctx.node as { bus?: { lastSeq?(ch: string): number } }).bus?.lastSeq?.(GLOBAL_CHANNEL) ?? 0;
-        globalSub = ctx.node.subscribe(GLOBAL_CHANNEL, since, (ev) => {
-          if (replaying) {
-            if (ev.type === 'session.updated' || ev.type === 'session.created') lastStatus.set(ev.data.session.id, ev.data.session.status);
-            return;
-          }
-          onGlobal(ctx, ev);
-        });
-        replaying = false;
         if (opts.watch !== false) {
           watcher = new MemoryDirWatcher({
             root: claudeHome,
@@ -616,6 +674,7 @@ export function createKnowledgeExtension(opts: KnowledgeExtensionOptions): Knowl
       globalSub = undefined;
       await Promise.allSettled([...harvests]);
       ctxRef = undefined;
+      reach = undefined;
     },
 
     harvestWorkspace(workspaceId) {

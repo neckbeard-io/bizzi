@@ -7,6 +7,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 ## Unreleased
 
 ### Added
+- **Knowledge stays on its machine**: rules and memories an agent saves now stay on the machine where it saved them, so a work laptop and your personal machines no longer see each other's, even "global" ones. To share between some machines, put them in a group under **Settings → Knowledge → Sharing between machines**; to share one rule or memory everywhere, tick **Share with every machine** when editing it. Switching off **Keep knowledge on the machine that wrote it** brings back sharing everything everywhere.
 - **The hive**: one session per workspace that you send every request to. It answers quick questions itself and hands everything else to helpers, each in its own worktree, then replies in a line so you can send the next request right away. It knows what its helpers are doing, so it won't start the same work twice, and bizzi tells it when a helper finishes or needs you, so it reports back without being asked. Start one with **Kind: Hive** on the new session page or with **⌘J** (Ctrl+J), which also opens it when the workspace already has one. It runs light (Opus at low effort) so it answers fast, while its helpers use your usual model and effort. Ending a hive whose helpers are still working asks whether to stop them too or let them finish.
 - **⇧⌘T** (Ctrl+Shift+T) reopens the session you last closed with ⌘W, like a browser's closed tabs; press it again to go further back.
 - **Update pill for machines on a hub**: when one of your machines has an update ready, a pill under the sidebar header says so, with **Update now** and **Later**; the Fleet page has an **Update now** button on each waiting machine. New machines ask first instead of restarting on their own.
@@ -24,6 +25,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - Docker installs can add the optional **bizzi-updater** sidecar (`COMPOSE_PROFILES=updater`, see deploy/README.md). When a release needs a newer image, the hub can ask it to pull that image and recreate the hub and node containers with the same settings. If a new container doesn't come up healthy, the updater switches back to the old one. Only the sidecar gets the Docker socket, never the node your agents run in.
 
 ### Changed
+- Agents now save memories to the current workspace when they don't name a scope.
 - A running session's status badge is now green and a little larger, so it's easier to spot.
 - A desktop app on a hub now takes its version from the hub instead of following its own GitHub channel: it installs exactly the release the hub put on that machine, when that machine's **Ask first**, **Fast** or **Pinned** says so, so the app and the hub never drift apart. Settings › Updates shows the hub's choice and links to the Fleet page. On its own, without a hub, the app still updates from GitHub as before.
 - Updates never move a machine back to an older version on their own: a machine already ahead of its track stays where it is until a newer build comes along. Rolling back from the Fleet page still works.

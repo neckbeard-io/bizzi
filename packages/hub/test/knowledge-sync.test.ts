@@ -176,3 +176,49 @@ test('a node without knowledge.sync is left alone', async (t) => {
   await sync.idle();
   assert.equal(store.countKnowledge(), 0);
 });
+
+test('isolation: each node is pushed only what belongs on it; a new reach resends from the start', async (t) => {
+  const dir = tempDir();
+  const store = new HubStore(dir.path);
+  t.after(() => {
+    store.close();
+    dir.cleanup();
+  });
+  let groups: string[][] = [];
+  const reach = (m: string) => [...new Set([m, ...(groups.find((g) => g.includes(m)) ?? [])])];
+  const sync = new KnowledgeSync({ store, logger, reach });
+  const air = new FakeNode('m_AIR');
+  const compy = new FakeNode('m_COMPY');
+  const work = new FakeNode('m_WORK');
+  air.write('k_air', 'air global');
+  const shared = air.write('k_shared', 'colorblind');
+  shared.tags = ['bizzi:all-machines'];
+  work.write('k_work', 'work global');
+  const machineRule = work.write('k_work_machine', 'work machine rule');
+  machineRule.scope = { level: 'machine', machineId: 'm_WORK' };
+  const links = [air, compy, work].map((n) => new FakeLink(n));
+  for (const l of links) sync.attach(l);
+  await sync.idle();
+
+  assert.equal(store.countKnowledge(), 4, 'the hub keeps everything');
+  assert.deepEqual([...compy.items.keys()].sort(), ['k_shared']);
+  assert.deepEqual([...air.items.keys()].sort(), ['k_air', 'k_shared']);
+  assert.deepEqual([...work.items.keys()].sort(), ['k_shared', 'k_work', 'k_work_machine']);
+
+  // Grouping compy with the Air: compy gets the Air's global items, the work machine still nothing.
+  groups = [['m_AIR', 'm_COMPY']];
+  for (const l of links) sync.resend(l.machineId);
+  await sync.idle();
+  assert.deepEqual([...compy.items.keys()].sort(), ['k_air', 'k_shared']);
+  assert.deepEqual([...work.items.keys()].sort(), ['k_shared', 'k_work', 'k_work_machine']);
+
+  // A machine that was offline when the groups changed catches up when it links again.
+  sync.detach(links[2]!);
+  groups = [['m_AIR', 'm_COMPY', 'm_WORK']];
+  sync.resetPushes();
+  for (const l of links.slice(0, 2)) sync.resend(l.machineId);
+  await sync.idle();
+  sync.attach(new FakeLink(work));
+  await sync.idle();
+  assert.deepEqual([...work.items.keys()].sort(), ['k_air', 'k_shared', 'k_work', 'k_work_machine']);
+});
