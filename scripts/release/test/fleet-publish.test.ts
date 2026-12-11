@@ -2,13 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto';
-import { rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { WebSocketServer } from 'ws';
 import { generateKeyPair, saveCredential, verifyChallenge, type HubCredential } from '@bizzi/hub';
 import { blobHex, manifestSigningBytes, type MachineInfo, type UpdateManifest } from '@bizzi/protocol';
-import { checkTree, fastVersion, fleetPlatforms, publish, signManifest } from '../../fleet-publish.ts';
+import { checkTree, fastVersion, fleetPlatforms, publish, readLastPublished, signManifest, skipReason, writeLastPublished } from '../../fleet-publish.ts';
 import { makeFixture } from './fleet-fixture.ts';
 
 interface FakeHub {
@@ -221,5 +223,48 @@ test('publish: --dry-run needs no hub or credential; a hub without fleet updates
     await strict.close();
   } finally {
     rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('skipReason: helper sessions, an unchanged commit and docs-only changes skip; app changes publish', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bizzi-skip-'));
+  const repo = join(dir, 'repo');
+  const data = join(dir, 'data');
+  try {
+    const git = (...a: string[]) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' }).trim();
+    const commitFile = (rel: string): string => {
+      mkdirSync(dirname(join(repo, rel)), { recursive: true });
+      writeFileSync(join(repo, rel), `${rel} ${Math.random()}\n`);
+      git('add', '-A');
+      git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', rel);
+      return git('rev-parse', 'HEAD');
+    };
+    mkdirSync(repo, { recursive: true });
+    git('init', '-q');
+    const first = commitFile('packages/core/src/a.ts');
+
+    // Nothing published yet from this machine: go ahead.
+    assert.equal(skipReason({ repo, dataDir: data, commit: first, env: {} }), undefined);
+    // A helper session never publishes.
+    assert.match(skipReason({ repo, dataDir: data, commit: first, env: { BIZZI_PARENT_SESSION_ID: 's_parent' } }) ?? '', /helper session/);
+
+    writeLastPublished(data, { commit: first, version: '0.2.1-fast.aaaaaaa', at: '' });
+    assert.deepEqual(readLastPublished(data)?.commit, first);
+    assert.match(skipReason({ repo, dataDir: data, commit: first, env: {} }) ?? '', /already published/);
+
+    const docs = commitFile('docs/notes.md');
+    commitFile('packages/core/test/a.test.ts');
+    const tests = git('rev-parse', 'HEAD');
+    assert.match(skipReason({ repo, dataDir: data, commit: docs, env: {} }) ?? '', /nothing the app runs changed/);
+    assert.match(skipReason({ repo, dataDir: data, commit: tests, env: {} }) ?? '', /2 file\(s\)/);
+
+    const app = commitFile('packages/ui/src/b.tsx');
+    assert.equal(skipReason({ repo, dataDir: data, commit: app, env: {} }), undefined);
+
+    // A last commit this clone doesn't have: publish rather than guess.
+    writeLastPublished(data, { commit: 'f'.repeat(40), version: 'x', at: '' });
+    assert.equal(skipReason({ repo, dataDir: data, commit: app, env: {} }), undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

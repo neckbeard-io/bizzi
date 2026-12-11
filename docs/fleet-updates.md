@@ -146,7 +146,10 @@ this Mac and is never part of the everyday flow.
   device id), calls `updates.publish`, PUTs each `missing` blob, then `updates.rollout` on `dev-fast`.
   It connects to `/ws` with the token from the usual challenge exchange, which the hub accepts only
   for a machine on its publishers list (§4, "Publishers"): an owner device adds it once with
-  `updates.publishers.set`. Otherwise fleet:publish says so, and it says "doesn't support fleet updates
+  `updates.publishers.set`. Like install:local it skips (exit 0, `--force` overrides) in a helper session and
+  when nothing the app runs changed since the last build this machine published (`<data dir>/fleet-publish.json`,
+  compared with `affectsApp`): a publisher credential can't read `updates.list`, so the machine keeps its own
+  record. Otherwise fleet:publish says so, and it says "doesn't support fleet updates
   yet" when `updates.*` or the blob route is missing. The hub reports Node archives as `missing` like
   any layer, so the first fast build per Node release uploads them (35–60 MB each); later ones don't.
 
