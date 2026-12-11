@@ -101,7 +101,7 @@ export const STATUS_LABEL: Record<SessionStatus, string> = {
 
 export const STATUS_TONE: Record<SessionStatus, Tone> = {
   starting: 'info',
-  running: 'accent',
+  running: 'ok',
   waiting_input: 'warn',
   waiting_approval: 'warn',
   idle: 'neutral',
