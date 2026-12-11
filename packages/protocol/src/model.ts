@@ -135,10 +135,12 @@ export interface MachinePermissions {
 
 /**
  * What keeps the machine awake: `off`; `turns`: a session is running a turn or a terminal session is busy;
- * `turns_and_background`: also while a session has background work the agent is watching (`background.updated`).
+ * `turns_and_background`: also while a session has background work the agent is watching (`background.updated`);
+ * `always`: whenever the node runs, work or not, so other devices can always reach it (with `onBattery` off,
+ * only while on a power adapter).
  */
-export type KeepAwakeMode = 'off' | 'turns' | 'turns_and_background';
-export const KEEP_AWAKE_MODES: readonly KeepAwakeMode[] = ['off', 'turns', 'turns_and_background'];
+export type KeepAwakeMode = 'off' | 'turns' | 'turns_and_background' | 'always';
+export const KEEP_AWAKE_MODES: readonly KeepAwakeMode[] = ['off', 'turns', 'turns_and_background', 'always'];
 
 /** Per-machine keep-awake setting, stored on the node and set with `machine.set`. */
 export interface KeepAwakeSettings {
@@ -160,7 +162,7 @@ export interface KeepAwakeState {
   since?: string;
   /** Sessions running a turn (or busy terminals) that count under the setting. */
   turns: number;
-  /** Sessions with background work that count under the setting (mode `turns_and_background`). */
+  /** Sessions with background work that count under the setting (modes `turns_and_background` and `always`). */
   background: number;
   /** Nothing counts any more, but the hold lingers until then (a follow-up may be on its way). */
   lingerUntil?: string;
