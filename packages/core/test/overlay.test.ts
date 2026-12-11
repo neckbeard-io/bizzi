@@ -84,7 +84,7 @@ interface Harness {
 
 async function harness(
   t: { after(fn: () => unknown): void },
-  opts: { image?: Behavior; before?: (h: { coreRoot: string; stage: Harness['stage'] }) => void | Promise<void>; healthTimeoutMs?: number } = {},
+  opts: { image?: Behavior; before?: (h: { coreRoot: string; stage: Harness['stage'] }) => void | Promise<void>; healthTimeoutMs?: number; overlays?: boolean } = {},
 ): Promise<Harness> {
   const root = mkdtempSync(join(tmpdir(), 'bizzi-overlay-'));
   const coreRoot = join(root, 'data', 'core');
@@ -106,6 +106,7 @@ async function harness(
     killGraceMs: 300,
     restartDelayMs: 30,
     maxRestartDelayMs: 100,
+    ...(opts.overlays === undefined ? {} : { overlays: opts.overlays }),
     stdout: sink(),
     stderr: sink(),
     log: () => {},
@@ -263,6 +264,23 @@ test('starts from the current overlay core at boot, with its id in the environme
   const spawn = await h.next(is('spawn'), 0);
   assert.equal(spawn.core, 'aaaa1111');
   await h.next(is('healthy', 'aaaa1111'), 0);
+});
+
+test('with overlays off (the images), a core left in the volume is dropped and the image core runs', async (t) => {
+  const h = await harness(t, {
+    overlays: false,
+    before: async ({ coreRoot, stage }) => {
+      await stage('aaaa1111', 'healthy');
+      await stage('bbbb2222', 'healthy');
+      writeCoreState(coreRoot, { ...emptyState(), current: 'aaaa1111', previous: 'bbbb2222' });
+    },
+  });
+  const spawn = await h.next(is('spawn'), 0);
+  assert.equal(spawn.core, IMAGE_CORE_ID);
+  const state = readCoreState(h.coreRoot);
+  assert.equal(state.current, null);
+  assert.equal(state.previous, null);
+  assert.ok(!existsSync(join(h.coreRoot, 'aaaa1111')), 'the overlay core is pruned');
 });
 
 test('falls back to the previous core, then the image core, when the current one fails at boot', async (t) => {

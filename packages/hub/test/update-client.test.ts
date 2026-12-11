@@ -189,6 +189,15 @@ test('desktop, through a real rollout: download, stage, drain, restart onto the 
   t.after(() => core.stop());
   await core.link!.waitConnected(5000);
   await waitFor(() => env.hub.relay.machineView(machineId)?.update?.mode === 'now', 3000, 'mode');
+  // On a fleet hub the core tells the app's own updater to follow it, and keeps that current.
+  const policyFile = join(dir.path, 'updates', 'policy.json');
+  await waitFor(() => existsSync(policyFile) && JSON.parse(readFileSync(policyFile, 'utf8')).mode === 'now', 3000, 'policy');
+  assert.equal(JSON.parse(readFileSync(policyFile, 'utf8')).coreVersion, OLD);
+  await core.node.call('machine.set', { machineId, update: { mode: 'ask' } });
+  await waitFor(() => JSON.parse(readFileSync(policyFile, 'utf8')).mode === 'ask', 3000, 'policy follows the prefs');
+  await waitFor(() => env.hub.relay.machineView(machineId)?.update?.mode === 'ask', 3000, 'the hub saw ask');
+  await core.node.call('machine.set', { machineId, update: { mode: 'now' } });
+  await waitFor(() => env.hub.relay.machineView(machineId)?.update?.mode === 'now', 3000, 'mode again');
   const { rollout } = await env.owner.call<{ rollout: RolloutInfo }>('updates.rollout', { version: v, canary: machineId });
 
   await waitFor(() => core.restarts.length === 1, 5000, 'restart');
@@ -220,6 +229,17 @@ test('desktop, through a real rollout: download, stage, drain, restart onto the 
   const again = await core.client.apply({ manifest: build.manifest, signer: { keyId: env.ownerCred.deviceId, publicKey: env.ownerCred.publicKey } });
   assert.equal(again.state.stage, 'healthy');
   assert.equal(again.state.message, 'already runs it');
+
+  // The CI release of the same commit: the same core, so no restart; the running core takes the release's name.
+  const owner = generateKeyPair();
+  const ci = signManifest({ ...build.manifest, version: '0.3.0-dev.9', provenance: { ...build.manifest.provenance, source: 'ci' } }, 'd_owner', owner.privateKey);
+  const renamed = await core.client.apply({ manifest: ci, signer: { keyId: 'd_owner', publicKey: owner.publicKey } });
+  assert.equal(renamed.state.stage, 'healthy');
+  assert.equal(renamed.state.message, 'already runs this core');
+  assert.equal(core.node.machine.build?.version, '0.3.0-dev.9');
+  assert.equal(core.node.machine.build?.source, 'ci');
+  assert.equal(stagedBuild(dir.path, coreId).version, '0.3.0-dev.9', 'and keeps it after a restart');
+  assert.equal(core.restarts.length, 0);
 });
 
 test('a new core that never links goes back, and the hub hears rolled-back from the old one', async (t) => {
@@ -346,10 +366,11 @@ test('a layer that does not match its hash fails the update before anything is s
   assert.equal(core.node.draining, false);
 });
 
-test('needs-image: a container below the build image level asks for a new image instead', async (t) => {
-  const b = realBuild('0.3.0-fast.ddddddd', { image: 2 });
+test('containers update by image only: a CI build asks for its image, a fast build is skipped', async (t) => {
+  const b = realBuild('0.3.0-dev.4');
   const owner = generateKeyPair();
-  const manifest = signManifest(b.manifest, 'd_owner', owner.privateKey);
+  const ci = signManifest({ ...b.manifest, provenance: { ...b.manifest.provenance, source: 'ci' } }, 'd_owner', owner.privateKey);
+  const fast = signManifest({ ...realBuild('0.3.0-fast.ddddddd').manifest }, 'd_owner', owner.privateKey);
   const dir = tempDir('bizzi-upd-image-');
   t.after(dir.cleanup);
   const root = join(dir.path, 'overlay');
@@ -365,11 +386,16 @@ test('needs-image: a container below the build image level asks for a new image 
     },
   });
   t.after(() => core.stop());
-  const r = await core.client.apply({ manifest, signer: { keyId: 'd_owner', publicKey: owner.publicKey } });
+  const signer = { keyId: 'd_owner', publicKey: owner.publicKey };
+  const f = await core.client.apply({ manifest: fast, signer });
+  assert.equal(f.state.stage, 'skipped');
+  assert.match(f.state.message!, /update by image/);
+  const r = await core.client.apply({ manifest: ci, signer });
   assert.equal(r.state.stage, 'needs-image');
   assert.equal(r.state.message, 'bizzi-updater is pulling the image');
-  assert.deepEqual(asked, [manifest.version]);
+  assert.deepEqual(asked, [ci.version]);
   assert.ok(!existsSync(root), 'nothing staged');
+  assert.deepEqual(core.restarts, []);
 });
 
 test('needs-shell: a desktop app below the build shell API takes the core, keeps its ui, and says so', async (t) => {

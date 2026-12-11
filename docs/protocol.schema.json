@@ -2474,6 +2474,47 @@
         "manifest"
       ]
     },
+    "FleetPolicy": {
+      "description": "What a desktop app's own updater follows while its core is on a hub that runs fleet updates (`<dataDir>/updates/policy.json`, written by the core, docs/fleet-updates.md §6.1). Absent: not on such a hub, and the app updates from GitHub on its own channel.",
+      "type": "object",
+      "properties": {
+        "track": {
+          "description": "The machine's prefs, as set on the Fleet page.",
+          "$ref": "#/$defs/UpdateTrack"
+        },
+        "mode": {
+          "$ref": "#/$defs/UpdateMode"
+        },
+        "pinnedVersion": {
+          "type": "string"
+        },
+        "coreVersion": {
+          "description": "What the core runs: the app catches up to a CI version the hub put there, never past it.",
+          "type": "string"
+        },
+        "coreSource": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BuildSource"
+            },
+            {
+              "const": "local"
+            },
+            {
+              "const": "unknown"
+            }
+          ]
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "track",
+        "mode",
+        "updatedAt"
+      ]
+    },
     "FleetSigningKey": {
       "description": "A key that signs manifests: a publishing device's (keyId = its device id) or the hub's own, which signs the CI builds it mirrors (keyId = the hub's machine id). Nodes verify `UpdateManifest.signature` with it.",
       "type": "object",
@@ -7646,6 +7687,10 @@
         "reason": {
           "description": "failed: why (e.g. the canary rolled back).",
           "type": "string"
+        },
+        "downgrade": {
+          "description": "A rollback or a hand-started rollout: machines on a newer build go back to this one too. Otherwise they are skipped.",
+          "type": "boolean"
         },
         "hub": {
           "description": "The hub's own step, which comes last (§5). Not automated yet: recorded as `queued` with a message once the nodes are done. Absent on `dev-fast` rollouts (the hub never takes fast builds).",

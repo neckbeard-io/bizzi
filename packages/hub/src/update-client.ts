@@ -19,13 +19,16 @@
 // the last state is kept in `<dataDir>/updates/client.json` for `update.status` and across the restart.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BizziNode, CoreInstaller, UiLayerTarget } from '@bizzi/core';
-import { assembleCore, fleetCoreId } from '@bizzi/core';
+import { assembleCore, BUILD_STAMP_FILE, fleetCoreId } from '@bizzi/core';
 import {
   BizziError,
+  DEFAULT_UPDATE_PREFS,
+  FLEET_POLICY_FILE,
   GLOBAL_CHANNEL,
+  type FleetPolicy,
   blobHex,
   type BlobRef,
   type FleetSigningKey,
@@ -65,7 +68,11 @@ export interface UpdateClientOptions {
   healthTimeoutMs?: number;
   /** How long this process has run (default process.uptime()). */
   uptimeMs?: () => number;
-  /** Containers: ask for a newer image (bizzi-updater); answers a message for the Fleet page. Without it: needs-image. */
+  /**
+   * Containers update by image only (§6.3): the core is never swapped inside one, so the image tag and the
+   * running version always match. Set, every CI build is handed to this (bizzi-updater pulls the release's
+   * image and recreates the containers) and answered `needs-image` with its message; fast builds are skipped.
+   */
   requestImageUpdate?: (m: UpdateManifest) => Promise<string | undefined>;
   /** Desktop: the app's ui layers. The build's ui is staged with the core and switched to once the new core is linked. */
   uiLayer?: UiLayerTarget;
@@ -102,6 +109,8 @@ export class UpdateClient {
   #persisted: Persisted | undefined;
   #lastSoft = 0;
   #closed = false;
+  #onFleetHub = false;
+  #unwatch: (() => void) | undefined;
 
   constructor(o: UpdateClientOptions) {
     this.#o = o;
@@ -131,6 +140,43 @@ export class UpdateClient {
   close(): void {
     this.#closed = true;
     this.#job?.abort.abort();
+    this.#unwatch?.();
+  }
+
+  // --- the desktop app's policy ------------------------------------------------------------------
+
+  /**
+   * The hub link was welcomed (or there is no hub): on a hub that runs fleet updates, keep
+   * `<dataDir>/updates/policy.json` current so the desktop app's own updater follows the hub (§6.1); off
+   * one, remove it so the app updates from GitHub again.
+   */
+  hubLinked(fleet: boolean): void {
+    this.#onFleetHub = fleet;
+    if (fleet && !this.#unwatch) {
+      this.#unwatch = this.#o.node.bus.on(GLOBAL_CHANNEL, (ev) => {
+        if (ev.type === 'machine.updated' && this.#onFleetHub) this.#writePolicy();
+      });
+    }
+    if (fleet) this.#writePolicy();
+    else rmSync(join(this.#o.dataDir, FLEET_POLICY_FILE), { force: true });
+  }
+
+  #writePolicy(): void {
+    const m = this.#o.node.machine;
+    const prefs = m.update ?? DEFAULT_UPDATE_PREFS;
+    const policy: FleetPolicy = { track: prefs.track, mode: prefs.mode, updatedAt: new Date().toISOString() };
+    if (prefs.pinnedVersion) policy.pinnedVersion = prefs.pinnedVersion;
+    if (m.build?.version) policy.coreVersion = m.build.version;
+    if (m.build?.source) policy.coreSource = m.build.source;
+    const file = join(this.#o.dataDir, FLEET_POLICY_FILE);
+    try {
+      mkdirSync(join(file, '..'), { recursive: true });
+      const tmp = `${file}.tmp-${process.pid}`;
+      writeFileSync(tmp, JSON.stringify(policy, null, 2));
+      renameSync(tmp, file);
+    } catch (err) {
+      this.#log.log('warn', 'could not write the update policy', { err: errText(err) });
+    }
   }
 
   // --- applying ----------------------------------------------------------------------------------
@@ -148,13 +194,22 @@ export class UpdateClient {
     if (manifest.signature?.keyId !== signer!.keyId) refuse(`the build is signed by ${manifest.signature?.keyId ?? 'nobody'}, not by ${signer!.keyId}`);
     if (!verifyManifest(manifest, signer!.publicKey!)) refuse("the build's signature doesn't verify");
 
+    const build = this.#o.node.machine.build;
+    if (build?.version === version) return this.#answer({ state: this.#state(version, 'healthy', 'already runs it') });
+
+    if (this.#o.requestImageUpdate) {
+      if (manifest.provenance.source !== 'ci') {
+        return this.#answer({ state: this.#state(version, 'skipped', 'containers update by image; this one takes the next CI build') });
+      }
+      const fallback = `needs the ${version} image: BIZZI_TAG=${version} docker compose pull && docker compose up -d`;
+      const message = (await this.#o.requestImageUpdate(manifest).catch((err: unknown) => `${fallback} (${errText(err)})`)) ?? fallback;
+      return this.#answer({ state: this.#state(version, 'needs-image', message) });
+    }
+
     const installer = this.#installer;
     if (!installer) throw new BizziError('unsupported', (this.#o.installer as { unsupported: string }).unsupported);
     const why = installer.unsupported();
     if (why) throw new BizziError('unsupported', why);
-
-    const build = this.#o.node.machine.build;
-    if (build?.version === version) return this.#answer({ state: this.#state(version, 'healthy', 'already runs it') });
 
     const job = this.#job;
     if (job) {
@@ -169,10 +224,19 @@ export class UpdateClient {
     const coreId = platform ? fleetCoreId(manifest, platform) : undefined;
     if (!platform || !coreId) return this.#answer({ state: this.#state(version, 'failed', `the build has no core for ${platform ?? 'this platform'}`) });
 
-    if (installer.kind === 'container' && (build?.image ?? 0) < manifest.image) {
-      let message = `needs image level ${manifest.image}; this container runs ${build?.image ?? 'an unknown level'}`;
-      if (this.#o.requestImageUpdate) message = (await this.#o.requestImageUpdate(manifest).catch((err: unknown) => `${message} (${errText(err)})`)) ?? message;
-      return this.#answer({ state: this.#state(version, 'needs-image', message) });
+    // The same bits under another name (the CI release of the commit a fast build already brought): no
+    // restart, the running core just takes the release's name, so the hub and the app see that version.
+    if (installer.runningCoreId() === coreId && installer.isStaged(coreId) && build) {
+      const stampFile = join(installer.root, coreId, 'core', BUILD_STAMP_FILE);
+      try {
+        const stamp = JSON.parse(readFileSync(stampFile, 'utf8')) as Record<string, unknown>;
+        writeFileSync(stampFile, JSON.stringify({ ...stamp, version, commit: manifest.commit, source: manifest.provenance.source }, null, 2) + '\n');
+        this.#o.node.setBuild({ ...build, version, commit: manifest.commit, source: manifest.provenance.source });
+        if (this.#onFleetHub) this.#writePolicy();
+        return this.#answer({ state: this.#state(version, 'healthy', 'already runs this core') });
+      } catch (err) {
+        this.#log.log('warn', 'could not rename the running core; switching as usual', { err: errText(err) });
+      }
     }
     const coreOnly = installer.kind === 'desktop' && (build?.shellApi ?? 0) < manifest.shellApi;
 

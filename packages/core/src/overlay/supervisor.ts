@@ -66,6 +66,11 @@ export interface SupervisorOptions {
   stderr?: NodeJS.WritableStream;
   log?: (msg: string, fields?: Record<string, unknown>) => void;
   onEvent?: (e: SupervisorEvent) => void;
+  /**
+   * Run overlay cores (default true). The images pass false: containers update by image only (§6.3), so the
+   * image's core always runs, and a core an older image left in the volume is dropped at start.
+   */
+  overlays?: boolean;
 }
 
 export interface Supervisor {
@@ -230,7 +235,7 @@ export function startSupervisor(opts: SupervisorOptions): Supervisor {
   const consumeCandidate = (): Target | null => {
     const c = readCandidate(coreRoot);
     rmSync(join(coreRoot, CANDIDATE_FILE), { force: true });
-    if (!c) return null;
+    if (!c || opts.overlays === false) return null;
     if (c.core === state.current) {
       log('candidate is already the current core; restarting it', { core: c.core });
       return null;
@@ -371,6 +376,15 @@ export function startSupervisor(opts: SupervisorOptions): Supervisor {
   // ---- the loop -------------------------------------------------------------------------------
 
   const loop = async (): Promise<number> => {
+    if (opts.overlays === false && (state.current || state.previous || state.trial || existsSync(join(coreRoot, CANDIDATE_FILE)))) {
+      log('containers update by image: dropping the overlay core', { core: state.current ?? state.trial?.core ?? null });
+      rmSync(join(coreRoot, CANDIDATE_FILE), { force: true });
+      state.current = null;
+      state.previous = null;
+      state.trial = null;
+      save();
+      prune();
+    }
     if (state.trial) {
       // The container stopped (or the supervisor died) while a candidate was on trial: it never
       // proved itself, so stay on the current core. A new update can try again.
@@ -501,6 +515,8 @@ async function main(): Promise<void> {
     coreRoot: env.BIZZI_CORE_ROOT || join(dataDir, 'core'),
     imageCoreDir: env.BIZZI_IMAGE_CORE_DIR || process.cwd(),
     command,
+    // Containers update by image only; BIZZI_CORE_OVERLAYS=1 brings back in-place core switches.
+    overlays: env.BIZZI_CORE_OVERLAYS === '1',
     ...(env.BIZZI_HEALTH_URL ? { healthUrl: env.BIZZI_HEALTH_URL } : {}),
     ...(timeout > 0 ? { healthTimeoutMs: timeout * 1000 } : {}),
   });

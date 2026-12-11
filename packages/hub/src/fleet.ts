@@ -21,6 +21,7 @@ import {
   BizziError,
   DEFAULT_UPDATE_PREFS,
   effectiveTrack,
+  isNewerBuild,
   UPDATE_TRACKS,
   blobHex,
   ulid,
@@ -298,7 +299,8 @@ export class Fleet {
     if (core.length) {
       throw new BizziError('conflict', `upload the build's layers first (${core.length} missing)`, { missing: core.map((r) => r.hash) });
     }
-    const opts: { machineIds?: string[]; canary?: string } = {};
+    // A person picking a build on purpose may pick an older one; a publisher's fast build never moves a machine back.
+    const opts: { machineIds?: string[]; canary?: string; downgrade?: boolean } = { downgrade: device.kind === 'device' };
     if (machineIds) opts.machineIds = machineIds;
     if (typeof p.canary === 'string') opts.canary = p.canary;
     return { rollout: this.startRollout(build, track as UpdateTrack, opts).info };
@@ -323,7 +325,7 @@ export class Fleet {
     const build = this.#store.fleet.getBuild(t.previous);
     if (!build) throw new BizziError('not_found', `the previous build ${t.previous} is no longer on the hub`);
     this.#log.log('info', 'rolling back', { track, from: t.version, to: build.version });
-    return { rollout: this.startRollout(build, track as UpdateTrack, {}).info };
+    return { rollout: this.startRollout(build, track as UpdateTrack, { downgrade: true }).info };
   }
 
   #approve(p: Record<string, unknown>): Record<string, never> {
@@ -361,7 +363,7 @@ export class Fleet {
   // --- rollouts ----------------------------------------------------------------------------------
 
   /** Make `build` the target of `track` and roll it out (supersedes a rollout still running on the track). */
-  startRollout(build: BuildRow, track: UpdateTrack, opts: { machineIds?: string[]; canary?: string }): RolloutRecord {
+  startRollout(build: BuildRow, track: UpdateTrack, opts: { machineIds?: string[]; canary?: string; downgrade?: boolean }): RolloutRecord {
     const now = new Date().toISOString();
     for (const r of this.#store.fleet.activeRollouts()) {
       if (r.info.track !== track) continue;
@@ -377,9 +379,10 @@ export class Fleet {
       version: build.version,
       track,
       state: 'running',
-      machines: machines.map((m) => initialState(m, build.version, now)),
+      machines: machines.map((m) => initialState(m, build.version, now, !!opts.downgrade)),
       startedAt: now,
     };
+    if (opts.downgrade) info.downgrade = true;
     if (track !== 'dev-fast') info.hub = { machineId: this.#relay.machine.id, version: build.version, stage: 'queued', message: 'the hub updates last', at: now };
     const rec: RolloutRecord = { info, sent: {}, approved: [] };
     const canary = this.#pickCanary(rec, opts.canary ?? (build.source === 'fast' ? build.machineId : undefined));
@@ -472,6 +475,12 @@ export class Fleet {
     }
     const link = this.#relay.linkFor(id);
     if (!link) return false;
+    // An older rollout still going must not take a machine back from where its track has moved on to.
+    const followed = m ? this.#followed(m) : undefined;
+    if (!rec.info.downgrade && followed && followed.version !== rec.info.version) {
+      setStage(e, 'skipped', `its track moved on to ${followed.version}`, at);
+      return false;
+    }
     const build = this.#store.fleet.getBuild(rec.info.version);
     if (!build) {
       setStage(e, 'failed', 'the build is no longer on the hub', at);
@@ -584,7 +593,17 @@ export class Fleet {
 
   /** A machine's info changed (its build after a restart): a canary may now be confirmed. */
   machineChanged(machineId: string): void {
-    for (const r of this.#store.fleet.activeRollouts()) if (r.info.machines.some((e) => e.machineId === machineId)) this.#advance(r.info.id);
+    const runs = this.#relay.machineView(machineId)?.build?.version;
+    for (const r of this.#store.fleet.listRollouts(50)) {
+      const e = r.info.machines.find((x) => x.machineId === machineId);
+      if (!e) continue;
+      // It got there another way (an app update, a new container image): the rollout's part is done.
+      if (runs === r.info.version && e.stage !== 'healthy' && (!r.sent[machineId] || e.stage === 'needs-image' || e.stage === 'needs-shell' || e.stage === 'waiting')) {
+        setStage(e, 'healthy', 'runs it', new Date().toISOString());
+        this.#save(r);
+      }
+      if (r.info.state === 'running') this.#advance(r.info.id);
+    }
   }
 
   /** A machine linked: running rollouts may send to it, and a machine behind its track's target catches up. */
@@ -593,25 +612,37 @@ export class Fleet {
     this.machineChanged(machineId);
     const m = this.#relay.machineView(machineId);
     if (!m) return;
-    // A Fast machine follows whichever of dev-fast and dev was set last (a hand-started dev rollout, or the
-    // mirror's CI build, which also becomes dev-fast's target when it is the newer one).
-    const targets = this.#store.fleet.targets();
-    const own = trackOf(m);
-    const options = (own === 'dev-fast' ? (['dev-fast', 'dev'] as const) : [own]).filter((k) => targets[k]);
-    const track = options.sort((x, y) => targets[y]!.updatedAt.localeCompare(targets[x]!.updatedAt))[0];
-    const t = track ? targets[track] : undefined;
-    if (!track || !t || m.build?.version === t.version || modeOf(m) === 'pinned') return;
-    const rec = this.#store.fleet.latestRollout(track, t.version);
+    const t = this.#followed(m);
+    if (!t || m.build?.version === t.version || modeOf(m) === 'pinned') return;
+    const rec = this.#store.fleet.latestRollout(t.track, t.version);
     if (!rec || rec.info.state === 'failed') return;
+    if (!rec.info.downgrade && m.build?.version && isNewerBuild(m.build.version, t.version)) return;
     let e = rec.info.machines.find((x) => x.machineId === machineId);
     if (!e) {
       e = initialState(m, t.version, new Date().toISOString());
       rec.info.machines.push(e);
+    } else if (e.stage === 'healthy' && !this.#store.fleet.activeRollouts().some((r) => r.info.id !== rec.info.id && r.sent[machineId])) {
+      // It took this build once and runs something else now (moved back by hand, or by an older build): again.
+      delete rec.sent[machineId];
+      setStage(e, 'queued', 'runs another build now; updating again', new Date().toISOString());
     }
     if (e.stage !== 'queued' || rec.sent[machineId]) return;
     if (rec.info.state === 'done') this.#send(rec, e);
     this.#save(rec);
     if (rec.info.state === 'running') this.#advance(rec.info.id);
+  }
+
+  /**
+   * The track target a machine follows: its track's. A Fast machine follows whichever of dev-fast and dev was
+   * set last (a fast build, a hand-started dev rollout, or the mirror's CI build, which also becomes
+   * dev-fast's target when it is the newer one).
+   */
+  #followed(m: MachineInfo): { track: UpdateTrack; version: string } | undefined {
+    const targets = this.#store.fleet.targets();
+    const own = trackOf(m);
+    const options = (own === 'dev-fast' ? (['dev-fast', 'dev'] as const) : [own]).filter((k) => targets[k]);
+    const track = options.sort((x, y) => targets[y]!.updatedAt.localeCompare(targets[x]!.updatedAt))[0];
+    return track ? { track, version: targets[track]!.version } : undefined;
   }
 
   /** Time out machines that were sent an update and never came back healthy. */
@@ -939,10 +970,11 @@ function modeOf(m: MachineInfo | undefined): 'now' | 'ask' | 'pinned' {
   return m?.update?.mode ?? DEFAULT_UPDATE_PREFS.mode;
 }
 
-function initialState(m: MachineInfo, version: string, at: string): MachineUpdateState {
+function initialState(m: MachineInfo, version: string, at: string, downgrade = false): MachineUpdateState {
   const s: MachineUpdateState = { machineId: m.id, version, stage: 'queued', at };
   if (modeOf(m) === 'pinned') return { ...s, stage: 'skipped', message: 'pinned' };
   if (m.build?.version === version) return { ...s, stage: 'skipped', message: 'already runs it' };
+  if (!downgrade && m.build?.version && isNewerBuild(m.build.version, version)) return { ...s, stage: 'skipped', message: `runs a newer build (${m.build.version})` };
   if (!m.online) s.message = 'offline: updates when it next links';
   return s;
 }

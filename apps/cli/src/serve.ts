@@ -219,14 +219,16 @@ export async function serve(argv: string[], version: string): Promise<void> {
     drainMs: drainSeconds * 1000,
     // The desktop app serves the build's ui from <dataDir>/ui/ once the new core is in.
     ...(install === 'desktop' ? { uiLayer: new DesktopUiLayers(dataDir) } : {}),
-    // A build that needs a newer image: bizzi-updater pulls it and recreates the containers, if it's there.
+    // Containers update by image only: bizzi-updater pulls the release's image and recreates the containers,
+    // if it's there; otherwise the Fleet page shows the command.
     ...(install === 'container'
       ? {
           requestImageUpdate: async (m) => {
-            const r = await requestImageUpdate({ minImageLevel: m.image });
-            if (!r.configured) return `needs image level ${m.image}; no bizzi-updater, so run: ${r.command}`;
-            if (!r.ok) return `needs image level ${m.image}; bizzi-updater said: ${r.error}. Run: ${r.command}`;
-            return `needs image level ${m.image}; bizzi-updater is pulling it and recreating the containers`;
+            const manual = `BIZZI_TAG=${m.version} docker compose pull && docker compose up -d`;
+            const r = await requestImageUpdate({ tag: m.version, minImageLevel: m.image });
+            if (!r.configured) return `needs the ${m.version} image; no bizzi-updater, so run: ${manual}`;
+            if (!r.ok) return `needs the ${m.version} image; bizzi-updater said: ${r.error}. Run: ${manual}`;
+            return `bizzi-updater is pulling the ${m.version} image and recreating the containers`;
           },
         }
       : {}),

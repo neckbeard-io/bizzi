@@ -159,6 +159,8 @@ export interface PushActionResponse {
 
 /** `NodeWelcomeMsg.features` entry: the hub accepts requests from the node (see the header comment). */
 export const HUB_FEATURE_NODE_REQUESTS = 'node.requests';
+/** `NodeWelcomeMsg.features` entry: the hub runs fleet updates, so it decides which version its machines run. */
+export const HUB_FEATURE_FLEET = 'fleet.updates';
 
 /** Prefix a node puts on request ids it sends to the hub over its link. */
 export const NODE_REQUEST_PREFIX = 'n:';

@@ -40,7 +40,7 @@ export class HubControl {
   #run: Promise<void> | undefined;
   #wake: (() => void) | undefined;
   /** Fleet updates from the hub (set before `start`). */
-  updates: { handle(method: string, params: unknown): Promise<unknown> } | undefined;
+  updates: { handle(method: string, params: unknown): Promise<unknown>; hubLinked?(fleet: boolean): void } | undefined;
 
   constructor(cfg: HubLinkConfig) {
     this.#cfg = cfg;
@@ -98,6 +98,8 @@ export class HubControl {
       log.log('error', 'cannot read the hub credential; not connecting', { err: (err as Error).message });
       return;
     }
+    // Not on a hub (any more): the desktop app goes back to updating itself from GitHub.
+    if (!this.#cred) this.updates?.hubLinked?.(false);
     if (!this.#cred && !cfg.url) return;
     if (!this.#cred && !cfg.pairCode) {
       log.log('warn', 'not paired with a hub; run "bizzi pair <hub-url> <code>" or set BIZZI_PAIR_CODE', { hub: cfg.url });

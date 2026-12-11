@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import type { FleetPolicy } from '@bizzi/protocol';
 import { parseUpdateAction, type UpdateState } from '../src/shared/update.ts';
 import { UpdateController, type PrefsStore, type UpdatePrefs } from '../src/update/controller.ts';
 import { downloadAsset } from '../src/update/download.ts';
@@ -141,7 +142,7 @@ function memoryPrefs(initial: Partial<UpdatePrefs> = {}): PrefsStore & { saved: 
   return { saved, load: () => initial, save: (p) => saved.push(p) };
 }
 
-function harness(o: { arch?: string; current?: string; releases?: () => Promise<GitHubRelease[]>; prefs?: PrefsStore; target?: InstallTarget; install?: (f: string) => Promise<'quit' | 'manual'> } = {}) {
+function harness(o: { arch?: string; current?: string; releases?: () => Promise<GitHubRelease[]>; prefs?: PrefsStore; target?: InstallTarget; install?: (f: string) => Promise<'quit' | 'manual'>; policy?: () => FleetPolicy | undefined } = {}) {
   const states: UpdateState[] = [];
   const installs: string[] = [];
   let releases = o.releases ?? (async () => RELEASES);
@@ -158,6 +159,7 @@ function harness(o: { arch?: string; current?: string; releases?: () => Promise<
     log: () => {},
     download: async ({ asset }) => `/tmp/${asset.name}`,
     setTimer: () => ({ cancel() {} }),
+    ...(o.policy ? { policy: o.policy } : {}),
   });
   return { c, states, installs, setReleases: (f: () => Promise<GitHubRelease[]>) => (releases = f) };
 }
@@ -266,4 +268,45 @@ test('controller: start clears what earlier updates downloaded', () => {
   assert.equal(existsSync(downloadDir), false);
   c.start(); // nothing left to clear: no error
   c.stop();
+});
+
+test('controller on a fleet hub: offers only the CI version the hub put on the core', async () => {
+  let policy: FleetPolicy | undefined = { track: 'dev', mode: 'ask', coreVersion: '0.2.0-dev.1', coreSource: 'ci', updatedAt: '' };
+  const prefs = memoryPrefs({ channel: 'stable' });
+  const h = harness({ policy: () => policy, prefs });
+  await h.c.check({ silent: false });
+  assert.equal(h.c.state.stage, 'available');
+  assert.equal(h.c.state.latest?.version, '0.2.0-dev.1', 'not dev.2, the newest on GitHub');
+  assert.equal(h.c.state.channel, 'dev');
+  assert.deepEqual(h.c.state.hub, { track: 'dev', mode: 'ask', coreVersion: '0.2.0-dev.1' });
+
+  // A fast build on the core: wait for the hub's next CI build.
+  policy = { ...policy, coreVersion: '0.2.0-fast.abc1234', coreSource: 'fast' };
+  await h.c.check({ silent: false });
+  assert.equal(h.c.state.stage, 'up-to-date');
+
+  // Pinned: nothing.
+  policy = { track: 'dev', mode: 'pinned', coreVersion: '0.2.0-dev.2', coreSource: 'ci', updatedAt: '' };
+  await h.c.check({ silent: false });
+  assert.equal(h.c.state.stage, 'up-to-date');
+
+  // Picking a channel doesn't apply on a hub, and isn't saved.
+  await h.c.act({ type: 'channel', channel: 'stable' });
+  assert.equal(h.c.state.channel, 'dev');
+  assert.ok(prefs.saved.every((p) => p.channel === 'stable'));
+
+  // Off the hub: back to the user's own channel.
+  policy = undefined;
+  await h.c.check({ silent: false });
+  assert.equal(h.c.state.hub, undefined);
+  assert.equal(h.c.state.channel, 'stable');
+  assert.equal(h.c.state.latest?.version, '0.1.1');
+});
+
+test('controller on a fleet hub in Fast mode: a background check installs without asking', async () => {
+  const policy: FleetPolicy = { track: 'dev', mode: 'now', coreVersion: '0.2.0-dev.2', coreSource: 'ci', updatedAt: '' };
+  const h = harness({ policy: () => policy });
+  await h.c.check({ silent: true });
+  for (let i = 0; i < 20 && h.installs.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(h.installs, ['/tmp/bizzi-0.2.0-dev.2-macos-arm64.zip']);
 });

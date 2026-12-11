@@ -10,6 +10,7 @@
 import type { BizziNode, HubTransport } from '@bizzi/core';
 import {
   BizziError,
+  HUB_FEATURE_FLEET,
   HUB_FEATURE_NODE_REQUESTS,
   NODE_LOCAL_METHODS,
   NODE_REQUEST_PREFIX,
@@ -42,8 +43,11 @@ export interface HubLinkOptions {
   refreshBeforeMs?: number;
   onStateChange?: (state: HubLinkState) => void;
   fetch?: typeof fetch;
-  /** Fleet updates from the hub (`update.apply`, `update.status`); without it they answer `unsupported`. */
-  updates?: { handle(method: string, params: unknown): Promise<unknown> };
+  /**
+   * Fleet updates from the hub (`update.apply`, `update.status`); without it they answer `unsupported`.
+   * `hubLinked` hears, at every welcome, whether the hub runs fleet updates (HUB_FEATURE_FLEET).
+   */
+  updates?: { handle(method: string, params: unknown): Promise<unknown>; hubLinked?(fleet: boolean): void };
 }
 
 export interface HubLink {
@@ -276,6 +280,7 @@ class LinkClient implements HubLink {
             const features = (msg as { features?: unknown }).features;
             const nodeRequests = Array.isArray(features) && features.includes(HUB_FEATURE_NODE_REQUESTS);
             this.#log.log('info', 'hub link connected', { hubVersion: (msg as { hubVersion?: unknown }).hubVersion, nodeRequests });
+            this.#o.updates?.hubLinked?.(Array.isArray(features) && features.includes(HUB_FEATURE_FLEET));
             if (nodeRequests) {
               transport = {
                 request: (method, params, timeoutMs) => {

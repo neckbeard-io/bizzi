@@ -21,6 +21,11 @@ export interface UpdateState {
   error?: string;
   lastCheckedAt?: string;
   skippedVersion?: string;
+  /**
+   * Set while this machine's core is on a hub that runs fleet updates: the hub decides the version. The app
+   * offers only the CI version the hub put on its core (never a newer one), on the machine's track and mode.
+   */
+  hub?: { track: string; mode: 'now' | 'ask' | 'pinned'; coreVersion?: string };
 }
 
 export type UpdateAction =

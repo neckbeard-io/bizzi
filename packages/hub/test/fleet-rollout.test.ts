@@ -217,3 +217,35 @@ test('fleet: pruning keeps targets, previous targets and pinned versions under t
     builds.slice(0, 3).map((b) => b.manifest.version).sort(),
   );
 });
+
+test('fleet rollout: an older rollout still going never takes a machine back from where its track moved on to', async (t) => {
+  const env = await fleetEnv();
+  t.after(env.cleanup);
+  const [m] = await nodes(env, ['m'], { update: { track: 'dev', mode: 'now' } });
+  await m!.disconnect();
+  // Waits for approval, so the older rollout stays open.
+  const [asker] = await nodes(env, ['asker'], { update: { track: 'dev', mode: 'ask' } });
+  // A dev build, then (while the machine is away) a newer fast build for dev + Fast machines.
+  const older = makeBuild('0.3.0-fast.1111111');
+  const newer = makeBuild('0.3.0-fast.7777777');
+  await publishAll(env, older);
+  await publishAll(env, newer);
+  const fleet = env.hub.fleet!;
+  const r1 = fleet.startRollout(env.hub.relay.store.fleet.getBuild(older.manifest.version)!, 'dev', {}).info;
+  await new Promise((res) => setTimeout(res, 5));
+  const { rollout: r2 } = await env.owner.call<{ rollout: RolloutInfo }>('updates.rollout', { version: newer.manifest.version });
+  assert.ok(r1.machines.some((e) => e.machineId === m!.id) && r2.machines.some((e) => e.machineId === m!.id));
+  assert.equal(rollout(env, r1.id).state, 'running');
+  await m!.connect();
+  await waitFor(() => m!.applied.length === 1, 3000, 'the newer build');
+  assert.equal(m!.applied[0]!.manifest.version, newer.manifest.version);
+  // The older rollout's canary goes ahead; then the rest would follow, but this machine has moved on.
+  await env.owner.call('updates.approve', { machineId: asker!.id, version: older.manifest.version, approve: true });
+  await waitFor(() => asker!.applied.length === 1, 3000, 'canary apply');
+  await takeIt(asker!, older.manifest.version);
+  await waitFor(() => stage(env, r1.id, m!.id) === 'skipped', 3000, 'skipped in the older rollout');
+  assert.match(rollout(env, r1.id).machines.find((e) => e.machineId === m!.id)!.message!, /moved on to 0\.3\.0-fast\.7777777/);
+  await takeIt(m!, newer.manifest.version);
+  await new Promise((res) => setTimeout(res, 100));
+  assert.equal(m!.applied.length, 1, 'the older build never comes');
+});

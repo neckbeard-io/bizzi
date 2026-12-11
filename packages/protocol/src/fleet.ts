@@ -130,6 +130,56 @@ export function normalizeUpdatePrefs(prefs: MachineUpdatePrefs): MachineUpdatePr
   return prefs.track === 'dev-fast' ? { ...prefs, track: 'dev', mode: 'now' } : prefs;
 }
 
+/** `X.Y.Z` and its pre-release identifiers, or undefined when `v` isn't a version. */
+function versionParts(v: string): { core: number[]; pre: string[] } | undefined {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v.trim());
+  return m ? { core: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ? m[4].split('.') : [] } : undefined;
+}
+
+/**
+ * Whether build `a` is known to be newer than build `b`, by SemVer precedence (`0.2.0 < 0.2.1-dev.3 <
+ * 0.2.1-dev.10 < 0.2.1`). A fast build (`X.Y.Z-fast.<commit>`) is only ordered by its `X.Y.Z`: against a
+ * build of the same `X.Y.Z` the answer is false, because only the commit graph knows. Unparseable: false.
+ */
+export function isNewerBuild(a: string, b: string): boolean {
+  const pa = versionParts(a);
+  const pb = versionParts(b);
+  if (!pa || !pb) return false;
+  for (let i = 0; i < 3; i++) if (pa.core[i] !== pb.core[i]) return pa.core[i]! > pb.core[i]!;
+  if (pa.pre[0] === 'fast' || pb.pre[0] === 'fast') return false;
+  if (!pa.pre.length || !pb.pre.length) return !pa.pre.length && pb.pre.length > 0;
+  for (let i = 0; i < Math.min(pa.pre.length, pb.pre.length); i++) {
+    const x = pa.pre[i]!;
+    const y = pb.pre[i]!;
+    if (x === y) continue;
+    const nx = /^\d+$/.test(x);
+    const ny = /^\d+$/.test(y);
+    if (nx && ny) return Number(x) > Number(y);
+    if (nx !== ny) return ny;
+    return x > y;
+  }
+  return pa.pre.length > pb.pre.length;
+}
+
+/**
+ * What a desktop app's own updater follows while its core is on a hub that runs fleet updates
+ * (`<dataDir>/updates/policy.json`, written by the core, docs/fleet-updates.md §6.1). Absent: not on such a
+ * hub, and the app updates from GitHub on its own channel.
+ */
+export interface FleetPolicy {
+  /** The machine's prefs, as set on the Fleet page. */
+  track: UpdateTrack;
+  mode: UpdateMode;
+  pinnedVersion?: string;
+  /** What the core runs: the app catches up to a CI version the hub put there, never past it. */
+  coreVersion?: string;
+  coreSource?: MachineBuild['source'];
+  updatedAt: string;
+}
+
+/** Where the core writes FleetPolicy, relative to the data dir. */
+export const FLEET_POLICY_FILE = 'updates/policy.json';
+
 export type UpdateStage =
   | 'queued'
   | 'downloading'
@@ -177,6 +227,8 @@ export interface RolloutInfo {
   finishedAt?: string;
   /** failed: why (e.g. the canary rolled back). */
   reason?: string;
+  /** A rollback or a hand-started rollout: machines on a newer build go back to this one too. Otherwise they are skipped. */
+  downgrade?: boolean;
   /**
    * The hub's own step, which comes last (§5). Not automated yet: recorded as `queued` with a message once
    * the nodes are done. Absent on `dev-fast` rollouts (the hub never takes fast builds).

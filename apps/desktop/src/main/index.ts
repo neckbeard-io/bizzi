@@ -30,7 +30,7 @@ import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_CONNECTION, IPC_FULLSCREEN,
 import { isCommandId, parseUiMenu, type UiMenu } from '../shared/menu.ts';
 import { initialBounds, parseWindowState, type WindowState } from '../shared/window-state.ts';
 import { IPC_UPDATE_ACTION, IPC_UPDATE_STATE, parseUpdateAction } from '../shared/update.ts';
-import { filePrefs, UpdateController } from '../update/controller.ts';
+import { filePrefs, FLEET_POLICY_FILE, readFleetPolicy, UpdateController } from '../update/controller.ts';
 import { detectInstall, installUpdate, relaunchEnv } from '../update/install.ts';
 import { hubConnectSources, hubOrigin, parseHubOrigins, withHub } from '../shared/hubs.ts';
 import { buildCsp } from './csp.ts';
@@ -105,6 +105,7 @@ const uiHost: UiLayerHost | null =
       })
     : null;
 let uiRequestWatcher: FSWatcher | null = null;
+let policyWatcher: FSWatcher | null = null;
 const uiOrigin = ui.kind === 'dev' ? new URL(ui.url).origin : APP_ORIGIN;
 /** Hubs the user paired with (by origin): the only sites besides the local core the window may connect to. */
 const hubsFile = join(app.getPath('userData'), 'hubs.json');
@@ -201,6 +202,8 @@ const updates = new UpdateController({
     if (win && !win.isDestroyed()) win.webContents.send(IPC_UPDATE_STATE, s);
   },
   log: (level, msg, fields) => log.log(level, msg, { component: 'update', ...fields }),
+  // On a hub that runs fleet updates the core says which version to catch up to (§6.1 of fleet-updates.md).
+  policy: () => readFleetPolicy(join(dataDir, FLEET_POLICY_FILE)),
 });
 
 registerAppScheme();
@@ -249,6 +252,7 @@ function setup(): void {
     log.log('info', 'quitting', { keepCore });
     updates.stop();
     uiRequestWatcher?.close();
+    policyWatcher?.close();
     (keepCore ? manager.detach() : manager.stop())
       .catch((err: unknown) => log.log('error', 'core stop failed', { error: String(err) }))
       .finally(() => {
@@ -381,7 +385,10 @@ async function onReady(): Promise<void> {
   // The window comes up right away and shows "starting" until the core is there (replacing an
   // out-of-date core takes a moment); then it moves onto the connection in place (onCoreStatus).
   createWindow();
-  if (updateTarget.method !== 'unsupported') updates.start();
+  if (updateTarget.method !== 'unsupported') {
+    updates.start();
+    watchFleetPolicy();
+  }
   writeBuildInfo();
   const conn = await manager.start();
   if (bundledCoreId) {
@@ -647,6 +654,27 @@ function watchUiRequests(): void {
     uiRequestWatcher.on('error', (err) => log.log('warn', 'ui request watcher failed', { error: String(err) }));
   } catch (err) {
     log.log('warn', 'could not watch for ui requests', { error: String(err) });
+  }
+}
+
+/**
+ * `<dataDir>/updates/policy.json`: the core rewrites it when the machine's hub prefs or its version change
+ * (a fleet update). Check again then, so the app follows its core without waiting for the next poll.
+ */
+function watchFleetPolicy(): void {
+  const dir = join(dataDir, 'updates');
+  const name = FLEET_POLICY_FILE.split('/').pop();
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    mkdirSync(dir, { recursive: true });
+    policyWatcher = watch(dir, (_event, file) => {
+      if (file !== null && file !== name) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => void updates.check({ silent: true }), 2000);
+    });
+    policyWatcher.on('error', (err) => log.log('warn', 'update policy watcher failed', { error: String(err) }));
+  } catch (err) {
+    log.log('warn', 'could not watch the update policy', { error: String(err) });
   }
 }
 
