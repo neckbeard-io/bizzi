@@ -28,8 +28,11 @@ channel; anything else starts on Stable.
 | `workflow_dispatch` | the `version` input, or as for the branch | per the `publish` / `docker` inputs |
 
 Pushes that only touch Markdown, `docs/`, `.github/`, `LICENSE` or `NOTICE` publish nothing. A
-release for them would offer every installed copy an identical build. Runs on the same branch
-cancel each other, so when PRs merge in quick succession only the newest tip is built.
+release for them would offer every installed copy an identical build. A release run in progress
+is never cancelled: a push that lands meanwhile waits for it, and when several do, only the newest one
+runs next (GitHub drops the older waiting run). So when PRs merge in quick succession, every release
+that starts is published and the next one picks up all the rest. Pull request build checks still
+cancel each other.
 
 Jobs: **setup** (`scripts/release/resolve.ts`) → **desktop** (five runners), **android** (the
 phone app's APK) and **fleet** (the fleet bundle) → **docker** (multi-arch images on GHCR) →

@@ -55,9 +55,12 @@ on:
 permissions:
   contents: read
 
+# A release in progress finishes; a newer push waits for it, and only the newest waiting push runs next
+# (GitHub replaces a pending run in the group). Cancelling instead meant that while PRs merged every few
+# minutes no dev release ever got through. Pull request build checks still cancel each other.
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   NPM_CONFIG_FUND: 'false'
