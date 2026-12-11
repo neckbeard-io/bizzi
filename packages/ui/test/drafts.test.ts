@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DRAFT_TTL_MS, draftKey, loadDraft, pruneDrafts, saveDraft } from '../src/lib/drafts.ts';
+import { DRAFT_TTL_MS, draftKey, loadDraft, pruneDrafts, questionDraftId, saveDraft } from '../src/lib/drafts.ts';
+import { parseDraft, serializeDraft } from '../src/lib/questions.ts';
 
 class MemStorage implements Storage {
   private readonly m = new Map<string, string>();
@@ -50,4 +51,16 @@ test('drafts: expired ones are dropped on load and by prune; junk is ignored', (
   assert.equal(loadDraft('new', DRAFT_TTL_MS + 1), 'fresh');
   assert.equal(loadDraft('junk'), '');
   assert.equal(storage.getItem('bizzi.theme'), 'dark', 'other keys are left alone');
+});
+
+test('question drafts: picks and typed answers round-trip; empty ones are not kept', () => {
+  storage.clear();
+  const id = questionDraftId('s_1', 'q_1');
+  const draft = { selected: { a: ['Yes'], b: ['x', 'y'] }, text: { c: 'my own answer' } };
+  saveDraft(id, serializeDraft(draft), 1000);
+  assert.deepEqual(parseDraft(loadDraft(id, 2000)), draft);
+  saveDraft(id, serializeDraft({ selected: { a: [] }, text: { c: '  ' } }), 3000);
+  assert.equal(storage.getItem(draftKey(id)), null);
+  assert.deepEqual(parseDraft('{not json'), { selected: {}, text: {} });
+  assert.deepEqual(parseDraft('{"selected":{"a":"nope","b":["ok",3]},"text":{"c":5}}'), { selected: { b: ['ok'] }, text: {} });
 });

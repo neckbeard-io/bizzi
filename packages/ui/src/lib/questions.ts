@@ -10,6 +10,31 @@ export interface QuestionDraft {
 
 export const EMPTY_DRAFT: QuestionDraft = { selected: {}, text: {} };
 
+/** Nothing picked and no text typed. */
+export function isEmptyDraft(d: QuestionDraft): boolean {
+  return Object.values(d.selected).every((s) => s.length === 0) && Object.values(d.text).every((t) => t.trim() === '');
+}
+
+/** A draft as stored text ('' for an empty one, so it isn't kept). */
+export function serializeDraft(d: QuestionDraft): string {
+  return isEmptyDraft(d) ? '' : JSON.stringify(d);
+}
+
+/** Read a stored draft back; anything malformed gives the empty draft. */
+export function parseDraft(raw: string): QuestionDraft {
+  if (!raw) return EMPTY_DRAFT;
+  try {
+    const v = JSON.parse(raw) as Partial<QuestionDraft> | null;
+    const selected: Record<string, string[]> = {};
+    const text: Record<string, string> = {};
+    for (const [k, l] of Object.entries(v?.selected ?? {})) if (Array.isArray(l)) selected[k] = l.filter((x): x is string => typeof x === 'string');
+    for (const [k, t] of Object.entries(v?.text ?? {})) if (typeof t === 'string') text[k] = t;
+    return { selected, text };
+  } catch {
+    return EMPTY_DRAFT;
+  }
+}
+
 /**
  * Select an option: replaces the choice for single-select questions, toggles it for multiSelect. A single-select
  * question has one answer, so picking an option clears any typed "Other" text.
