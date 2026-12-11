@@ -21,6 +21,7 @@ import { desktopRedirect, phoneStartRedirect, routeHref } from '../lib/router.ts
 import type { Route } from '../lib/router.ts';
 import { SIDEBAR_MIN, keyWidth, manualMax, clampManual, sidebarWidth } from '../lib/sidebarWidth.ts';
 import { pillLabel, updateOffered, useUpdates } from '../lib/updates.ts';
+import { FleetPill } from './FleetPill.tsx';
 import { phoneUiLayers, startPhoneUpdates } from '../lib/phoneUpdates.ts';
 import { createUiLogger } from '../lib/uiLog.ts';
 import { loadString, saveString } from '../lib/storage.ts';
@@ -401,6 +402,7 @@ function Sidebar(props: { route: Route }): ReactNode {
         <HeaderNav route={props.route} />
       </div>
       <UpdatePill />
+      <FleetPill />
       <ThisComputerOnHub />
       <GroupByToggle />
       <div className="scrollbar-thin flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-1 pt-1 pb-2">

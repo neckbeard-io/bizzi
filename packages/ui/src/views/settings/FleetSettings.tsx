@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
+import { MACHINE_TRACKS } from '@bizzi/protocol';
 import type { MachineInfo, MachineUpdatePrefs, MethodResult, UpdateMode, UpdateTrack } from '@bizzi/protocol';
-import { useBizzi, useStore } from '../../app/context.tsx';
+import { useBizzi, useBizziContext, useStore } from '../../app/context.tsx';
 import { navigate, useAction, useNow } from '../../app/hooks.ts';
 import { SectionTitle } from '../../components/layout.tsx';
 import { Badge, Button, Card, Empty, ErrorText, Select, Spinner, cx } from '../../components/ui.tsx';
 import { machinePresence } from '../../lib/format.ts';
-import { MODE_HINT, MODE_LABEL, TRACK_HINT, TRACK_LABEL, fleetKind, fleetMachines, fleetStatus, runningVersion, shortCommit, trackTargets, updatePrefs, type FleetState } from '../../lib/fleet.ts';
+import { MODE_HINT, MODE_LABEL, TRACK_HINT, TRACK_LABEL, fleetKind, fleetMachines, fleetStatus, runningVersion, shortCommit, trackTargets, updatePrefs, waitingUpdates, type FleetState } from '../../lib/fleet.ts';
 
 type Tone = 'ok' | 'warn' | 'info' | 'accent' | 'neutral';
 const STATE_TONE: Record<FleetState, Tone> = { current: 'ok', behind: 'warn', ahead: 'info', pinned: 'accent', unknown: 'neutral' };
@@ -22,11 +23,16 @@ export function FleetSettings(): ReactNode {
   const machinesById = useBizzi((s) => s.machines);
   const hubMachine = useBizzi((s) => (s.role === 'hub' ? s.machine : null));
   const [updates, setUpdates] = useState<MethodResult<'updates.list'> | null | undefined>(undefined);
+  const { client } = useBizziContext();
   const load = useCallback(async () => setUpdates(await store.listUpdates()), [store]);
   const reload = useAction(load);
   useEffect(() => {
     void load();
-  }, [load]);
+    return client.onEvent((ev) => {
+      if (ev.type === 'rollout.updated' || ev.type === 'updates.changed') void load();
+    });
+  }, [load, client]);
+  const waiting = useMemo(() => waitingUpdates(updates?.rollouts ?? []), [updates]);
 
   const machines = useMemo(() => fleetMachines(machinesById, hubMachine), [machinesById, hubMachine]);
   const { targets, fromHub } = useMemo(() => trackTargets(machines, updates?.targets ?? null), [machines, updates]);
@@ -54,7 +60,7 @@ export function FleetSettings(): ReactNode {
               ? 'Targets come from the hub.'
               : 'Targets are the newest release each track has on this fleet (this hub does not hand out updates yet).'}{' '}
             {(['stable', 'dev', 'dev-fast'] as const)
-              .filter((t) => targets[t] && (t !== 'dev-fast' || fastBuilds))
+              .filter((t) => targets[t] && (t !== 'dev-fast' || fastBuilds) && !(t === 'dev-fast' && targets[t] === targets.dev))
               .map((t) => `${TRACK_LABEL[t]}: ${targets[t]}`)
               .join(' · ')}
           </>
@@ -66,7 +72,7 @@ export function FleetSettings(): ReactNode {
       ) : (
         <Card className="divide-y divide-border">
           {machines.map((m) => (
-            <FleetRow key={m.id} machine={m} targets={targets} fastBuilds={fastBuilds} isHub={m.id === hubMachine?.id} />
+            <FleetRow key={m.id} machine={m} targets={targets} isHub={m.id === hubMachine?.id} waiting={waiting.get(m.id)} onApproved={load} />
           ))}
         </Card>
       )}
@@ -74,15 +80,21 @@ export function FleetSettings(): ReactNode {
   );
 }
 
-function FleetRow(props: { machine: MachineInfo; targets: Partial<Record<UpdateTrack, string>>; fastBuilds: boolean; isHub: boolean }): ReactNode {
-  const { machine: m, isHub } = props;
+function FleetRow(props: { machine: MachineInfo; targets: Partial<Record<UpdateTrack, string>>; isHub: boolean; waiting: string | undefined; onApproved: () => Promise<void> }): ReactNode {
+  const { machine: m, isHub, waiting } = props;
+  const store = useStore();
+  const approve = useAction(async () => {
+    if (!waiting) return;
+    await store.approveUpdate(m.id, waiting);
+    await props.onApproved();
+  });
   const now = useNow(60_000);
   const status = fleetStatus(m, props.targets);
   const build = m.build;
   const commit = shortCommit(build?.commit);
   const platform = build?.platform ?? `${m.os}-${m.arch}`;
   return (
-    <div className="grid gap-x-4 gap-y-2 p-3 text-sm lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_16rem_10rem] lg:items-center">
+    <div className="grid gap-x-4 gap-y-2 p-3 text-sm lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_16rem_18rem] lg:items-center">
       <div className="min-w-0">
         <button type="button" className="truncate text-left font-medium hover:underline" onClick={() => !isHub && navigate({ name: 'machine', machineId: m.id })} disabled={isHub}>
           {m.name}
@@ -106,28 +118,35 @@ function FleetRow(props: { machine: MachineInfo; targets: Partial<Record<UpdateT
           Hub: updated by hand for now
         </div>
       ) : (
-        <UpdateControls machine={m} fastBuilds={props.fastBuilds} compact />
+        <UpdateControls machine={m} compact />
       )}
-      <div className="flex items-center gap-2 lg:justify-end">
+      <div className="flex flex-wrap items-center gap-2 lg:justify-end">
         <Badge tone={STATE_TONE[status.state]} title={status.hint} className={status.state === 'behind' ? 'font-semibold' : undefined}>
           {status.label}
           {status.state === 'behind' && status.target ? <span className="font-mono">→ {status.target}</span> : null}
         </Badge>
-        {/* Room for Update / Pin / Roll back (hub-delivered updates, fleet-updates.md §8.2). */}
+        {waiting ? (
+          <Button size="sm" variant="primary" icon="download" busy={approve.busy} onClick={() => void approve.run()} title={`Waiting for your go-ahead to update to ${waiting}`}>
+            Update now
+          </Button>
+        ) : null}
       </div>
+      <ErrorText error={approve.error} className="text-xs lg:col-span-4" />
     </div>
   );
 }
 
-/** Track and mode selects (`machine.set { update }`), on the Fleet page and each machine's page. */
-export function UpdateControls(props: { machine: MachineInfo; fastBuilds?: boolean; compact?: boolean }): ReactNode {
+/**
+ * Track (Stable or Dev) and when to update (Ask first, Fast, Pinned): `machine.set { update }`, on the Fleet page
+ * and each machine's page. Fast on Dev also takes the fast builds of every merge.
+ */
+export function UpdateControls(props: { machine: MachineInfo; compact?: boolean }): ReactNode {
   const { machine: m } = props;
   const store = useStore();
   const set = useAction((patch: Partial<MachineUpdatePrefs>) => store.setMachine({ machineId: m.id, update: patch }));
   const prefs = updatePrefs(m);
   const disabled = !m.online || set.busy;
-  // "Dev, fast" stays hidden until the hub has a fast build (or the machine is already on it).
-  const tracks: UpdateTrack[] = props.fastBuilds || prefs.track === 'dev-fast' ? ['stable', 'dev', 'dev-fast'] : ['stable', 'dev'];
+  const tracks: readonly UpdateTrack[] = MACHINE_TRACKS;
   const offline = m.online ? undefined : 'Available when the machine is online.';
   return (
     <div className="min-w-0">

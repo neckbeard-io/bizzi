@@ -79,6 +79,16 @@ export class GitHub {
     return ok;
   }
 
+  /** Whether `head` is `base` or a descendant of it (`base` is an ancestor). Throws when GitHub can't be asked. */
+  async commitAtOrAfter(base: string, head: string): Promise<boolean> {
+    if (base === head) return true;
+    const { status, body } = await this.#json(`/repos/${this.repo}/compare/${base}...${head}`);
+    if (status === 404) return false;
+    if (status !== 200) throw new BizziError('unsupported', `GitHub answered ${status} comparing ${base.slice(0, 10)} with ${head.slice(0, 10)}`);
+    const state = (body as { status?: unknown }).status;
+    return state === 'ahead' || state === 'identical';
+  }
+
   /** The newest releases (drafts left out). */
   async releases(perPage = 20): Promise<Release[]> {
     const { status, body } = await this.#json(`/repos/${this.repo}/releases?per_page=${perPage}`);

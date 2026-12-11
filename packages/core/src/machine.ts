@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
-import { BizziError, DEFAULT_UPDATE_PREFS, LABEL_COLORS, UPDATE_TRACKS, MAX_MACHINE_DESCRIPTION, MAX_WORKSPACE_NAME, isLabelColor, isLabelIcon, isMachineTag } from '@bizzi/protocol';
+import { BizziError, DEFAULT_UPDATE_PREFS, LABEL_COLORS, normalizeUpdatePrefs, UPDATE_TRACKS, MAX_MACHINE_DESCRIPTION, MAX_WORKSPACE_NAME, isLabelColor, isLabelIcon, isMachineTag } from '@bizzi/protocol';
 import type { LabelColor, MachineInfo, MachineInstall, MachineUpdatePrefs, UpdateMode, UpdateTrack } from '@bizzi/protocol';
 
 export function detectOs(platform: string = process.platform): MachineInfo['os'] {
@@ -162,7 +162,7 @@ const isPinnedVersion = (v: unknown): v is string => typeof v === 'string' && /^
 
 /**
  * Validate `machine.set { update }` against the current prefs: only the given fields change. `pinnedVersion`
- * '' or null clears it. `dev-fast` is accepted here; clients offer it only once the hub has a fast build.
+ * '' or null clears it. `dev-fast` (older clients) is stored as dev + `now`, which is what it means now.
  */
 export function parseUpdatePrefs(v: unknown, cur: MachineUpdatePrefs): MachineUpdatePrefs {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new BizziError('bad_request', 'update must be an object');
@@ -181,7 +181,7 @@ export function parseUpdatePrefs(v: unknown, cur: MachineUpdatePrefs): MachineUp
     else if (isPinnedVersion(p.pinnedVersion)) next.pinnedVersion = p.pinnedVersion;
     else throw new BizziError('bad_request', 'update.pinnedVersion must be a version like 0.2.1 or 0.2.1-dev.7 (or \'\' to clear it)');
   }
-  return next;
+  return normalizeUpdatePrefs(next);
 }
 
 /** Read persisted update prefs (meta JSON); undefined when never set. Bad fields fall back to the defaults. */
@@ -194,7 +194,7 @@ export function readUpdatePrefs(json: string | undefined): MachineUpdatePrefs | 
       mode: UPDATE_MODES.includes(raw.mode as UpdateMode) ? (raw.mode as UpdateMode) : DEFAULT_UPDATE_PREFS.mode,
     };
     if (isPinnedVersion(raw.pinnedVersion)) prefs.pinnedVersion = raw.pinnedVersion;
-    return prefs;
+    return normalizeUpdatePrefs(prefs);
   } catch {
     return undefined;
   }

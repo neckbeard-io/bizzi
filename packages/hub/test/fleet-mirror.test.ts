@@ -111,3 +111,62 @@ test('fleet mirror: a Node archive that does not match nodejs.org is refused', a
   assert.equal(env.hub.fleet!.list().builds.length, 0);
   assert.equal(env.hub.fleet!.blobs.has(b.node.hex), false);
 });
+
+test('fleet mirror: a CI dev build reaches Fast machines only when it is not older than their fast build', async (t) => {
+  const web = new FakeWeb();
+  let newer = false;
+  const compared: [string, string][] = [];
+  const env = await fleetEnv(
+    {},
+    {
+      github: { apiUrl: 'https://api.github.test', fetch: web.fetch },
+      nodeDistBase: 'https://node.test/dist',
+      commitAtOrAfter: async (base: string, head: string) => {
+        compared.push([base, head]);
+        return newer;
+      },
+    },
+  );
+  t.after(env.cleanup);
+  const fast = await FakeNode.pair(env.hub, env.owner, 'fast', { build: { version: '0.3.0-fast.aaaaaaa', platform: 'linux-x64' }, update: { track: 'dev', mode: 'now' } });
+  const asks = await FakeNode.pair(env.hub, env.owner, 'asks', { build: { version: '0.3.0-dev.4', platform: 'linux-x64' }, update: { track: 'dev', mode: 'ask' } });
+  await fast.connect();
+  await asks.connect();
+  // dev-fast is on a fast build of commit aaaa…
+  const store = env.hub.relay.store.fleet;
+  const fb = makeBuild('0.3.0-fast.aaaaaaa', { source: 'fast', platform: 'linux-x64' });
+  store.putBuild({ version: fb.manifest.version, commit: 'f'.repeat(40), source: 'fast', publishedAt: new Date().toISOString(), manifest: fb.manifest });
+  store.setTarget('dev-fast', fb.manifest.version, new Date().toISOString());
+
+  const nodeFile = nodeDistFile('26.0.0', 'linux-x64');
+  const release = (v: string) => {
+    const b = makeBuild(v, { source: 'ci', platform: 'linux-x64' });
+    web.release(`v${v}`, true, releaseFiles(b.manifest, b.layers));
+    web.files.set(`https://node.test/dist/v26.0.0/${nodeFile}`, b.node.data);
+    web.files.set('https://node.test/dist/v26.0.0/SHASUMS256.txt', Buffer.from(`${b.node.hex}  ${nodeFile}\n`));
+    return b;
+  };
+
+  // An older CI build (the fast build is ahead of it): Fast machines stay put; the asking one waits for approval.
+  const older = release('0.3.0-dev.5');
+  web.releases.reverse();
+  assert.deepEqual(await env.hub.fleet!.mirrorOnce(), ['0.3.0-dev.5']);
+  assert.deepEqual(compared, [['f'.repeat(40), older.manifest.commit]]);
+  let list = env.hub.fleet!.list();
+  assert.equal(list.targets['dev-fast'], '0.3.0-fast.aaaaaaa');
+  const r1 = list.rollouts.find((r) => r.version === '0.3.0-dev.5')!;
+  assert.deepEqual(r1.machines.map((m) => m.machineId), [asks.id]);
+  await waitFor(() => env.hub.fleet!.list().rollouts.find((r) => r.version === '0.3.0-dev.5')?.machines[0]?.stage === 'waiting', 3000, 'waiting for approval');
+
+  // A newer one: everyone on dev gets it, and it becomes dev-fast's target.
+  newer = true;
+  release('0.3.0-dev.6');
+  web.releases.reverse();
+  assert.deepEqual(await env.hub.fleet!.mirrorOnce(), ['0.3.0-dev.6']);
+  list = env.hub.fleet!.list();
+  assert.equal(list.targets['dev-fast'], '0.3.0-dev.6');
+  const r2 = list.rollouts.find((r) => r.version === '0.3.0-dev.6')!;
+  assert.deepEqual(new Set(r2.machines.map((m) => m.machineId)), new Set([fast.id, asks.id]));
+  await waitFor(() => fast.applied.length === 1, 3000, 'the Fast machine applies it without asking');
+  assert.equal(asks.applied.length, 0, 'the asking machine still waits');
+});

@@ -25,6 +25,7 @@ import type {
   PlanItem,
   QuestionAnswers,
   RequestMsg,
+  RolloutInfo,
   SessionEventBody,
   SessionInfo,
   SessionMode,
@@ -105,6 +106,17 @@ export class MockCore implements MockHost {
   private readonly sessionMap = new Map<string, SessionInfo>();
   /** Each seeded session's MCP servers, so `session.mcp` can change them. */
   private readonly mcpBySession = new Map<string, McpServerState[]>();
+  /** The fleet in the demo (`updates.*`): the Mac mini, set to "Ask first", waits for a go-ahead. */
+  private readonly rollouts: RolloutInfo[] = [
+    {
+      id: 'ro_demo1',
+      version: '0.2.1-dev.9',
+      track: 'dev',
+      state: 'running',
+      machines: [{ machineId: 'm_mini', version: '0.2.1-dev.9', stage: 'waiting', message: 'waiting for approval', at: new Date().toISOString() }],
+      startedAt: new Date().toISOString(),
+    },
+  ];
   private readonly runs = new Map<string, Run>();
   private readonly termLine = new Map<string, string>();
   private readonly termHandlers = new Map<string, (data: string) => void>();
@@ -774,6 +786,18 @@ export class MockCore implements MockHost {
           this.emit(GLOBAL_CHANNEL, { type: 'session.updated', data: { session: { ...s } } });
         }
         return { seenThrough: s.seenThrough ?? 0 };
+      }
+      case 'updates.list': {
+        if (this.role !== 'hub') throw new BizziError('unsupported', 'updates.list is a hub method');
+        return { builds: [], targets: { dev: '0.2.1-dev.9', stable: '0.2.0' }, previous: {}, rollouts: this.rollouts.map((r) => structuredClone(r)), publishers: [] };
+      }
+      case 'updates.approve': {
+        const r = this.rollouts.find((x) => x.version === p.version && x.machines.some((e) => e.machineId === p.machineId && e.stage === 'waiting'));
+        const e = r?.machines.find((x) => x.machineId === p.machineId);
+        if (!r || !e) throw new BizziError('not_found', `machine ${String(p.machineId)} is not waiting for ${String(p.version)}`);
+        Object.assign(e, p.approve ? { stage: 'queued', message: 'approved' } : { stage: 'skipped', message: 'declined' }, { at: new Date().toISOString() });
+        this.emit(GLOBAL_CHANNEL, { type: 'rollout.updated', data: { rollout: structuredClone(r) } });
+        return {};
       }
       case 'session.dismissAsks': {
         const s = this.session(p.sessionId);

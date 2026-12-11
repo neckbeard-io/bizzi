@@ -20,6 +20,7 @@ import { join } from 'node:path';
 import {
   BizziError,
   DEFAULT_UPDATE_PREFS,
+  effectiveTrack,
   UPDATE_TRACKS,
   blobHex,
   ulid,
@@ -66,6 +67,8 @@ export interface FleetOptions {
   github?: GitHubOptions;
   /** Override the "is this commit on origin/dev" check (tests). */
   commitOnDev?: (commit: string) => Promise<boolean>;
+  /** Override "is `head` the same commit as `base` or after it" (tests). */
+  commitAtOrAfter?: (base: string, head: string) => Promise<boolean>;
   /** Base for official Node archives (default https://nodejs.org/dist). */
   nodeDistBase?: string;
   /** The CI release mirror: off unless given. */
@@ -368,7 +371,7 @@ export class Fleet {
     this.#emitChanged();
     const machines = this.#relay
       .listMachines()
-      .filter((m) => trackOf(m) === track && (!opts.machineIds || opts.machineIds.includes(m.id)));
+      .filter((m) => inTrack(m, track) && (!opts.machineIds || opts.machineIds.includes(m.id)));
     const info: RolloutInfo = {
       id: `ro_${ulid()}`,
       version: build.version,
@@ -590,9 +593,14 @@ export class Fleet {
     this.machineChanged(machineId);
     const m = this.#relay.machineView(machineId);
     if (!m) return;
-    const track = trackOf(m);
-    const t = this.#store.fleet.targets()[track];
-    if (!t || m.build?.version === t.version || modeOf(m) === 'pinned') return;
+    // A Fast machine follows whichever of dev-fast and dev was set last (a hand-started dev rollout, or the
+    // mirror's CI build, which also becomes dev-fast's target when it is the newer one).
+    const targets = this.#store.fleet.targets();
+    const own = trackOf(m);
+    const options = (own === 'dev-fast' ? (['dev-fast', 'dev'] as const) : [own]).filter((k) => targets[k]);
+    const track = options.sort((x, y) => targets[y]!.updatedAt.localeCompare(targets[x]!.updatedAt))[0];
+    const t = track ? targets[track] : undefined;
+    if (!track || !t || m.build?.version === t.version || modeOf(m) === 'pinned') return;
     const rec = this.#store.fleet.latestRollout(track, t.version);
     if (!rec || rec.info.state === 'failed') return;
     let e = rec.info.machines.find((x) => x.machineId === machineId);
@@ -845,15 +853,34 @@ export class Fleet {
     };
     this.#store.fleet.putBuild(build);
     this.#log.log('info', 'mirrored a release', { tag: release.tag_name, track });
-    this.startRollout(build, track, {});
-    // Machines on a fast build of the same commit move onto the CI build: it brings the shell (§3.2).
-    if (track === 'dev') {
-      const fast = this.#store.fleet.targets()['dev-fast'];
-      const fb = fast ? this.#store.fleet.getBuild(fast.version) : undefined;
-      if (fb && fb.source === 'fast' && fb.commit === build.commit) this.startRollout(build, 'dev-fast', {});
+    if (track !== 'dev') {
+      this.startRollout(build, track, {});
+    } else if (await this.#ciBuildIsNewer(build)) {
+      // Dev + Fast machines take it too: the same commit as their fast build brings them the shell (§3.2), a
+      // later one everything merged since (a merge nobody published). It is dev-fast's target from now on.
+      this.startRollout(build, 'dev', {});
+      this.#store.fleet.setTarget('dev-fast', build.version, new Date().toISOString());
+      this.#emitChanged();
+    } else {
+      // Their fast build is newer than this CI build: leave them on it.
+      const plain = this.#relay.listMachines().filter((m) => trackOf(m) === 'dev').map((m) => m.id);
+      this.startRollout(build, 'dev', { machineIds: plain });
     }
     this.prune();
     return build.version;
+  }
+
+  /** Whether a CI dev build should become the `dev-fast` target: it is at or after that target's commit. */
+  async #ciBuildIsNewer(build: BuildRow): Promise<boolean> {
+    const fast = this.#store.fleet.targets()['dev-fast'];
+    const fb = fast ? this.#store.fleet.getBuild(fast.version) : undefined;
+    if (!fb || fb.source !== 'fast' || fb.commit === build.commit) return true;
+    try {
+      return await (this.#o.commitAtOrAfter ?? ((base: string, head: string) => this.github.commitAtOrAfter(base, head)))(fb.commit, build.commit);
+    } catch (err) {
+      this.#log.log('warn', 'could not compare commits; dev-fast keeps its build', { fast: fb.version, ci: build.version, err: errText(err) });
+      return false;
+    }
   }
 
   /** The official Node archive for `platform`: from the release when it carries it, else nodejs.org; hash-checked both ways. */
@@ -894,8 +921,18 @@ function defaultTrack(b: BuildRow): UpdateTrack {
   return b.version.includes('-') ? 'dev' : 'stable';
 }
 
+/** The rollout track a machine is on: dev + Fast (mode `now`) takes the fast builds (`dev-fast`). */
 function trackOf(m: MachineInfo | undefined): UpdateTrack {
-  return m?.update?.track ?? DEFAULT_UPDATE_PREFS.track;
+  return effectiveTrack(m?.update);
+}
+
+/**
+ * Whether a rollout on `track` includes the machine: dev rollouts reach every dev machine, Fast ones too (the
+ * mirror leaves those out when their fast build is newer); dev-fast ones only dev + Fast; stable ones stable.
+ */
+function inTrack(m: MachineInfo, track: UpdateTrack): boolean {
+  const t = trackOf(m);
+  return track === 'dev' ? t === 'dev' || t === 'dev-fast' : t === track;
 }
 
 function modeOf(m: MachineInfo | undefined): 'now' | 'ask' | 'pinned' {

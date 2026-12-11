@@ -9275,7 +9275,7 @@
       ]
     },
     "UpdateMode": {
-      "description": "When a machine applies its track's target: at the next safe point, after the user says so, or never.",
+      "description": "When a machine applies an update. `ask` (the default): the clients show an update pill and it waits until someone says go (`updates.approve`). `now` (\"Fast\"): at the next safe point, no prompt; on `dev` that includes every fast build. `pinned`: never.",
       "type": "string",
       "enum": [
         "now",
@@ -9310,7 +9310,7 @@
       ]
     },
     "UpdateTrack": {
-      "description": "Which builds a machine takes (§5). `dev-fast` is only offered once the hub has received a fast build.",
+      "description": "Which builds a machine takes (§5): `stable` or `dev`, set per machine. `dev-fast` is the hub's rollout track for fast builds (`npm run fleet:publish`): a machine is on it when it is on `dev` with mode `now` (\"Fast\", `effectiveTrack`). Prefs that still say `dev-fast` (older clients) read as dev + now.",
       "type": "string",
       "enum": [
         "stable",

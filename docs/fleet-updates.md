@@ -202,17 +202,25 @@ this Mac and is never part of the everyday flow.
 
 ## 5. Rollout
 
-Each machine has an **update track**, set on its machine page:
+Each machine has two settings, on its machine page and the Fleet page (`MachineUpdatePrefs`):
 
 | Track | Gets | For |
 |---|---|---|
 | **Stable** | CI stable releases | default |
 | **Dev** | every CI dev release (~10 min after a merge) | trying what's coming |
-| **Dev, fast** | fast builds of every `dev` merge (core + ui within seconds); the shell from the CI release that follows | people developing bizzi on bizzi |
 
-"Dev, fast" is hidden until the hub has received a fast build, so most users never see it. Separately,
-each machine can be set to **update now** (at the next safe point; the default), **ask** (a prompt on
-its card and a phone notification), or **pinned** (stays put).
+| When to update | Does | For |
+|---|---|---|
+| **Ask first** (`ask`) | an update pill under the sidebar header ("Update ready on \<machine> · Update now"), on every client of the hub; the machine updates once someone clicks it (`updates.approve`), at its next safe point. **Later** hides the pill until the next version | default |
+| **Fast** (`now`) | restarts onto each update at the next safe point without asking. On **Dev** it also takes the fast builds of every merge (core + ui within seconds; the shell from the CI release that follows) | people developing bizzi on bizzi |
+| **Pinned** | stays put | |
+
+Fast and the track are independent: Stable + Fast means stable releases with no prompt. The hub keeps
+`dev-fast` as the rollout track of fast builds, and a machine is on it when it is on Dev with Fast
+(`effectiveTrack`); prefs that still say `dev-fast` (older clients) are stored as Dev + Fast. Rollouts on
+`dev` reach Dev + Fast machines too, except the mirror's own rollout of a CI dev build that is older than
+their last fast build (GitHub's compare API decides); a CI dev build at or after it also becomes the
+`dev-fast` target. A Dev + Fast machine that links catches up to whichever of the two targets was set last.
 
 Order of a rollout:
 

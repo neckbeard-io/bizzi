@@ -1538,6 +1538,14 @@ export class BizziStore {
     }
   }
 
+  /**
+   * Say go (or no) to an update a machine waits on (mode "Ask first", `updates.approve`): it then updates at its
+   * next safe point. Hubs only.
+   */
+  async approveUpdate(machineId: string, version: string, approve = true): Promise<void> {
+    await this.client.request('updates.approve', { machineId, version, approve });
+  }
+
   async setOrchestrationSettings(params: { machineId?: string | null; workspaceId?: string; settings: Partial<OrchestrationSettings> }): Promise<OrchestrationSettings> {
     const t = this.target(params.machineId);
     const base = params.workspaceId ? { ...t, workspaceId: params.workspaceId } : t;
