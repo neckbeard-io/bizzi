@@ -622,6 +622,8 @@ export const SESSIONS: SessionInfo[] = [
     createdAt: iso(-60 * 6),
     updatedAt: iso(-60 * 4),
     lastSeq: 0,
+    // Its last reply asks you something halfway through, not at the end.
+    asks: 'Should the drawer also open when an item is added from a product card? (+1 more)',
   },
   {
     id: 's_ext',

@@ -369,7 +369,7 @@ test('bizzi-agents: sessions_overview and session_peek see every session, read-o
   assert.deepEqual(new Set(sessions.map((s) => s.sessionId)), new Set([me.id, other.id]));
   assert.equal(sessions.find((s) => s.sessionId === me.id)!.self, true);
   assert.equal(sessions.find((s) => s.sessionId === other.id)!.waiting?.asks?.heuristic, true);
-  assert.match(textOf(ov), /WAITING ON THE USER: asks \(heuristic\): echo: Shall I push\?/);
+  assert.match(textOf(ov), /WAITING ON THE USER: asks \(heuristic\): Shall I push\?/);
   assert.match(textOf(ov), /asked: Shall I push\?/);
 
   const waiting = await call(client, 'sessions_overview', { waitingOnly: true, limit: 5 });

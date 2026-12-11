@@ -554,11 +554,11 @@ test('a reply that ends by asking the user marks the session asks until the next
 
   const first = await node.call('session.send', { sessionId: session.id, input: text('Which tickets should I take on?') });
   const done = await ch.waitFor('turn.completed', (e) => e.data.turnId === first.turnId);
-  assert.equal(done.data.asks, 'echo: Which tickets should I take on?');
-  assert.equal(info().asks, 'echo: Which tickets should I take on?');
+  assert.equal(done.data.asks, 'Which tickets should I take on?');
+  assert.equal(info().asks, 'Which tickets should I take on?');
   // Seeing the session doesn't clear it.
   node.sessions.markSeen(session.id, info().lastSeq);
-  assert.equal(info().asks, 'echo: Which tickets should I take on?');
+  assert.equal(info().asks, 'Which tickets should I take on?');
 
   // The next turn clears it; a reply that asks nothing leaves it clear.
   const second = await node.call('session.send', { sessionId: session.id, input: text('All of them.') });
@@ -570,7 +570,7 @@ test('a reply that ends by asking the user marks the session asks until the next
   // Dismissing clears it without a turn and broadcasts the change.
   const third = await node.call('session.send', { sessionId: session.id, input: text('Merge it?') });
   await ch.waitFor('turn.completed', (e) => e.data.turnId === third.turnId);
-  assert.equal(info().asks, 'echo: Merge it?');
+  assert.equal(info().asks, 'Merge it?');
   const g = record(node, GLOBAL_CHANNEL);
   await node.call('session.dismissAsks', { sessionId: session.id });
   assert.equal(info().asks, undefined);

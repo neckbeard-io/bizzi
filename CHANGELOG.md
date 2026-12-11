@@ -7,6 +7,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 ## Unreleased
 
 ### Added
+- When an agent's reply asks you something, the questions are highlighted in the reply, and a bar above the message box lists them: click one to jump to it, or dismiss them with ×. A question now counts wherever it stands in the reply (a "Questions" list, a "Should I…?" halfway through), not only in its last sentences, so more of these sessions show up as **Needs you**.
 - A **Now** page brings together everything on every machine in order of what it asks of you: what needs you (approvals, questions, plan gates, restart offers and machine problems, answered right there), then what's working, then what finished or failed recently (unseen ones however old, the rest for a day). Phones open on it. On desktop it replaces the Inbox button in the sidebar header (⌘2 / Ctrl+2 still opens it), and old Inbox links land there.
 - On phones the bottom bar is now **Now · Ask · Machines · More**. Knowledge (with its count of suggestions to review), Settings and the connection details are under **More**.
 - On a touch tablet, the sidebar's selected machine or workspace shows its **+** button and a **⋯** menu, since there's no hovering to reveal them.

@@ -148,7 +148,6 @@ export {
   inputText,
   isBizziPrompt,
   parseSince,
-  trailingQuestion,
   type OverviewEntry,
   type OverviewFilter,
   type OverviewResult,

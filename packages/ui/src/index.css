@@ -421,6 +421,31 @@
   padding-left: 0.8em;
   color: var(--muted-foreground);
 }
+/* A question the reply asks you (SessionInfo.asks): tinted and underlined in the waiting color. */
+.md mark.ask {
+  color: inherit;
+  background: color-mix(in srgb, var(--state-waiting) 22%, transparent);
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--state-waiting) 80%, transparent);
+  border-radius: 3px;
+  padding: 0 0.1em;
+  margin: 0 -0.1em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.md mark.ask.ask-flash {
+  animation: ask-flash 1.4s ease-out;
+}
+@keyframes ask-flash {
+  0%,
+  35% {
+    background: color-mix(in srgb, var(--state-waiting) 60%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .md mark.ask.ask-flash {
+    animation: none;
+  }
+}
 .md table {
   border-collapse: collapse;
   display: block;

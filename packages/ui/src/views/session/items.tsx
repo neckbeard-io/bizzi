@@ -27,6 +27,7 @@ import { DiffBlock } from '../../components/DiffView.tsx';
 import { Icon } from '../../components/icons.tsx';
 import type { IconName } from '../../components/icons.tsx';
 import { Badge, Button, Disclosure, ErrorText, Input, Modal, Spinner, Textarea, cx } from '../../components/ui.tsx';
+import { askItemId, askQuestions } from '../../lib/asks.ts';
 import { lineCount, shouldCollapse } from '../../lib/attachments.ts';
 import { sameSummary, summarizeActivity } from '../../lib/condense.ts';
 import { diffStats, parseUnifiedDiff } from '../../lib/diff.ts';
@@ -53,7 +54,7 @@ function ItemView(props: { sessionId: string; item: TimelineItem }): ReactNode {
     case 'steer':
       return <SteerRow sessionId={sessionId} item={item} />;
     case 'message':
-      return <MessageRow item={item} />;
+      return <MessageRow sessionId={sessionId} item={item} />;
     case 'reasoning':
       return <ReasoningRow item={item} />;
     case 'tool':
@@ -278,8 +279,12 @@ function SteerRow(props: { sessionId: string; item: SteerItem }): ReactNode {
   );
 }
 
-function MessageRow(props: { item: MessageItem }): ReactNode {
+function MessageRow(props: { sessionId: string; item: MessageItem }): ReactNode {
   const m = props.item;
+  // The reply the session's question to you came from: its questions are highlighted.
+  const asking = useBizzi((s) => m.role === 'assistant' && !m.parentToolId && askItemId(s, props.sessionId) === m.id);
+  const asks = useBizzi((s) => (asking ? s.sessions[props.sessionId]?.asks : undefined));
+  const marks = useMemo(() => (asking ? askQuestions(m.text, asks) : undefined), [asking, m.text, asks]);
   if (m.parentToolId && m.role === 'user') return <SubagentPromptRow item={m} />;
   if (m.role === 'user') return <UserBubble><UserText text={m.text} /></UserBubble>;
   if (m.role === 'system') return <div className={cx('text-xs whitespace-pre-wrap text-muted', m.parentToolId && 'ml-5')}>{m.text}</div>;
@@ -287,7 +292,7 @@ function MessageRow(props: { item: MessageItem }): ReactNode {
   // A subagent's text sits indented under its Agent call, like its tool calls, so it doesn't read as the main reply.
   return (
     <div className={cx(m.parentToolId && 'ml-5 border-l-2 border-border pl-3 text-sm text-muted')}>
-      <Markdown text={m.text} className="leading-relaxed" streaming={m.streaming} />
+      <Markdown text={m.text} className="leading-relaxed" streaming={m.streaming} marks={marks} />
       {m.streaming ? <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-accent" /> : null}
     </div>
   );

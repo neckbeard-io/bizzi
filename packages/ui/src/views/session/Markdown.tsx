@@ -1,5 +1,6 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { markQuestions } from '../../lib/asks.ts';
 import { cachedMarkdown, renderMarkdownAsync } from '../../lib/markdownClient.ts';
 
 /**
@@ -9,8 +10,10 @@ import { cachedMarkdown, renderMarkdownAsync } from '../../lib/markdownClient.ts
  * lands, the newest text is rendered next, so fast deltas coalesce instead of queueing. Until the
  * newer HTML arrives the previous render stays on screen (it is a prefix of the current text), so
  * the message never flashes back to plain text, including when the stream ends.
+ *
+ * `marks`: questions to the user to highlight in the rendered text (the reply a session's `asks` came from).
  */
-export const Markdown = memo(function Markdown(props: { text: string; className?: string; streaming?: boolean }): ReactNode {
+export const Markdown = memo(function Markdown(props: { text: string; className?: string; streaming?: boolean; marks?: readonly string[] }): ReactNode {
   const { text } = props;
   const streaming = props.streaming ?? false;
   const [shown, setShown] = useState<{ text: string; html: string } | null>(() => {
@@ -20,6 +23,7 @@ export const Markdown = memo(function Markdown(props: { text: string; className?
   const want = useRef({ text, streaming });
   const busy = useRef(false);
   const alive = useRef(true);
+  const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     alive.current = true;
@@ -52,6 +56,19 @@ export const Markdown = memo(function Markdown(props: { text: string; className?
 
   // A render of an earlier prefix of this text is still the right thing to show while catching up.
   const html = shown && (shown.text === text || text.startsWith(shown.text)) ? shown.html : (cachedMarkdown(text) ?? null);
+  // React leaves the rendered HTML alone until it changes, so the marks are added once per render of it.
+  // Taking them away means putting the HTML back.
+  const marks = props.marks?.join('\n') ?? '';
+  const marked = useRef(false);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || html === null) return;
+    if (marked.current) el.innerHTML = html;
+    marked.current = false;
+    if (!marks) return;
+    markQuestions(el, marks.split('\n'));
+    marked.current = true;
+  }, [html, marks]);
   if (html === null) return <div className={`whitespace-pre-wrap ${props.className ?? ''}`}>{text}</div>;
-  return <div className={`md ${props.className ?? ''}`} dangerouslySetInnerHTML={{ __html: html }} />;
+  return <div ref={box} className={`md ${props.className ?? ''}`} dangerouslySetInnerHTML={{ __html: html }} />;
 });

@@ -343,9 +343,10 @@ export interface SessionInfo {
    */
   doneSeq?: number;
   /**
-   * The question the session's last turn ended on: its final reply asks the user something in plain text
-   * (a heuristic, not a pending `question.asked`). Lists show the session as waiting on the user until the
-   * next turn starts or someone dismisses it (`session.dismissAsks`). Viewing the session doesn't clear it.
+   * What the session's last turn asks the user: its final reply puts a question to them in plain text, at the
+   * end or anywhere in it (`replyQuestions`, a heuristic, not a pending `question.asked`). The first question,
+   * with "(+n more)" when there are several (`asksSummary`). Lists show the session as waiting on the user
+   * until the next turn starts or someone dismisses it (`session.dismissAsks`). Viewing the session doesn't clear it.
    */
   asks?: string;
   /**
