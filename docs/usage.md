@@ -123,7 +123,7 @@ interface AccountUsage {
 
   **Per machine.** The bar shows one machine's usage: the logins whose `machines` include it and the `bar` widgets it runs. That way each machine's bar shows what costs money there: a work machine's gateway spend on the work machine, personal plans on personal machines. The machine is the one of the page in focus: a session's, workspace's or pipeline's machine, or the machine page's. Pages that belong to no machine (inbox, settings) fall back to the selected machine. With several machines on the hub, the bar names the machine at its left. When that machine has nothing to report but others do, the bar stays and says so, rather than coming and going as focus moves. The usage panel always lists every machine's usage, and at its top **Bottom bar shows: the machine in focus / every machine** switches the bar to the hub-wide view. That choice is per device (localStorage). The phone chip stays hub-wide (it has no page in focus).
 
-  Logins are split by a divider. Color carries state (green, amber with ⚠ from 80%, red with ✕ when limited), always with a symbol too so it never rests on hue alone. Toasts (Undo after ⌘W, errors) show at the right end of the bar, clear of the composer. Click opens the usage panel: every window with reset time, which sessions consumed it, a 7-day sparkline, machines using the login. When the bar is narrow it shows the most constrained login plus `+n`.
+  Logins and widgets are split by dividers. Color carries state the same way for every provider (green, amber with ⚠ from 70%, red with ✕ from 85% or when limited; `usageTone` in `@bizzi/client`), always with a symbol too so it never rests on hue alone. Meter widgets in the bar look like the login meters: a bar, the share in that color, the amount muted; without `thresholds` of their own they use the same 70% / 85%. Toasts (Undo after ⌘W, errors) show at the right end of the bar, clear of the composer. Click opens the usage panel: every window with reset time, which sessions consumed it, a 7-day sparkline, machines using the login. When the bar is narrow it shows the most constrained login plus `+n`.
 - **Phone:** no persistent bottom bar (the tab bar is there). A usage chip in the Machines and Inbox headers shows the most constrained login; tapping it opens the same panel as a sheet. Push notifications at 80% and 95% of a plan window and when a login is limited, so you can switch before a helper tree stalls.
 - **Where they also appear:** the fan-out preflight (§2) and the session header's model picker ("Opus · plan 5h 62%").
 
@@ -165,7 +165,7 @@ A widget is **data, not UI**: it produces a small value that bizzi renders nativ
     "resetsAt": "$.info.budget_reset_at",
     "format": "usd"
   },
-  "thresholds": { "warn": 0.8, "error": 0.95 },
+  "thresholds": { "warn": 0.7, "error": 0.85 },
   "billing": { "account": "claude-via-litellm" }   // optional: feed §3 and budgets
 }
 ```

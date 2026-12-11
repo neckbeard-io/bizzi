@@ -81,14 +81,23 @@ export function accountConstraint(a: AccountUsage): number {
   return n;
 }
 
+/** Usage thresholds shared by every provider's windows, spend caps and meter widgets: amber, then red. */
+export const USAGE_WARN_PERCENT = 70;
+export const USAGE_ERR_PERCENT = 85;
+
+/** Tone for a share of a limit, in percent: red from 85%, amber from 70%. */
+export function usageTone(percent: number): MeterTone {
+  return percent >= USAGE_ERR_PERCENT ? 'err' : percent >= USAGE_WARN_PERCENT ? 'warn' : 'neutral';
+}
+
 export function accountTone(a: AccountUsage): MeterTone {
   if (a.status === 'limited') return 'err';
-  if (a.status === 'warning' || accountConstraint(a) >= 80) return 'warn';
-  return 'neutral';
+  const tone = usageTone(accountConstraint(a));
+  return tone === 'neutral' && a.status === 'warning' ? 'warn' : tone;
 }
 
 export function windowTone(w: UsageWindow): MeterTone {
-  return w.usedPercent >= 100 ? 'err' : w.usedPercent >= 80 ? 'warn' : 'neutral';
+  return usageTone(w.usedPercent);
 }
 
 /** Logins used on `machineId` (its `machines` lists it); every login when `machineId` is null or omitted. */
@@ -242,14 +251,13 @@ export function widgetText(w: WidgetValue): string {
   return '–';
 }
 
-/** The widget's own tone, else meter thresholds (80% warn, 95% error), else neutral. */
+/** The widget's own tone (or its definition's thresholds), else the shared usage thresholds for meters, else neutral. */
 export function widgetTone(w: WidgetValue): MeterTone {
   if (w.tone === 'error') return 'err';
   if (w.tone === 'warn') return 'warn';
   if (w.tone === 'ok' || w.tone === 'neutral') return 'neutral';
   if (w.kind === 'meter' && w.value !== undefined && w.max) {
-    const r = w.value / w.max;
-    return r >= 0.95 ? 'err' : r >= 0.8 ? 'warn' : 'neutral';
+    return usageTone((w.value / w.max) * 100);
   }
   return 'neutral';
 }
