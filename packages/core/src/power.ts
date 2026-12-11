@@ -8,6 +8,12 @@
 // Backends are child processes tied to the core's pid, with no native add-ons, so a crashed or
 // killed core never leaves the machine held. Only idle system sleep is held, never the display.
 //   macOS:   `caffeinate -i -w <pid>`; power source from `pmset -g ps`.
+//
+// A restart (an update, `install:local`) stops the core that holds the machine and starts another, which
+// takes its own hold once it resumes the cut-off turns. In between nothing would hold it, and a Mac past
+// its idle timeout sleeps within milliseconds, taking the new core down with it until someone wakes it.
+// So a core that closes while holding leaves a short hold of its own behind (`bridge`), tied to a timer
+// instead of its pid.
 //   Linux:   not done yet. `systemd-inhibit --what=idle:sleep --who=bizzi --mode=block tail --pid=<pid> -f /dev/null`.
 //   Windows: not done yet. A hidden PowerShell calling SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)
 //            through P/Invoke, then `Wait-Process -Id <pid>`.
@@ -30,6 +36,8 @@ export interface PowerBackend {
   hold(onLost: (err: Error) => void): PowerHold;
   /** What the machine runs on now; 'unknown' when it can't tell. */
   powerSource(): Promise<PowerSource>;
+  /** Hold idle sleep for `ms` more, outliving this process: covers a restart until the next core holds. */
+  bridge?(ms: number): void;
 }
 
 /** The backend for this OS, or undefined where there is none yet (the setting shows as unavailable). */
@@ -90,6 +98,13 @@ export function macosPowerBackend(opts: MacosBackendOptions = {}): PowerBackend 
         },
       };
     },
+    bridge(ms) {
+      // -t: let go after this many seconds, whether or not a new core ever comes up. Detached so it
+      // survives this process and the process group the desktop app stops.
+      const child = spawn(caffeinate, ['-i', '-t', String(Math.max(1, Math.ceil(ms / 1000)))], { stdio: 'ignore', detached: true });
+      child.once('error', () => {});
+      child.unref();
+    },
     powerSource() {
       return new Promise((resolve) => {
         execFile(pmset, ['-g', 'ps'], { timeout: 3000 }, (err, stdout) => resolve(err ? 'unknown' : parsePmsetPs(String(stdout))));
@@ -147,6 +162,8 @@ export interface KeepAwakeOptions {
   powerFreshMs?: number;
   /** Wait before holding again after the backend lost its hold (default 30 s). */
   retryMs?: number;
+  /** On close while holding: keep holding this long after the core is gone, for a restart (default 60 s). */
+  handoffMs?: number;
 }
 
 export class KeepAwake {
@@ -157,6 +174,7 @@ export class KeepAwake {
   readonly #pollMs: number;
   readonly #freshMs: number;
   readonly #retryMs: number;
+  readonly #handoffMs: number;
   #settings: KeepAwakeSettings;
   #work: KeepAwakeWork = { turns: 0, background: 0 };
   #hold: PowerHold | undefined;
@@ -180,6 +198,7 @@ export class KeepAwake {
     this.#pollMs = opts.powerPollMs ?? 60_000;
     this.#freshMs = opts.powerFreshMs ?? 10_000;
     this.#retryMs = opts.retryMs ?? 30_000;
+    this.#handoffMs = opts.handoffMs ?? 60_000;
     this.#state = this.#compute();
     this.#published = JSON.stringify(this.#state);
   }
@@ -208,9 +227,21 @@ export class KeepAwake {
     this.#reconcile(true);
   }
 
-  /** Release any hold and stop every timer. Idempotent. */
+  /**
+   * Release any hold and stop every timer. Idempotent. A hold in place (or lingering) is handed over first:
+   * the backend keeps the machine awake for `handoffMs` on its own, so a restart can't put it to sleep
+   * between this core and the next.
+   */
   close(): void {
     if (this.#closed) return;
+    if (this.#hold && this.#backend?.bridge && this.#handoffMs > 0) {
+      try {
+        this.#backend.bridge(this.#handoffMs);
+        this.#logger.log('info', 'keeping the machine awake through the restart', { forMs: this.#handoffMs });
+      } catch (err) {
+        this.#logger.log('warn', 'could not hand keep-awake over', { err: (err as Error).message });
+      }
+    }
     this.#release('closing');
     this.#closed = true;
     clearTimeout(this.#retryTimer);

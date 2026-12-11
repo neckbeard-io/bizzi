@@ -14,6 +14,7 @@ class FakePower implements PowerBackend {
   holds = 0;
   releases = 0;
   checks = 0;
+  bridges: number[] = [];
   #lost: ((err: Error) => void) | undefined;
   get held(): boolean {
     return this.holds > this.releases + this.lostCount;
@@ -39,6 +40,9 @@ class FakePower implements PowerBackend {
   async powerSource(): Promise<PowerSource> {
     this.checks++;
     return this.source;
+  }
+  bridge(ms: number): void {
+    this.bridges.push(ms);
   }
 }
 
@@ -202,11 +206,33 @@ test('close releases the hold and stops the timers', async () => {
   await tick();
   ka.close();
   assert.equal(power.releases, 1);
+  // Held at close: handed over for the next core (a restart), before the hold went.
+  assert.deepEqual(power.bridges, [60_000]);
   const checks = power.checks;
   await sleep(80);
   assert.equal(power.checks, checks);
   ka.update({ turns: 2, background: 0 });
   assert.equal(power.holds, 1);
+});
+
+test('close hands over only a hold that is in place, lingering included', async () => {
+  const idle = make();
+  idle.ka.close();
+  assert.deepEqual(idle.power.bridges, [], 'nothing held: nothing to hand over');
+
+  const lingering = make({}, { lingerMs: 10_000 });
+  lingering.ka.update({ turns: 1, background: 0 });
+  await waitFor(() => lingering.ka.state().active, 2000, 'hold');
+  lingering.ka.update({ turns: 0, background: 0 });
+  assert.ok(lingering.ka.state().lingerUntil, 'lingering');
+  lingering.ka.close();
+  assert.deepEqual(lingering.power.bridges, [60_000]);
+
+  const off = make({ mode: 'off' });
+  off.ka.update({ turns: 1, background: 0 });
+  await tick();
+  off.ka.close();
+  assert.deepEqual(off.power.bridges, [], "mode 'off' never holds, so never bridges");
 });
 
 test('node: a running turn holds the machine awake; machine.set keepAwake changes and persists the setting', async (t) => {

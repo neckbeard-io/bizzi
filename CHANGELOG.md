@@ -29,6 +29,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 
 ### Fixed
 - A message sent to a machine that has just gone to sleep no longer fails with a timeout while it is still on its way: bizzi waits for the machine to answer. If a send does fail but the message reaches the agent anyway, the message box clears and the error goes away, instead of a retry being refused with "a turn is already in progress".
+- A Mac kept awake for a running agent no longer falls asleep while bizzi restarts for an update, which used to leave it unreachable until someone woke it.
 - When bizzi restarts onto a new build (an update or a local install), this computer drops off the hub for about a second instead of about six: the new build is set up while the old one still runs, and the machine stays online until its sessions have stopped.
 - Agent sessions and terminals get the same PATH however bizzi was started. Opened from the Dock, Finder or at login, bizzi used to hand them only the system's minimal PATH, so tools installed with Homebrew or set up in your shell profile (node, npx, uvx and the like) went missing, and MCP servers that need them failed to start. bizzi now reads the PATH from your login shell when it starts.
 - On phones, the top of every page no longer sits under the status bar, so the page title and its buttons (such as **Add workspace**) can be tapped again.
