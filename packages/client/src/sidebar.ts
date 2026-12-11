@@ -354,6 +354,8 @@ export interface SessionBreakdownLine {
   endedHelpers?: number;
   /** A helper working in another workspace than its parent (a worktree, usually): that workspace and its branch. */
   elsewhere?: { workspaceId: string; label: string };
+  /** The workspace's hive (spec §12.6): listed first, with its own mark. */
+  hive?: true;
 }
 
 /**
@@ -365,7 +367,10 @@ export interface SessionBreakdownLine {
 export function selectWorkspaceBreakdown(s: BizziState, workspaceId: string): SessionBreakdownLine[] {
   const out: SessionBreakdownLine[] = [];
   const { byParent } = sessionIndex(s);
-  for (const root of sessionIndex(s).byWorkspace.get(workspaceId) ?? []) {
+  const list = sessionIndex(s).byWorkspace.get(workspaceId) ?? [];
+  // The hive comes first (spec §12.6); the rest stay most recent first.
+  const roots = [...list.filter((x) => x.role === 'hive'), ...list.filter((x) => x.role !== 'hive')];
+  for (const root of roots) {
     if (liveParent(s, root) || !sessionMarkState(s, root)) continue;
     const tree = liveHelperTree(s, root.id);
     const rows: { session: SessionInfo; depth: number; parent?: SessionInfo }[] = [{ session: root, depth: 0 }, ...tree];
@@ -401,6 +406,7 @@ function countBelow(rows: readonly { session: SessionInfo; depth: number }[], id
 function breakdownLine(s: BizziState, session: SessionInfo, depth: number): SessionBreakdownLine {
   const state = sessionMarkState(s, session)!;
   const line: SessionBreakdownLine = { sessionId: session.id, agent: session.agent, mode: session.mode, title: session.title || 'Untitled session', state, updatedAt: session.updatedAt, depth };
+  if (session.role === 'hive') line.hive = true;
   if (state === 'waiting') line.reason = waitingText(s, session.id);
   else if (state === 'failed') line.reason = failedText(s, session);
   else if (state === 'background') line.reason = backgroundText(session);
@@ -449,7 +455,7 @@ export function breakdownEqual(a: readonly SessionBreakdownLine[], b: readonly S
     const x = a[i]!;
     const y = b[i]!;
     if (x.sessionId !== y.sessionId || x.state !== y.state || x.title !== y.title || x.reason !== y.reason || x.context !== y.context || x.depth !== y.depth) return false;
-    if (x.updatedAt !== y.updatedAt || x.agent !== y.agent || x.mode !== y.mode) return false;
+    if (x.updatedAt !== y.updatedAt || x.agent !== y.agent || x.mode !== y.mode || x.hive !== y.hive) return false;
     if (x.contextUsage?.window !== y.contextUsage?.window || x.contextUsage?.compactAt !== y.contextUsage?.compactAt) return false;
     if (x.parentId !== y.parentId || x.helpers !== y.helpers || x.endedHelpers !== y.endedHelpers) return false;
     if (x.elsewhere?.workspaceId !== y.elsewhere?.workspaceId || x.elsewhere?.label !== y.elsewhere?.label) return false;
@@ -605,8 +611,10 @@ export interface SessionTreeRow {
 export function selectNestedSessions(s: BizziState, workspaceId: string): SessionTreeRow[] {
   const { byWorkspace } = sessionIndex(s);
   const out: SessionTreeRow[] = [];
-  const list = byWorkspace.get(workspaceId) ?? [];
-  const here = new Set(list.map((x) => x.id));
+  const all = byWorkspace.get(workspaceId) ?? [];
+  const here = new Set(all.map((x) => x.id));
+  // The workspace's hive first (spec §12.6), then the rest most recent first.
+  const list = [...all.filter((x) => x.role === 'hive' && x.status !== 'ended'), ...all.filter((x) => x.role !== 'hive' || x.status === 'ended')];
   for (const session of list) {
     if (session.spawnedBy && here.has(session.spawnedBy)) continue;
     out.push({ session, depth: 0 });

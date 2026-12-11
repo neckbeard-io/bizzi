@@ -35,11 +35,15 @@ export const APP_MENU: DesktopMenu = {
     // keys reach the page and the hotkey listener decides; a click runs the command regardless.
     { label: 'New Workspace…', command: 'new-workspace', accelerator: 'CmdOrCtrl+N', registerAccelerator: false },
     { label: 'New Session', command: 'new-session', accelerator: 'CmdOrCtrl+T', registerAccelerator: false },
+    // The workspace's hive: opened, or started when it has none (spec §12.6).
+    { label: 'Open Hive', command: 'open-hive', accelerator: 'CmdOrCtrl+J', registerAccelerator: false },
     { label: 'New Prompt…', route: '#/ask', accelerator: 'CmdOrCtrl+Shift+N' },
     { label: 'Pair a Device…', route: '#/settings/devices' },
     { type: 'separator' },
     // Ends the open session (reopenable from the sidebar's Ended group); elsewhere it closes the window.
     { label: 'Close Session', command: 'close-session', accelerator: 'CmdOrCtrl+W', registerAccelerator: false },
+    // The session last ended with Close Session, like a browser's closed tabs.
+    { label: 'Reopen Closed Session', command: 'reopen-session', accelerator: 'CmdOrCtrl+Shift+T', registerAccelerator: false },
     // Closes the focused pane only; what it shows keeps running.
     { label: 'Close Pane', command: 'close-pane', accelerator: 'CmdOrCtrl+Alt+W', registerAccelerator: false },
   ],

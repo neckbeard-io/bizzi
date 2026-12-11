@@ -28,7 +28,9 @@ export interface OpenMenu {
 export type DialogRequest =
   | { kind: 'renameSession'; sessionId: string }
   | { kind: 'editWorkspace'; workspaceId: string }
-  | { kind: 'newWorktree'; workspaceId: string };
+  | { kind: 'newWorktree'; workspaceId: string }
+  /** Closing a hive with live helpers: stop them too, or let them finish (spec §12.6). Cancel resolves null. */
+  | { kind: 'hiveHelpers'; sessionId: string; action: 'end' | 'delete'; count: number; resolve: (choice: 'stop' | 'detach' | null) => void };
 
 export interface Toast {
   id: number;

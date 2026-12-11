@@ -546,6 +546,11 @@ export function SessionLeaf(props: { line: SessionBreakdownLine; indent: number;
         <span className={cx('flex items-center gap-1.5', phone ? 'min-h-11 text-sm' : 'h-7 text-[13px] pointer-coarse:h-10')}>
           <AgentMark agent={l.agent} state={l.state} size={phone ? 18 : 14} title={`${AGENT_LABEL[l.agent]} · ${MARK_LABEL[l.state]}`} />
           {l.mode === 'terminal' ? <Icon name="terminal" size={12} className="shrink-0 text-muted" /> : null}
+          {l.hive ? (
+            <span className="shrink-0 text-accent-text" title="This workspace's hive: send it your requests">
+              <Icon name="hive" size={12} />
+            </span>
+          ) : null}
           {props.lead}
           <span className={cx('flex-1 truncate', elsewhere ? 'min-w-[7rem]' : 'min-w-0')}>{l.title}</span>
           {elsewhere ? (

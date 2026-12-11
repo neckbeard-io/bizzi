@@ -12,7 +12,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { createNode, type BizziNode } from '@bizzi/core';
 import { FakeAdapter, defaultScript, type FakeScript } from '@bizzi/core/testing';
 import type { McpServerSpec, SessionInfo } from '@bizzi/protocol';
-import { createAgentsMcpServer, createOrchestrationExtension, MCP_SERVER_NAME, type OrchestrationExtension } from '../src/index.ts';
+import { createAgentsMcpServer, createOrchestrationExtension, HIVE_NOTE, MCP_SERVER_NAME, type OrchestrationExtension } from '../src/index.ts';
 
 function tempDir(): { path: string; cleanup: () => void } {
   const path = mkdtempSync(join(os.tmpdir(), 'bizzi-orch-'));
@@ -445,4 +445,17 @@ test('session.context lists what bizzi-agents adds: instructions and each tool d
   await waitFor(() => h.codex.starts.find((s) => s.sessionId === cx.id), 'codex start');
   const codexParts = (await h.node.call('session.context', { sessionId: cx.id })).injection?.parts ?? [];
   assert.equal(codexParts[0]?.label, 'Note about the bizzi-agents tools');
+});
+
+test("a hive's system prompt carries the hive instruction from its first start; other sessions don't get it", async (t) => {
+  const h = await harness(t);
+  const { session: plain, workspace } = await parentWithClient(t, h);
+  const { session: hive } = await h.node.call('session.create', { workspaceId: workspace.id, agent: 'claude', role: 'hive' });
+  const start = await waitFor(() => h.claude.starts.find((s) => s.sessionId === hive.id), 'hive start');
+  assert.ok(start.systemPromptAppend?.includes(HIVE_NOTE), 'the hive instruction is in the system prompt');
+  assert.ok(start.mcpServers?.[MCP_SERVER_NAME], 'with the bizzi-agents tools');
+  const parts = (await h.node.call('session.context', { sessionId: hive.id })).injection?.parts ?? [];
+  assert.ok(parts.some((p) => p.label === 'Hive instruction'));
+  const plainStart = h.claude.starts.find((s) => s.sessionId === plain.id);
+  assert.ok(!plainStart?.systemPromptAppend?.includes(HIVE_NOTE));
 });

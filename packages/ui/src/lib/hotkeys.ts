@@ -1,7 +1,17 @@
 // App-wide keyboard shortcuts (Settings › Hotkeys): what each one does, how it reads on this platform,
 // and which keydown matches it. Pure; the listener and the per-device on/off switches are app/hotkeys.ts.
 
-export type HotkeyId = 'newWorkspace' | 'newSession' | 'closeSession' | 'groupByState' | 'findInSession' | 'quickSwitch' | 'closePane' | 'focusPane';
+export type HotkeyId =
+  | 'newWorkspace'
+  | 'newSession'
+  | 'openHive'
+  | 'closeSession'
+  | 'reopenSession'
+  | 'groupByState'
+  | 'findInSession'
+  | 'quickSwitch'
+  | 'closePane'
+  | 'focusPane';
 
 export interface HotkeyDef {
   id: HotkeyId;
@@ -9,6 +19,8 @@ export interface HotkeyDef {
   key: string;
   /** With ⌥ (Alt) too. */
   alt?: boolean;
+  /** With ⇧ (Shift) too. */
+  shift?: boolean;
   label: string;
   description: string;
 }
@@ -16,7 +28,20 @@ export interface HotkeyDef {
 export const HOTKEYS: readonly HotkeyDef[] = [
   { id: 'newWorkspace', key: 'n', label: 'New workspace', description: 'Add a workspace on the machine you are on (the open page’s machine, else the selected one).' },
   { id: 'newSession', key: 't', label: 'New session', description: 'Start a session in the open workspace with the agent’s default profile (★), and open it.' },
+  {
+    id: 'openHive',
+    key: 'j',
+    label: 'Open hive',
+    description: 'Open the open workspace’s hive, the session you send every request to and that hands them to helpers; starts one when the workspace has none.',
+  },
   { id: 'closeSession', key: 'w', label: 'Close session', description: 'End the open session and go to the next one: the agent and its helpers stop, the history is kept, and it moves to Ended in the sidebar, where you can reopen it. Elsewhere in the desktop app it closes the window.' },
+  {
+    id: 'reopenSession',
+    key: 't',
+    shift: true,
+    label: 'Reopen closed session',
+    description: 'Reopen the session you last ended with Close session, like a browser’s closed tabs: press again to go further back.',
+  },
   { id: 'groupByState', key: 'g', label: 'Toggle sidebar by state', description: 'Switch the sidebar between sessions by workspace and sessions by state (Needs you, Failed, Working, Done, Idle).' },
   { id: 'findInSession', key: 'f', label: 'Find in session', description: 'Search the open session’s conversation (or terminal) for text: Enter for the next match, ⇧Enter for the previous one, Esc to close.' },
   { id: 'quickSwitch', key: 'k', label: 'Go to…', description: 'Jump to a session, workspace or machine by name, or find a session by what was said in it, on every machine.' },
@@ -52,10 +77,10 @@ export function isMacPlatform(platform: string | undefined): boolean {
 }
 
 /** `⌘N` on macOS, `Ctrl+N` elsewhere; `⌥⌘W` / `Ctrl+Alt+W` with ⌥. */
-export function hotkeyLabel(def: Pick<HotkeyDef, 'key' | 'alt'>, mac: boolean): string {
+export function hotkeyLabel(def: Pick<HotkeyDef, 'key' | 'alt' | 'shift'>, mac: boolean): string {
   const k = def.key === 'arrows' ? (mac ? '←→↑↓' : 'Arrows') : def.key.toUpperCase();
-  if (mac) return `${def.alt ? '⌥' : ''}⌘${k}`;
-  return `Ctrl+${def.alt ? 'Alt+' : ''}${k}`;
+  if (mac) return `${def.alt ? '⌥' : ''}${def.shift ? '⇧' : ''}⌘${k}`;
+  return `Ctrl+${def.alt ? 'Alt+' : ''}${def.shift ? 'Shift+' : ''}${k}`;
 }
 
 export interface KeyLike {
@@ -69,18 +94,18 @@ export interface KeyLike {
 }
 
 /**
- * The hotkey a keydown triggers, or null. Exactly the platform modifier (plus ⌥ for the ones that take it)
- * and the key: ⇧ and the other modifier must be up (⌘⇧N is not ⌘N, ⌥⌘W is not ⌘W). Matches by physical key
- * too, so non-Latin layouts (and ⌥, which changes the character on a Mac) work. On Windows and Linux,
- * Ctrl+letter inside a terminal belongs to the shell (Ctrl+T, Ctrl+N, Ctrl+W, Ctrl+F, Ctrl+K), so it is left alone there.
+ * The hotkey a keydown triggers, or null. Exactly the platform modifier (plus ⌥ or ⇧ for the ones that take
+ * them) and the key: the rest must be up (⌘⇧N is not ⌘N, ⌥⌘W is not ⌘W, ⇧⌘T is not ⌘T). Matches by physical
+ * key too, so non-Latin layouts (and ⌥, which changes the character on a Mac) work. On Windows and Linux,
+ * Ctrl+letter inside a terminal belongs to the shell (Ctrl+T, Ctrl+N, Ctrl+W, Ctrl+F, Ctrl+K, Ctrl+J), so it is left alone there.
  */
 export function matchHotkey(e: KeyLike, opts: { mac: boolean; prefs: HotkeyPrefs; inTerminal?: boolean }): HotkeyId | null {
-  if (e.repeat || e.shiftKey) return null;
+  if (e.repeat) return null;
   if (opts.mac ? !e.metaKey || e.ctrlKey : !e.ctrlKey || e.metaKey) return null;
   if (!opts.mac && opts.inTerminal) return null;
   const key = e.key.toLowerCase();
   for (const h of HOTKEYS) {
-    if (!opts.prefs[h.id] || e.altKey !== (h.alt ?? false)) continue;
+    if (!opts.prefs[h.id] || e.altKey !== (h.alt ?? false) || e.shiftKey !== (h.shift ?? false)) continue;
     if (h.key === 'arrows' ? e.key in PANE_ARROWS : key === h.key || e.code === `Key${h.key.toUpperCase()}`) return h.id;
   }
   return null;
@@ -107,6 +132,8 @@ export const MENU_COMMANDS: Readonly<Record<string, HotkeyId>> = {
   find: 'findInSession',
   'quick-switch': 'quickSwitch',
   'close-pane': 'closePane',
+  'open-hive': 'openHive',
+  'reopen-session': 'reopenSession',
 };
 
 /** Menu commands that focus the pane in a direction (the Go menu; the keys are `focusPane`). */

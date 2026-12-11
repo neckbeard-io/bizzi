@@ -3,6 +3,8 @@ import type { ReactNode, SVGProps } from 'react';
 // Small stroke icons (24×24, currentColor), hand-drawn to avoid an icon dependency.
 const PATHS = {
   machine: 'M4 5h16v10H4zM8 19h8M12 15v4',
+  // A honeycomb cell: the hive (spec §12.6).
+  hive: 'M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9zM12 8.5l3 1.75v3.5L12 15.5l-3-1.75v-3.5z',
   home: 'M4 11l8-7 8 7M6 9.5V20h4v-6h4v6h4V9.5',
   folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   chat: 'M4 5h16v11H9l-5 4z',

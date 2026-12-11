@@ -845,6 +845,12 @@ export class MockCore implements MockHost {
         if (!ws) throw new BizziError('not_found', 'no such workspace');
         this.requireOnline(ws.machineId);
         const agent = String(p.agent) as SessionInfo['agent'];
+        if (p.role === 'hive') {
+          // Like the core: one hive per workspace (spec §12.6).
+          const open = [...this.sessionMap.values()].find((x) => x.role === 'hive' && x.workspaceId === ws.id && x.status !== 'ended');
+          if (open) throw new BizziError('conflict', `this workspace already has a hive: ${open.title ?? open.id}`, { hiveId: open.id });
+          if (p.mode === 'terminal') throw new BizziError('bad_request', 'a hive must be a structured session');
+        }
         const listing = this.provision.agents.get(ws.machineId)?.find((a) => a.agent === agent);
         if (!listing?.installed) throw new BizziError('agent_unavailable', `${agent} is not installed`);
         const mode = (p.mode as SessionInfo['mode'] | undefined) ?? 'structured';
@@ -864,6 +870,12 @@ export class MockCore implements MockHost {
         if (typeof p.effort === 'string' && p.effort) s.effort = p.effort;
         if (typeof p.group === 'string' && p.group) s.group = p.group;
         if (typeof p.resumeRef === 'string' && p.resumeRef) s.agentSessionRef = p.resumeRef;
+        if (p.role === 'hive') {
+          s.role = 'hive';
+          s.title ??= 'Hive';
+          const hive = p.hive as SessionInfo['hive'] | undefined;
+          if (hive && (hive.helperModel || hive.helperEffort)) s.hive = { ...hive };
+        }
         this.sessionMap.set(s.id, s);
         const resumed = s.agentSessionRef ? MOCK_NATIVE.find((n) => n.agent === agent && n.ref === s.agentSessionRef) : undefined;
         if (resumed) {
@@ -941,6 +953,17 @@ export class MockCore implements MockHost {
       }
       case 'session.stop': {
         const s = this.liveSession(p.sessionId);
+        // Like the core: child helpers stop with their parent, unless they're let go first.
+        for (const h of this.sessionMap.values()) {
+          if (h.spawnedBy !== s.id || h.status === 'ended') continue;
+          if (p.helpers === 'detach' && h.scope === 'child') {
+            h.scope = 'detached';
+            this.emit(GLOBAL_CHANNEL, { type: 'session.updated', data: { session: { ...h } } });
+          } else if (h.scope !== 'detached') {
+            this.emitS(h.id, { type: 'session.status', data: { status: 'ended', reason: 'parent stopped' } });
+            this.setStatus(h.id, 'ended');
+          }
+        }
         const run = this.runs.get(s.id);
         if (run) run.aborted = true;
         this.emitS(s.id, { type: 'session.status', data: { status: 'ended', reason: 'stopped by user' } });
@@ -949,6 +972,10 @@ export class MockCore implements MockHost {
       }
       case 'session.reopen': {
         const s = this.liveSession(p.sessionId);
+        if (s.status === 'ended' && s.role === 'hive') {
+          const open = [...this.sessionMap.values()].find((x) => x.id !== s.id && x.role === 'hive' && x.workspaceId === s.workspaceId && x.status !== 'ended');
+          if (open) throw new BizziError('conflict', `this workspace already has a hive: ${open.title ?? open.id}`, { hiveId: open.id });
+        }
         if (s.status === 'ended') {
           this.emitS(s.id, { type: 'session.status', data: { status: 'idle', reason: 'reopened' } });
           this.setStatus(s.id, 'idle');

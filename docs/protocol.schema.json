@@ -274,6 +274,7 @@
       }
     },
     "session.stop": {
+      "description": "End the session. Its `child` helpers stop with it, unless `helpers: 'detach'`: then its live `child` helpers become `detached` first and carry on (spec §12.6, closing a hive).",
       "params": {
         "$ref": "#/$defs/params:session.stop"
       },
@@ -3452,6 +3453,18 @@
         "fullText"
       ]
     },
+    "HiveOptions": {
+      "description": "What a hive gives its helpers when its `session_start` names no model or effort (spec §12.6).",
+      "type": "object",
+      "properties": {
+        "helperModel": {
+          "type": "string"
+        },
+        "helperEffort": {
+          "type": "string"
+        }
+      }
+    },
     "ImportedHistoryItem": {
       "description": "One entry of a conversation's history from before bizzi resumed it (`history.imported`).",
       "type": "object",
@@ -4881,6 +4894,32 @@
         "treeBudgetUsd": {
           "description": "Optional metered-spend cap for a whole session tree.",
           "type": "number"
+        },
+        "hiveModel": {
+          "description": "The hive's own model and effort, prefilled when one is started. Model ids are an agent's own (Claude here).",
+          "type": "string"
+        },
+        "hiveEffort": {
+          "type": "string"
+        },
+        "hiveHelperModel": {
+          "description": "Override the preferred profile for every helper of a hive.",
+          "type": "string"
+        },
+        "hiveHelperEffort": {
+          "type": "string"
+        },
+        "hiveMaxHelpers": {
+          "description": "Live helpers a hive may have; counted instead of `maxHelpersPerParent`.",
+          "type": "number"
+        },
+        "hiveOnLimit": {
+          "description": "What a hive's `session_start` does beyond its limits.",
+          "type": "string",
+          "enum": [
+            "queue",
+            "fail"
+          ]
         }
       },
       "required": [
@@ -4888,7 +4927,9 @@
         "maxHelpersPerParent",
         "maxHelpersPerMachine",
         "onLimit",
-        "parentAnswersApprovals"
+        "parentAnswersApprovals",
+        "hiveMaxHelpers",
+        "hiveOnLimit"
       ]
     },
     "PairRequest": {
@@ -8983,6 +9024,14 @@
           "description": "Set for sessions bizzi runs for its own flows (`agent.login`): lists leave them out; their own page shows them.",
           "$ref": "#/$defs/SessionPurpose"
         },
+        "role": {
+          "description": "'hive': this workspace's dispatcher session (spec §12.6).",
+          "$ref": "#/$defs/SessionRole"
+        },
+        "hive": {
+          "description": "Hives only: the helper model and effort chosen when it was started.",
+          "$ref": "#/$defs/HiveOptions"
+        },
         "seenThrough": {
           "description": "Highest seq viewed on any device (spec §4); \"done, not yet seen\" = idle with doneSeq > seenThrough.",
           "type": "number"
@@ -9070,6 +9119,10 @@
     "SessionPurpose": {
       "description": "What a session is for when it isn't a conversation you started: 'login' = an `agent.login` flow.",
       "const": "login"
+    },
+    "SessionRole": {
+      "description": "A session's role (spec §12.6). 'hive': the workspace's dispatcher, one per workspace, that hands your requests to helpers. Set only at `session.create`; a session is a hive from its first turn or never.",
+      "const": "hive"
     },
     "SessionStatus": {
       "type": "string",
@@ -11352,6 +11405,32 @@
                 "treeBudgetUsd": {
                   "description": "Optional metered-spend cap for a whole session tree.",
                   "type": "number"
+                },
+                "hiveModel": {
+                  "description": "The hive's own model and effort, prefilled when one is started. Model ids are an agent's own (Claude here).",
+                  "type": "string"
+                },
+                "hiveEffort": {
+                  "type": "string"
+                },
+                "hiveHelperModel": {
+                  "description": "Override the preferred profile for every helper of a hive.",
+                  "type": "string"
+                },
+                "hiveHelperEffort": {
+                  "type": "string"
+                },
+                "hiveMaxHelpers": {
+                  "description": "Live helpers a hive may have; counted instead of `maxHelpersPerParent`.",
+                  "type": "number"
+                },
+                "hiveOnLimit": {
+                  "description": "What a hive's `session_start` does beyond its limits.",
+                  "type": "string",
+                  "enum": [
+                    "queue",
+                    "fail"
+                  ]
                 }
               }
             }
@@ -11750,6 +11829,14 @@
           "description": "Stored on the session (`SessionInfo.purpose`).",
           "$ref": "#/$defs/SessionPurpose"
         },
+        "role": {
+          "description": "'hive': start the workspace's hive (spec §12.6). `conflict` with `data.hiveId` when the workspace already has one that isn't ended; `bad_request` for a terminal session or a helper.",
+          "$ref": "#/$defs/SessionRole"
+        },
+        "hive": {
+          "description": "Hives only: what its helpers get when its `session_start` names no model or effort.",
+          "$ref": "#/$defs/HiveOptions"
+        },
         "promptHint": {
           "description": "The first message the caller sends right after creating the session. `session.create` doesn't send it; bizzi uses it to pick what it injects when the agent starts (the memory digest).",
           "type": "string"
@@ -11977,6 +12064,13 @@
       "properties": {
         "sessionId": {
           "type": "string"
+        },
+        "helpers": {
+          "type": "string",
+          "enum": [
+            "stop",
+            "detach"
+          ]
         }
       },
       "required": [

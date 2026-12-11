@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { closeDialog, closeMenu, dismissToast, showToast, useDialogRequest, useOpenMenu, useToast } from '../app/contextMenu.ts';
-import type { MenuItem, Toast } from '../app/contextMenu.ts';
+import type { DialogRequest, MenuItem, Toast } from '../app/contextMenu.ts';
 import { useBizzi, useStore } from '../app/context.tsx';
 import { useAction } from '../app/hooks.ts';
 import { WorkspaceIdentityDialog, WorktreeDialog } from '../views/workspaces/WorkspaceDialogs.tsx';
@@ -108,16 +108,49 @@ export function ContextMenuHost(): ReactNode {
 
 export function GlobalDialogs(): ReactNode {
   const d = useDialogRequest();
-  const ws = useBizzi((s) => (d && d.kind !== 'renameSession' ? (s.workspaces?.[d.workspaceId] ?? null) : null));
+  const ws = useBizzi((s) => (d && (d.kind === 'editWorkspace' || d.kind === 'newWorktree') ? (s.workspaces?.[d.workspaceId] ?? null) : null));
   if (!d) return null;
   switch (d.kind) {
     case 'renameSession':
       return <RenameSessionDialog sessionId={d.sessionId} />;
+    case 'hiveHelpers':
+      return <HiveHelpersDialog request={d} />;
     case 'editWorkspace':
       return ws ? <WorkspaceIdentityDialog workspace={ws} onClose={closeDialog} /> : null;
     case 'newWorktree':
       return ws ? <WorktreeDialog workspace={ws} onClose={closeDialog} /> : null;
   }
+}
+
+/** Closing a hive that still has live helpers: what happens to them (spec §12.6). */
+function HiveHelpersDialog(props: { request: Extract<DialogRequest, { kind: 'hiveHelpers' }> }): ReactNode {
+  const { action, count, resolve } = props.request;
+  const choose = (choice: 'stop' | 'detach' | null): void => {
+    closeDialog();
+    resolve(choice);
+  };
+  const helpers = count === 1 ? '1 helper is' : `${count} helpers are`;
+  return (
+    <Modal
+      title={action === 'delete' ? 'Delete the hive?' : 'End the hive?'}
+      onClose={() => choose(null)}
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => choose(null)}>
+            Cancel
+          </Button>
+          <Button onClick={() => choose('stop')}>Stop them too</Button>
+          <Button variant="primary" onClick={() => choose('detach')}>
+            Let them finish
+          </Button>
+        </>
+      }
+    >
+      <p className="text-sm">
+        {helpers} still working. Let them finish and they carry on as sessions of their own; nothing reports back to the hive any more. Or stop them with it.
+      </p>
+    </Modal>
+  );
 }
 
 function RenameSessionDialog(props: { sessionId: string }): ReactNode {

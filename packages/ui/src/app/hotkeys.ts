@@ -9,6 +9,7 @@ import { preferredProfile } from '@bizzi/protocol';
 import { APP_MENU } from '../lib/appMenu.ts';
 import { MENU_COMMANDS, PANE_ARROWS, PANE_COMMANDS, isMacPlatform, matchHotkey, readHotkeyPrefs } from '../lib/hotkeys.ts';
 import type { HotkeyId, HotkeyPrefs } from '../lib/hotkeys.ts';
+import { findHive, hiveSessionParams } from '../lib/hive.ts';
 import { defaultAgent, profileSessionParams } from '../lib/newSession.ts';
 import type { Route } from '../lib/router.ts';
 import { loadJson, saveJson } from '../lib/storage.ts';
@@ -17,7 +18,7 @@ import { showToast } from './contextMenu.ts';
 import { navigate } from './hooks.ts';
 import { quickSwitchStore, requestFind } from './find.ts';
 import { panesStore } from './panes.ts';
-import { closeSessionFlow } from './sessionActions.ts';
+import { closeSessionFlow, reopenLastClosedFlow } from './sessionActions.ts';
 import { sidebarGroupStore } from './sidebar.ts';
 
 const KEY = 'bizzi.hotkeys';
@@ -125,6 +126,48 @@ export function newSessionHere(store: BizziStore, route: Route): void {
   void startDefaultSession(store, workspaceId);
 }
 
+/**
+ * ⌘J: the open workspace's hive (spec §12.6), started with the default agent when the workspace has none.
+ * One per workspace, so it never starts a second.
+ */
+export async function openHiveHere(store: BizziStore, route: Route): Promise<void> {
+  const { workspaceId } = routeContext(store, route);
+  if (!workspaceId) {
+    showToast('Open a workspace (or one of its sessions) first', 'err');
+    return;
+  }
+  const existing = findHive(store.getState().sessions, workspaceId);
+  if (existing) {
+    navigate({ name: 'session', sessionId: existing.id, tab: 'chat' });
+    return;
+  }
+  const ws = store.getState().workspaces?.[workspaceId];
+  if (!ws || starting) return;
+  if (!selectMachineOnline(store.getState(), ws.machineId)) {
+    showToast(`${machineName(store, ws.machineId)} is offline`, 'err');
+    return;
+  }
+  starting = true;
+  try {
+    if (!store.getState().agents[ws.machineId]) await store.loadAgents(ws.machineId);
+    const s = store.getState();
+    const listing = defaultAgent(s.agents[ws.machineId]?.filter((a) => a.capabilities?.modes.includes('structured') ?? true));
+    if (!listing) {
+      showToast(`No agent on ${machineName(store, ws.machineId)} can run a hive`, 'err');
+      return;
+    }
+    const session = await store.createSession(hiveSessionParams(ws.id, listing, preferredProfile(s.prefs ?? undefined, listing.agent)));
+    navigate({ name: 'session', sessionId: session.id, tab: 'chat' });
+  } catch (err) {
+    // Another device started one meanwhile: open it.
+    const hiveId = (err as { data?: { hiveId?: unknown } } | null)?.data?.hiveId;
+    if (typeof hiveId === 'string') navigate({ name: 'session', sessionId: hiveId, tab: 'chat' });
+    else showToast(`Could not start the hive: ${err instanceof Error ? err.message : String(err)}`, 'err');
+  } finally {
+    starting = false;
+  }
+}
+
 /** The desktop app (its preload sets `window.bizzi`); in a browser tab the browser owns ⌘W. */
 function inDesktop(): boolean {
   return typeof window !== 'undefined' && window.bizzi !== undefined;
@@ -171,6 +214,8 @@ function run(id: HotkeyId, store: BizziStore, route: Route, arrow?: string): voi
     if (dir) panesStore.focusToward(dir);
   } else if (id === 'newWorkspace') newWorkspaceHere(store, route);
   else if (id === 'newSession') newSessionHere(store, route);
+  else if (id === 'openHive') void openHiveHere(store, route);
+  else if (id === 'reopenSession') void reopenLastClosedFlow(store);
   else if (id === 'groupByState') sidebarGroupStore.toggle();
   else if (id === 'findInSession') findHere(route);
   else if (id === 'quickSwitch') quickSwitchStore.toggle();

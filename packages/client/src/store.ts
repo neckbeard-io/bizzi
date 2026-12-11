@@ -1301,8 +1301,9 @@ export class BizziStore {
     await this.client.request('session.interrupt', { sessionId });
   }
 
-  async stop(sessionId: string): Promise<void> {
-    await this.client.request('session.stop', { sessionId });
+  /** End a session. `helpers: 'detach'` lets its live child helpers carry on (closing a hive, spec §12.6). */
+  async stop(sessionId: string, opts: { helpers?: 'stop' | 'detach' } = {}): Promise<void> {
+    await this.client.request('session.stop', opts.helpers ? { sessionId, helpers: opts.helpers } : { sessionId });
   }
 
   /** Reopen an ended session: it takes messages again and keeps its history. */
