@@ -1,7 +1,9 @@
-// Unsent composer text, kept in localStorage so it survives a reload, an app restart or an update.
+// Unsent composer text and unsent answers to agent questions, kept in localStorage so it survives a reload, an app restart or an update.
 // Written on every change (no debounce): an app quit doesn't wait for timers or unload events.
 import { useCallback, useState } from 'react';
 import { loadJson, remove, saveJson } from './storage.ts';
+import { parseDraft, serializeDraft } from './questions.ts';
+import type { QuestionDraft } from './questions.ts';
 
 const PREFIX = 'bizzi.draft.';
 /** Drafts untouched for this long are dropped (sessions get closed; their drafts shouldn't pile up). */
@@ -87,4 +89,35 @@ export function useDraft(id: string, initial?: () => string): [string, (text: st
     [id],
   );
   return [text, set];
+}
+
+/** Draft id for the answers to one question (`question.asked`) in a session. */
+export function questionDraftId(sessionId: string, questionId: string): string {
+  return `q.${sessionId}.${questionId}`;
+}
+
+/**
+ * Picked options and typed answers for a question card, kept like composer text so they survive
+ * navigating away (the card unmounts), a reload or a restart. Shares the composer drafts' TTL and pruning.
+ * `clear` drops the stored draft (sent, or the question is no longer pending).
+ */
+export function useQuestionDraft(id: string): [QuestionDraft, (update: (d: QuestionDraft) => QuestionDraft) => void, () => void] {
+  const [state, setState] = useState(() => ({ id, draft: parseDraft(loadDraft(id)) }));
+  let draft = state.draft;
+  if (state.id !== id) {
+    draft = parseDraft(loadDraft(id));
+    setState({ id, draft });
+  }
+  const update = useCallback(
+    (fn: (d: QuestionDraft) => QuestionDraft) => {
+      setState((s) => {
+        const next = fn(s.id === id ? s.draft : parseDraft(loadDraft(id)));
+        saveDraft(id, serializeDraft(next));
+        return { id, draft: next };
+      });
+    },
+    [id],
+  );
+  const clear = useCallback(() => remove(draftKey(id)), [id]);
+  return [draft, update, clear];
 }

@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import type {
   ApprovalItem,
@@ -33,8 +33,9 @@ import { sameSummary, summarizeActivity } from '../../lib/condense.ts';
 import { diffStats, parseUnifiedDiff } from '../../lib/diff.ts';
 import { formatDuration, formatTokens, prettyJson, tail, usageSummary } from '../../lib/format.ts';
 import { dataUrl } from '../../lib/images.ts';
-import { EMPTY_DRAFT, answerText, buildAnswers, isOptional, isQuickPick, missingAnswers, setText, toggleOption } from '../../lib/questions.ts';
+import { questionDraftId, useQuestionDraft } from '../../lib/drafts.ts';
 import type { QuestionDraft } from '../../lib/questions.ts';
+import { answerText, buildAnswers, isOptional, isQuickPick, missingAnswers, setText, toggleOption } from '../../lib/questions.ts';
 import { AGENT_LABEL } from '../../lib/states.ts';
 import { RevealProvider, useFindReveal } from './FindBar.tsx';
 import { Markdown } from './Markdown.tsx';
@@ -554,7 +555,8 @@ export function QuestionCard(props: { sessionId: string; item: QuestionItem }): 
   const q = props.item;
   const specs = useMemo(() => questionSpecs(q), [q]);
   const online = useBizzi((s) => selectMachineOnline(s, s.sessions[props.sessionId]?.machineId));
-  const [draft, setDraft] = useState<QuestionDraft>(EMPTY_DRAFT);
+  // Kept outside the card so picks and typed answers survive navigating away before sending.
+  const [draft, setDraft, clearDraft] = useQuestionDraft(questionDraftId(props.sessionId, q.questionId));
   const [sent, setSent] = useState<'answer' | 'cancel' | null>(null);
   const missing = missingAnswers(specs, draft);
   const quick = isQuickPick(specs);
@@ -562,6 +564,7 @@ export function QuestionCard(props: { sessionId: string; item: QuestionItem }): 
     setSent('cancel' in reply ? 'cancel' : 'answer');
     try {
       await store.respondQuestion(props.sessionId, q.questionId, reply);
+      clearDraft();
     } catch (e) {
       setSent(null);
       throw e;
@@ -569,10 +572,14 @@ export function QuestionCard(props: { sessionId: string; item: QuestionItem }): 
   });
   const pending = q.status === 'pending';
   const locked = !online || sent !== null || respond.busy;
+  // Answered elsewhere (another device, the parent session) or declined: the saved draft is no use now.
+  useEffect(() => {
+    if (!pending) clearDraft();
+  }, [pending, clearDraft]);
 
   const pick = (spec: QuestionSpec, label: string): void => {
     const next = toggleOption(draft, spec, label);
-    setDraft(next);
+    setDraft(() => next);
     if (quick) void respond.run({ answers: buildAnswers(specs, next) });
   };
   const submit = (): void => {
