@@ -118,10 +118,19 @@ export function StatusBadge(props: { status: SessionStatus | null | undefined; p
       </Badge>
     );
   }
+  if (props.status === 'running') {
+    // Running is the state people scan for, so it gets a filled green pill a size up.
+    return (
+      <span title={props.title} className="inline-flex items-center gap-1.5 rounded-full bg-ok/15 px-2.5 py-0.5 text-xs leading-4 font-medium whitespace-nowrap text-ok">
+        <span className="h-2 w-2 animate-pulse rounded-full bg-current" />
+        {STATUS_LABEL.running}
+      </span>
+    );
+  }
   const tone = STATUS_TONE[props.status];
   return (
     <Badge tone={tone} {...(props.title ? { title: props.title } : {})}>
-      {props.status === 'running' || props.status === 'starting' ? <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" /> : null}
+      {props.status === 'starting' ? <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" /> : null}
       {STATUS_LABEL[props.status]}
     </Badge>
   );
