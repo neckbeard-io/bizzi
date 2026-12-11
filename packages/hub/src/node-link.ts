@@ -6,6 +6,7 @@
 import {
   BizziError,
   GLOBAL_CHANNEL,
+  HUB_FEATURE_FLEET,
   HUB_FEATURE_NODE_REQUESTS,
   HUB_REQUEST_PREFIX,
   PROTOCOL_VERSION,
@@ -186,7 +187,7 @@ export class NodeLink implements LinkHandle {
     this.#device = device;
     this.#machine = machine;
     this.#log = this.#log.child({ machineId: machine.id });
-    const welcome: NodeWelcomeMsg = { type: 'node.welcome', hubVersion: this.#relay.version, features: [HUB_FEATURE_NODE_REQUESTS] };
+    const welcome: NodeWelcomeMsg = { type: 'node.welcome', hubVersion: this.#relay.version, features: this.#relay.fleet ? [HUB_FEATURE_NODE_REQUESTS, HUB_FEATURE_FLEET] : [HUB_FEATURE_NODE_REQUESTS] };
     this.#ws.send(JSON.stringify(welcome));
     this.#attached = true;
     this.#relay.attachLink(this, machine);

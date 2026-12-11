@@ -170,3 +170,33 @@ test('fleet mirror: a CI dev build reaches Fast machines only when it is not old
   await waitFor(() => fast.applied.length === 1, 3000, 'the Fast machine applies it without asking');
   assert.equal(asks.applied.length, 0, 'the asking machine still waits');
 });
+
+test('fleet mirror: a machine on a newer build is never moved back; one that gets there another way counts as done', async (t) => {
+  const web = new FakeWeb();
+  const env = await fleetEnv({}, { github: { apiUrl: 'https://api.github.test', fetch: web.fetch }, nodeDistBase: 'https://node.test/dist' });
+  t.after(env.cleanup);
+  const ahead = await FakeNode.pair(env.hub, env.owner, 'ahead', { build: { version: '0.3.1-dev.2', platform: 'linux-x64' }, update: { track: 'stable', mode: 'now' } });
+  const behind = await FakeNode.pair(env.hub, env.owner, 'behind', { build: { version: '0.2.9', platform: 'linux-x64' }, update: { track: 'stable', mode: 'ask' } });
+  await ahead.connect();
+  await behind.connect();
+  const nodeFile = nodeDistFile('26.0.0', 'linux-x64');
+  const b = makeBuild('0.3.0', { source: 'ci', platform: 'linux-x64' });
+  web.release('v0.3.0', false, releaseFiles(b.manifest, b.layers));
+  web.files.set(`https://node.test/dist/v26.0.0/${nodeFile}`, b.node.data);
+  web.files.set('https://node.test/dist/v26.0.0/SHASUMS256.txt', Buffer.from(`${b.node.hex}  ${nodeFile}\n`));
+  assert.deepEqual(await env.hub.fleet!.mirrorOnce(), ['0.3.0']);
+  const r = () => env.hub.fleet!.list().rollouts.find((x) => x.version === '0.3.0')!;
+  const entry = (id: string) => r().machines.find((m) => m.machineId === id)!;
+  assert.equal(entry(ahead.id).stage, 'skipped');
+  assert.match(entry(ahead.id).message!, /newer build \(0\.3\.1-dev\.2\)/);
+  await waitFor(() => entry(behind.id).stage === 'waiting', 3000, 'waiting for approval');
+  // It relinks after a reconnect: still not sent.
+  await ahead.disconnect();
+  await ahead.connect();
+  await new Promise((res) => setTimeout(res, 100));
+  assert.equal(ahead.applied.length, 0);
+  // The asking machine updates its app by hand to the same version: its part is done.
+  await behind.restartOn('0.3.0');
+  await waitFor(() => entry(behind.id).stage === 'healthy', 3000, 'healthy without the rollout');
+  await waitFor(() => r().state === 'done', 3000, 'done');
+});

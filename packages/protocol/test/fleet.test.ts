@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { blobHex, isBlobHash, manifestSigningBytes, platformKey, type UpdateManifest } from '../src/index.ts';
+import { blobHex, isBlobHash, isNewerBuild, manifestSigningBytes, platformKey, type UpdateManifest } from '../src/index.ts';
 
 const blob = { hash: `sha256:${'a'.repeat(64)}`, size: 1 };
 const manifest: UpdateManifest = {
@@ -34,4 +34,16 @@ test('the signed bytes ignore key order and the signature itself', () => {
   assert.equal(Buffer.from(manifestSigningBytes(signed)).toString(), a);
   assert.ok(!a.includes('signature'));
   assert.ok(a.startsWith('{"commit":"abc","format":1,'));
+});
+
+test('isNewerBuild: SemVer order, and fast builds only by X.Y.Z', () => {
+  assert.ok(isNewerBuild('0.2.1-dev.14', '0.2.0'));
+  assert.ok(isNewerBuild('0.2.1-dev.10', '0.2.1-dev.9'));
+  assert.ok(isNewerBuild('0.2.1', '0.2.1-dev.14'));
+  assert.ok(!isNewerBuild('0.2.1-dev.14', '0.2.1'));
+  assert.ok(!isNewerBuild('0.2.1-dev.14', '0.2.1-dev.14'));
+  assert.ok(isNewerBuild('0.2.2-fast.abc1234', '0.2.1-dev.14'));
+  assert.ok(!isNewerBuild('0.2.1-fast.abc1234', '0.2.1-dev.14'), 'same X.Y.Z: only the commits know');
+  assert.ok(!isNewerBuild('0.2.1-dev.14', '0.2.1-fast.abc1234'));
+  assert.ok(!isNewerBuild('local', '0.2.1'));
 });

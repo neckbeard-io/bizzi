@@ -3,6 +3,9 @@ import { SectionTitle } from '../../components/layout.tsx';
 import { Badge, Button, Card, Checkbox, ProgressBar, Segmented } from '../../components/ui.tsx';
 import { formatBytes, updateBridge, useUpdates, type UpdateAction, type UpdateChannel, type UpdateState } from '../../lib/updates.ts';
 import { Markdown } from '../session/Markdown.tsx';
+import type { UpdateTrack } from '@bizzi/protocol';
+import { navigate } from '../../app/hooks.ts';
+import { MODE_LABEL, TRACK_LABEL } from '../../lib/fleet.ts';
 
 /** Settings › Updates (desktop app only): channel, background checks, and the update on offer. */
 export function UpdateSettings(): ReactNode {
@@ -21,19 +24,34 @@ export function UpdateSettings(): ReactNode {
           <Badge>{s.methodLabel}</Badge>
         </div>
         {s.hint ? <p className="text-muted">{s.hint}</p> : null}
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="w-28 shrink-0 text-muted">Channel</span>
-          <Segmented<UpdateChannel>
-            size="sm"
-            value={s.channel}
-            onChange={(channel) => act({ type: 'channel', channel })}
-            items={[
-              { value: 'stable', label: 'Stable' },
-              { value: 'dev', label: 'Dev' },
-            ]}
-          />
-          <span className="text-xs text-muted">{s.channel === 'stable' ? 'Tested releases (recommended)' : 'Every pre-release from the dev branch'}</span>
-        </div>
+        {s.hub ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="w-28 shrink-0 text-muted">Channel</span>
+            <span>
+              {TRACK_LABEL[s.hub.track as UpdateTrack] ?? s.hub.track} · {MODE_LABEL[s.hub.mode]}
+            </span>
+            <span className="text-xs text-muted">
+              Set by your hub: this app moves to the version the hub puts on this machine.{' '}
+              <button type="button" className="underline hover:text-fg" onClick={() => navigate({ name: 'settings', section: 'fleet' })}>
+                Change it on the Fleet page
+              </button>
+            </span>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="w-28 shrink-0 text-muted">Channel</span>
+            <Segmented<UpdateChannel>
+              size="sm"
+              value={s.channel}
+              onChange={(channel) => act({ type: 'channel', channel })}
+              items={[
+                { value: 'stable', label: 'Stable' },
+                { value: 'dev', label: 'Dev' },
+              ]}
+            />
+            <span className="text-xs text-muted">{s.channel === 'stable' ? 'Tested releases (recommended)' : 'Every pre-release from the dev branch'}</span>
+          </div>
+        )}
         <Checkbox checked={s.autoCheck} onChange={(enabled) => act({ type: 'autoCheck', enabled })} label="Check for updates automatically" />
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" icon="refresh" busy={s.stage === 'checking'} disabled={busy} onClick={() => act({ type: 'check' })}>
@@ -109,7 +127,8 @@ function statusLine(s: UpdateState): string {
     case 'checking':
       return 'Checking GitHub…';
     case 'up-to-date':
-      return `Up to date${when}`;
+      if (s.hub?.mode === 'pinned') return `Pinned on the hub${when}`;
+      return s.hub ? `Up to date with the hub${when}` : `Up to date${when}`;
     case 'error':
       return s.latest ? when.slice(3) : (s.error ?? 'Update check failed');
     case 'idle':

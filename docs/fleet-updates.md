@@ -222,6 +222,18 @@ Fast and the track are independent: Stable + Fast means stable releases with no 
 their last fast build (GitHub's compare API decides); a CI dev build at or after it also becomes the
 `dev-fast` target. A Dev + Fast machine that links catches up to whichever of the two targets was set last.
 
+**Never backwards on its own.** A rollout skips a machine already on a newer build ("runs a newer build"),
+and a machine that links never catches up to an older target. Newer is SemVer precedence
+(`isNewerBuild`); a fast build is only ordered by its `X.Y.Z`. Only a rollback, or a rollout a person
+starts from the Fleet page (`RolloutInfo.downgrade`), moves machines back. A machine that reaches the
+rollout's version some other way (an app update, a new container image) counts as done.
+An older rollout that is still going skips a machine whose track has since moved on to another build
+("its track moved on to …"); a Dev + Fast machine follows whichever of `dev-fast` and `dev` was set last. A
+machine that took a rollout's build and later runs something else gets it again when it links. The CI release
+of the commit a fast build already brought has the same core (`fleetCoreId`): the update client renames the
+running core to the release (its `build.json`, then `MachineInfo.build`) and answers `healthy` without a
+restart, so the hub and the desktop app's updater see the release.
+
 Order of a rollout:
 
 1. **Canary**: the publisher's machine first (for CI builds, the first machine on that track to come
@@ -424,6 +436,16 @@ copies: a fleet core is staged as `<id>/{core,node,.complete}`, the core asks wi
   `previous`, a pending candidate and temp dirs younger than an hour.
 - **Not yet:** shells through the hub.
 
+**Built (2026-12-10): the hub decides the app's version too.** On a hub that runs fleet updates
+(`node.welcome` lists `fleet.updates`), the core keeps `<dataDir>/updates/policy.json` (`FleetPolicy`: the
+machine's track, mode and pinned version, and the version and source its core runs), rewritten at each
+welcome and whenever the machine's info changes; off such a hub it removes it. The app's GitHub updater
+reads it at every check (and checks again when it changes): it then offers only the release of the CI
+version the hub put on its core, when that is newer than the app, and nothing while the core runs a fast
+build or the machine is pinned. **Ask first** shows the usual app update; **Fast** downloads and installs
+it without asking. Settings › Updates shows the hub's track and mode in place of the channel picker.
+Shells still download from GitHub; through the hub comes later.
+
 ### 6.2 Host (`install.sh --node`)
 
 Same core and ui layers, written to `~/.local/share/bizzi-node/core/<id>/`. `bizzi-node` points at
@@ -441,6 +463,14 @@ and exits 75: the unit's `Restart=on-failure` starts `bizzi-node serve` again, n
 with the new one (`HOST_WRAPPER`, kept equal to install.sh by a test); re-running install.sh clears `trial`.
 
 ### 6.3 Container node and hub (first class)
+
+**Decided (2026-12-10): containers update by image only.** A core swapped inside a container made the
+image tag and the running version disagree. Now the update client hands every CI build to bizzi-updater
+(`tag` = the release version) or answers `needs-image` with the `BIZZI_TAG=<version> docker compose pull
+&& docker compose up -d` command; fast builds are `skipped` (they reach containers with the next CI
+image). The images run the supervisor with overlays off (`BIZZI_CORE_OVERLAYS=1` turns them back on): it
+always runs the image's core and drops a core an older image left in `/data/core`. The overlay design
+below stays for reference.
 
 Containers get the same updates, the same tracks and the same Fleet page controls as every other
 install. Two parts:

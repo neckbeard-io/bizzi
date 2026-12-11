@@ -9,9 +9,10 @@
 //   - only the newest download may change the state (a cancelled one can still be winding down)
 
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import type { FleetPolicy } from '@bizzi/protocol';
 import type { UpdateAction, UpdateChannel, UpdateState } from '../shared/update.ts';
 import { downloadAsset } from './download.ts';
-import { describeFailure, fetchReleases, latestFor, matchAsset, type Fetch, type GitHubAsset } from './github.ts';
+import { describeFailure, fetchReleases, latestFor, matchAsset, versionOf, type Fetch, type GitHubAsset } from './github.ts';
 import type { InstallTarget } from './install.ts';
 import { compareSemver, isPrerelease } from './semver.ts';
 
@@ -43,6 +44,20 @@ export function filePrefs(file: string): PrefsStore {
   };
 }
 
+/** `FLEET_POLICY_FILE` in @bizzi/protocol (types only here: the main process takes no runtime code from it). */
+export const FLEET_POLICY_FILE = 'updates/policy.json';
+
+/** `<dataDir>/updates/policy.json` (written by the core on a fleet hub), or undefined when absent or unreadable. */
+export function readFleetPolicy(file: string): FleetPolicy | undefined {
+  try {
+    const p = JSON.parse(readFileSync(file, 'utf8')) as Partial<FleetPolicy>;
+    if (typeof p.track !== 'string' || (p.mode !== 'now' && p.mode !== 'ask' && p.mode !== 'pinned')) return undefined;
+    return p as FleetPolicy;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface UpdateControllerOptions {
   currentVersion: string;
   arch: string;
@@ -57,6 +72,8 @@ export interface UpdateControllerOptions {
   now?: () => Date;
   setTimer?: (fn: () => void, ms: number) => { cancel(): void };
   download?: typeof downloadAsset;
+  /** The core's fleet policy (`<dataDir>/updates/policy.json`), read at every check; undefined off a fleet hub. */
+  policy?: () => FleetPolicy | undefined;
 }
 
 export class UpdateController {
@@ -125,6 +142,7 @@ export class UpdateController {
       case 'skip':
         return this.skip();
       case 'channel':
+        if (this.#o.policy?.()) return this.check({ silent: false }); // the hub's track decides
         this.#set({ channel: a.channel });
         this.#savePrefs();
         return this.check({ silent: false });
@@ -146,10 +164,12 @@ export class UpdateController {
     // A background check doesn't flash "checking" over an update that is already offered.
     if (!opts.silent || !this.#offered()) this.#set({ stage: 'checking', error: undefined });
     try {
+      const policy = this.#o.policy?.();
+      this.#applyPolicy(policy);
       const releases = await fetchReleases(this.#o.fetch);
       if (this.#downloadStarted()) return;
       const lastCheckedAt = this.#now().toISOString();
-      const found = latestFor(releases, this.#state.channel, this.#o.currentVersion);
+      const found = policy ? this.#hubTarget(releases, policy) : latestFor(releases, this.#state.channel, this.#o.currentVersion);
       if (!found || compareSemver(found.release.tag_name, this.#o.currentVersion) <= 0) {
         this.#asset = null;
         this.#set({ stage: 'up-to-date', lastCheckedAt, error: undefined, asset: undefined, progress: undefined, latest: found ? this.#release(found.release, found.notes) : undefined });
@@ -172,6 +192,8 @@ export class UpdateController {
         asset: asset ? { name: asset.name, size: asset.size } : undefined,
         ...(changed ? { progress: undefined } : {}),
       });
+      // Fast mode on a hub: no pill, the app updates itself (the core is already on this version).
+      if (opts.silent && policy?.mode === 'now' && asset) void this.download().then(() => (this.#state.stage === 'ready' ? this.install() : undefined));
     } catch (err) {
       this.#o.log('warn', 'update check failed', { error: String(err) });
       if (this.#downloadStarted()) return;
@@ -252,6 +274,32 @@ export class UpdateController {
     this.#savePrefs();
   }
 
+  /** The machine's hub prefs shown in place of the channel picker. */
+  #applyPolicy(policy: FleetPolicy | undefined): void {
+    if (!policy) {
+      if (this.#state.hub) this.#set({ hub: undefined, channel: this.#o.prefs.load().channel ?? this.#state.channel });
+      return;
+    }
+    this.#set({
+      hub: { track: policy.track, mode: policy.mode, ...(policy.coreVersion ? { coreVersion: policy.coreVersion } : {}) },
+      channel: policy.track === 'stable' ? 'stable' : 'dev',
+    });
+  }
+
+  /**
+   * On a fleet hub: the release of the CI version the hub put on the core, when that is newer than the app.
+   * Nothing while the core runs a fast build (the hub's next CI build brings the app), when pinned, or
+   * when the core is behind the app (the hub never moves a machine back by itself).
+   */
+  #hubTarget(releases: Awaited<ReturnType<typeof fetchReleases>>, policy: FleetPolicy): ReturnType<typeof latestFor> {
+    const target = policy.coreVersion;
+    if (policy.mode === 'pinned' || !target || policy.coreSource !== 'ci') return null;
+    if (compareSemver(target, this.#o.currentVersion) <= 0) return null;
+    const upTo = releases.filter((r) => compareSemver(versionOf(r.tag_name), target) <= 0);
+    const found = latestFor(upTo, 'dev', this.#o.currentVersion);
+    return found && versionOf(found.release.tag_name) === target ? found : null;
+  }
+
   #schedule(ms: number): void {
     if (!this.#state.autoCheck) return;
     const setTimer = this.#o.setTimer ?? defaultTimer;
@@ -283,7 +331,9 @@ export class UpdateController {
   #savePrefs(): void {
     const s = this.#state;
     try {
-      this.#o.prefs.save({ channel: s.channel, autoCheck: s.autoCheck, ...(s.skippedVersion ? { skippedVersion: s.skippedVersion } : {}) });
+      // On a hub the channel shown is the hub track's; the user's own choice stays for when it leaves.
+      const channel = s.hub ? (this.#o.prefs.load().channel ?? s.channel) : s.channel;
+      this.#o.prefs.save({ channel, autoCheck: s.autoCheck, ...(s.skippedVersion ? { skippedVersion: s.skippedVersion } : {}) });
     } catch (err) {
       this.#o.log('warn', 'could not save update settings', { error: String(err) });
     }
