@@ -463,6 +463,26 @@ export class MockCore implements MockHost {
     this.emitS(V, { type: 'turn.completed', data: { turnId: 't_rv1', stopReason: 'end_turn' } }, at());
     this.emitS(V, { type: 'session.status', data: { status: 'waiting_input', prompt: 'budget', reason: '$2.00 budget reached', source: 'bizzi:budget' } }, at());
 
+    // s_cart: the last reply asks two things in the middle, then goes on with a summary.
+    const C = 's_cart';
+    m = -60 * 4 - 5;
+    this.emitS(C, { type: 'turn.started', data: { turnId: 't_cart1', input: [{ type: 'text', text: 'Redesign the cart drawer: slide in from the right, sticky checkout button.' }] } }, at());
+    this.emitS(C, { type: 'tool.started', data: { toolId: 'tc_cart1', kind: 'edit', name: 'Edit', title: 'src/cart/CartDrawer.tsx' } }, at());
+    this.emitS(C, { type: 'tool.completed', data: { toolId: 'tc_cart1', status: 'ok' } }, at());
+    this.emitS(
+      C,
+      {
+        type: 'message.completed',
+        data: {
+          messageId: 'msg_cart1',
+          role: 'assistant',
+          text: 'The drawer now slides in from the right and the checkout button stays pinned to the bottom.\n\nTwo things before I go further:\n\n1. Should the drawer also open when an item is added from a **product card**?\n2. Do you want the old mini-cart in the header kept for now?\n\n## What changed\n\n- `CartDrawer.tsx`: new slide-in panel with focus trap and Esc to close.\n- `CartButton.tsx`: opens the drawer instead of navigating to `/cart`.\n- Checkout button is sticky; line items scroll under it.\n\nTypecheck and the cart tests pass.',
+        },
+      },
+      at(),
+    );
+    this.emitS(C, { type: 'turn.completed', data: { turnId: 't_cart1', stopReason: 'end_turn', usage: { inputTokens: 24_000, outputTokens: 1_400 } } }, at());
+
     // s_ext (mac-mini): finished while you were away.
     const X = 's_ext';
     m = -60 * 3;

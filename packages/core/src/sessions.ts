@@ -42,11 +42,12 @@ import {
   type StopReason,
   type Usage,
   type WorkspaceInfo,
+  asksSummary,
+  replyQuestions,
 } from '@bizzi/protocol';
 import type { AdapterRegistry } from './agents.ts';
 import { addTurn, budgetReached, parseBudget, sumSpent, usd, zeroSpent, type Spent } from './budget.ts';
 import { REPLAY_PAGE, type EventBus } from './bus.ts';
-import { trailingQuestion } from './history.ts';
 import { clampPermission } from './orchestration.ts';
 import { installKey, precheckProblem } from './restart.ts';
 import type { InterruptedWork, SessionState, Store } from './store.ts';
@@ -644,12 +645,12 @@ export class Sessions {
   }
 
   /**
-   * The question a finished turn's final reply ends on, when it asks the user something in plain text. Only
+   * What a finished turn's final reply asks the user in plain text (`replyQuestions`), summed up. Only
    * for turns that ended normally, and not for helpers: their parent session reads and answers them.
    */
   #asks(rt: Runtime, stopReason: StopReason): string | undefined {
     if (stopReason !== 'end_turn' || rt.info.spawnedBy !== undefined || !rt.lastReply) return undefined;
-    return trailingQuestion(rt.lastReply);
+    return asksSummary(replyQuestions(rt.lastReply));
   }
 
   get(id: string): { session: SessionInfo; capabilities: AgentCapabilities } {

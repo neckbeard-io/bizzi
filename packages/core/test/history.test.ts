@@ -4,7 +4,7 @@ import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { BizziError, sessionChannel, type BizziError as BE, type SessionInfo } from '@bizzi/protocol';
-import { parseSince, trailingQuestion, type BizziNode } from '../src/index.ts';
+import { parseSince, type BizziNode } from '../src/index.ts';
 import { makeNode, tempDir, waitFor } from './helpers.ts';
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid', GIT_CONFIG_NOSYSTEM: '1' };
@@ -39,16 +39,6 @@ async function say(node: BizziNode, id: string, text: string, status?: SessionIn
   await node.call('session.send', { sessionId: id, input: [{ type: 'text', text }] });
   await settled(node, id, status);
 }
-
-test('trailingQuestion: a reply that ends by asking the user', () => {
-  assert.equal(trailingQuestion('Done. Want me to open a PR?'), 'Want me to open a PR?');
-  assert.equal(trailingQuestion('Pushed it.\n\n**Should I merge it now?**'), 'Should I merge it now?');
-  assert.equal(trailingQuestion('Shall I merge? I will wait.'), 'Shall I merge?');
-  assert.equal(trailingQuestion('Why did it fail? Because of X. Fixed it. All green.'), undefined);
-  assert.equal(trailingQuestion('Is this right?\n\nAll done.'), undefined);
-  assert.equal(trailingQuestion('Run this:\n\n```\nfoo?\n```'), undefined);
-  assert.equal(trailingQuestion(''), undefined);
-});
 
 test('parseSince: ISO times and durations', () => {
   const now = Date.parse('2026-11-27T12:00:00Z');
@@ -93,7 +83,7 @@ test('sessions overview: every session, last prompt and reply, waiting on the us
   const a = by.get(asks.id)!;
   assert.equal(a.lastPrompt?.text, 'Should I open the PR?');
   assert.equal(a.lastReply?.text, 'echo: Should I open the PR?');
-  assert.deepEqual(a.waiting, { asks: { heuristic: true, question: 'echo: Should I open the PR?' } });
+  assert.deepEqual(a.waiting, { asks: { heuristic: true, question: 'Should I open the PR?' } });
   assert.equal(a.workspace.path, wt.path);
   assert.equal(a.workspace.branch, 'feat/x');
   assert.equal(a.turnOpen, false);

@@ -4,7 +4,7 @@
 // never change a session. Also the node side of bizzi-memory's `history_search` (full-text search over
 // the Store's history index) and `handoff_brief` (`history.search`, `history.brief`).
 
-import { BizziError, sessionChannel } from '@bizzi/protocol';
+import { BizziError, asksSummary, replyQuestions, sessionChannel } from '@bizzi/protocol';
 import type { AgentKind, HistoryHit, HistorySearchResult, InputBlock, MachineInfo, SessionBrief, SessionInfo, SessionStatus, WorkspaceInfo } from '@bizzi/protocol';
 import type { HubPort } from './hub-port.ts';
 import type { Orchestrator, ReadOptions, ReadResult } from './orchestration.ts';
@@ -46,14 +46,14 @@ export interface OverviewText {
   truncated?: true;
 }
 
-/** Why a session waits on the user. `asks` is a heuristic: its final reply ends by asking something. */
+/** Why a session waits on the user. `asks` is a heuristic: its final reply asks the user something. */
 export interface OverviewWaiting {
   approvals?: string[];
   questions?: string[];
   budget?: string;
   /** Status `waiting_input` / `waiting_approval` with nothing pending here (e.g. a login). */
   status?: string;
-  /** Heuristic, not a pending item: the last reply ends with a question to the user. */
+  /** Heuristic, not a pending item: the last reply asks the user something (`replyQuestions`). */
   asks?: { heuristic: true; question: string };
 }
 
@@ -158,7 +158,7 @@ export class History {
     const quiet = info.status === 'idle' && !this.#d.sessions.isBusy(info.id);
     // The reply came after the last prompt: nothing was asked since.
     if (quiet && ex.lastReply && (ex.lastPrompt === undefined || ex.lastReply.seq > ex.lastPrompt.seq)) {
-      const q = trailingQuestion(ex.lastReply.text);
+      const q = asksSummary(replyQuestions(ex.lastReply.text));
       if (q) w.asks = { heuristic: true, question: q };
     }
     return Object.keys(w).length ? w : undefined;
@@ -586,27 +586,6 @@ export function inputText(input: InputBlock[]): string {
     .map((b) => (b.type === 'text' ? b.text : b.type === 'file' ? `[file ${b.path}]` : '[image]'))
     .join('\n')
     .trim();
-}
-
-/**
- * The question a reply ends on, if it ends by asking the user something: one of the last two sentences of
- * its last paragraph ends with "?". A heuristic; code blocks don't count.
- */
-export function trailingQuestion(text: string): string | undefined {
-  const noCode = text.replace(/```[\s\S]*?(```|$)/g, '').trim();
-  const paras = noCode
-    .split(/\n\s*\n/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-  const last = paras.at(-1);
-  if (!last) return undefined;
-  const sentences = last
-    .replace(/\s+/g, ' ')
-    .split(/(?<=[.!?])\s+/)
-    .map((s) => s.replace(/[*_`)"'\]]+$/, '').trim())
-    .filter(Boolean);
-  for (const s of sentences.slice(-2).reverse()) if (s.endsWith('?')) return oneLine(s.replace(/^[-*>#\s]+/, ''), 300);
-  return undefined;
 }
 
 export function oneLine(s: string, max: number): string {
