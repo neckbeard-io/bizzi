@@ -4,7 +4,9 @@ import { nextSessionAfterClose } from '@bizzi/client';
 import type { BizziStore } from '@bizzi/client';
 import type { SessionInfo } from '@bizzi/protocol';
 import { isBusy } from '../lib/format.ts';
-import { showToast } from './contextMenu.ts';
+import { liveChildHelpers, pushClosed, takeClosed } from '../lib/hive.ts';
+import { loadJson, saveJson } from '../lib/storage.ts';
+import { openDialog, showToast } from './contextMenu.ts';
 import { routeHref } from '../lib/router.ts';
 import type { Route } from '../lib/router.ts';
 import { navigate } from './hooks.ts';
@@ -44,8 +46,11 @@ export async function closeSessionFlow(store: BizziStore, s: SessionInfo): Promi
     leave(store, s, next);
     return true;
   }
+  const helpers = await askHiveHelpers(store, s, 'end');
+  if (helpers === null) return false;
   if (!confirmIfWorking(store, s)) return false;
-  await store.stop(s.id);
+  await store.stop(s.id, helpers ? { helpers } : {});
+  rememberClosed(s.id);
   leave(store, s, next);
   showToast(`Ended ${sessionLabel(s)}. Find it under Ended in the sidebar.`, 'ok', {
     label: 'Undo',
@@ -56,9 +61,42 @@ export async function closeSessionFlow(store: BizziStore, s: SessionInfo): Promi
 
 /** End from a menu: like ⌘W, but stays on the page, which then offers Reopen. False when you said no. */
 export async function endSessionFlow(store: BizziStore, s: SessionInfo): Promise<boolean> {
+  const helpers = await askHiveHelpers(store, s, 'end');
+  if (helpers === null) return false;
   if (!confirmIfWorking(store, s)) return false;
-  await store.stop(s.id);
+  await store.stop(s.id, helpers ? { helpers } : {});
   return true;
+}
+
+/**
+ * Closing a hive that still has live helpers asks each time (spec §12.6): stop them too, or let them finish.
+ * undefined: nothing to ask (not a hive, or no live helpers) · null: you cancelled.
+ */
+async function askHiveHelpers(store: BizziStore, s: SessionInfo, action: 'end' | 'delete'): Promise<'stop' | 'detach' | null | undefined> {
+  if (s.role !== 'hive') return undefined;
+  const count = liveChildHelpers(store.getState().sessions, s.id).length;
+  if (count === 0) return undefined;
+  return new Promise((resolve) => openDialog({ kind: 'hiveHelpers', sessionId: s.id, action, count, resolve }));
+}
+
+const CLOSED_KEY = 'bizzi.closedSessions';
+
+function rememberClosed(id: string): void {
+  const list = loadJson(CLOSED_KEY);
+  saveJson(CLOSED_KEY, pushClosed(Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [], id));
+}
+
+/** ⇧⌘T: reopen the session last ended with ⌘W on this device, going further back with each press. */
+export async function reopenLastClosedFlow(store: BizziStore): Promise<void> {
+  const list = loadJson(CLOSED_KEY);
+  const { id, rest } = takeClosed(Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [], store.getState().sessions);
+  saveJson(CLOSED_KEY, rest);
+  const s = id ? store.getState().sessions[id] : undefined;
+  if (!s) {
+    showToast('No closed session to reopen', 'err');
+    return;
+  }
+  await reopenSessionFlow(store, s, { open: true });
 }
 
 /** Ending is undone by reopening, except for a turn in progress: ask only then. */
@@ -79,7 +117,11 @@ export async function reopenSessionFlow(store: BizziStore, s: SessionInfo, opts:
 
 /** Ask, delete for good, and leave the session's page for its workspace if it was open. False when you said no. */
 export async function deleteSessionFlow(store: BizziStore, s: SessionInfo): Promise<boolean> {
+  const helpers = await askHiveHelpers(store, s, 'delete');
+  if (helpers === null) return false;
   if (!window.confirm(`Delete ${sessionLabel(s)}? The agent is stopped and the session and its history are removed. This cannot be undone.`)) return false;
+  // Letting a hive's helpers finish: they're let go before it is deleted, so they don't stop with it.
+  if (helpers === 'detach') await store.stop(s.id, { helpers });
   await store.deleteSession(s.id);
   giveWay(s, { name: 'workspace', workspaceId: s.workspaceId });
   return true;

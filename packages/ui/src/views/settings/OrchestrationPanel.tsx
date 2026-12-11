@@ -100,6 +100,36 @@ export function OrchestrationPanel(props: { machineId: string; workspaceId?: str
           <Checkbox checked={draft.parentAnswersApprovals} onChange={(v) => set('parentAnswersApprovals', v)} label="Parent answers helpers' approvals" />
         </div>
       </div>
+      {saved.hiveMaxHelpers !== undefined ? (
+        <>
+          <p className="mt-4 mb-3 text-xs text-muted">
+            The hive: the one session per workspace you send every request to, which hands them to helpers. It runs light so it answers fast; its helpers use your usual profile unless set here.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Hive model" hint="Claude model id or alias; empty: the agent's default">
+              <Input value={draft.hiveModel ?? ''} placeholder="agent default" onChange={(e) => set('hiveModel', e.target.value)} />
+            </Field>
+            <Field label="Hive effort">
+              <Input value={draft.hiveEffort ?? ''} placeholder="agent default" onChange={(e) => set('hiveEffort', e.target.value)} />
+            </Field>
+            <Field label="Hive helpers" hint="Live helpers a hive may have">
+              <Input type="number" min={0} max={64} value={draft.hiveMaxHelpers} onChange={(e) => set('hiveMaxHelpers', num(e.target.value, 0, 64))} />
+            </Field>
+            <Field label="Helper model" hint="Empty: your preferred profile">
+              <Input value={draft.hiveHelperModel ?? ''} placeholder="your profile" onChange={(e) => set('hiveHelperModel', e.target.value)} />
+            </Field>
+            <Field label="Helper effort" hint="Empty: your preferred profile">
+              <Input value={draft.hiveHelperEffort ?? ''} placeholder="your profile" onChange={(e) => set('hiveHelperEffort', e.target.value)} />
+            </Field>
+            <Field label="Hive at the limit">
+              <Select value={draft.hiveOnLimit} onChange={(e) => set('hiveOnLimit', e.target.value as OrchestrationSettings['hiveOnLimit'])}>
+                <option value="queue">Queue it</option>
+                <option value="fail">Fail the start</option>
+              </Select>
+            </Field>
+          </div>
+        </>
+      ) : null}
       <div className="mt-3 flex items-center justify-end gap-2">
         <ErrorText error={save.error} className="flex-1" />
         <Button size="sm" variant="ghost" disabled={!dirty} onClick={() => setDraft(saved)}>

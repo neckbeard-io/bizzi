@@ -33,6 +33,7 @@ import {
   type SessionBudget,
   type SessionContext,
   type SessionEventMap,
+  type HiveOptions,
   type SessionInfo,
   type InjectionPart,
   type SessionInjection,
@@ -285,6 +286,8 @@ type QuestionAsked = SessionEventMap['question.asked'];
 interface Runtime {
   info: SessionInfo;
   state: SessionState;
+  /** Messages someone sent (sends and steers, not bizzi's own), counted since the node started (not persisted). */
+  userSends?: number;
   /** The user's latest messages (text), newest last, for re-titling (not persisted). */
   recent?: string[];
   /** The current turn's latest top-level assistant text, for `SessionInfo.asks` (not persisted). */
@@ -795,7 +798,20 @@ export class Sessions {
       if (mode !== 'terminal') throw new BizziError('bad_request', 'command is only supported in terminal mode');
       validateCommand(p.command);
     }
+    if (p.role !== undefined) {
+      if (p.role !== 'hive') throw new BizziError('bad_request', `unknown session role ${String(p.role)}`);
+      if (mode !== 'structured') throw new BizziError('bad_request', 'a hive must be a structured session');
+      if (helper) throw new BizziError('bad_request', "a helper can't be a hive");
+      this.#assertNoHive(ws.id);
+    } else if (p.hive) {
+      throw new BizziError('bad_request', 'hive options need role: hive');
+    }
     const info = this.#newInfo(ws.id, p.agent, mode);
+    if (p.role) {
+      info.role = p.role;
+      const hive = cleanHiveOptions(p.hive);
+      if (hive) info.hive = hive;
+    }
     if (p.title) info.title = p.title;
     if (p.group) info.group = p.group;
     if (p.purpose) info.purpose = p.purpose;
@@ -1026,6 +1042,23 @@ export class Sessions {
     return this.#send(id, input, false);
   }
 
+  /** A turn bizzi starts itself (`turn.started` with `auto`), such as waking a hive (spec §12.6). */
+  async sendAuto(id: string, text: string): Promise<{ turnId: string }> {
+    return this.#send(id, [{ type: 'text', text }], true);
+  }
+
+  /** A non-fatal error line in the session's timeline, from bizzi rather than the agent. */
+  note(id: string, message: string, code: string): void {
+    const rt = this.#get(id);
+    if (rt.deleted) return;
+    this.#append(rt, { type: 'error', data: { message, code, fatal: false } });
+  }
+
+  /** How many messages someone sent the session since the node started (sends and steers, not bizzi's own). */
+  userSends(id: string): number {
+    return this.#byId.get(id)?.userSends ?? 0;
+  }
+
   /**
    * After a node restart, continue every structured session whose turn bizzi cut off (updates.md §7):
    * one at a time, `gapMs` apart, so agents don't all spawn at once. A session interrupted
@@ -1122,6 +1155,7 @@ export class Sessions {
       rt.state.budgetBlocked = undefined;
       this.#persist(rt);
     }
+    if (!auto) rt.userSends = (rt.userSends ?? 0) + 1;
     if (!auto && (rt.state.autoResumes || rt.state.plannedResumes || rt.state.externalResumes || rt.state.interruptedTurn)) {
       // Someone is driving the session again: the automatic-resume count starts over.
       rt.state.autoResumes = undefined;
@@ -1158,6 +1192,7 @@ export class Sessions {
     if (!this.#caps(rt).steer || !rt.handle?.steer) throw new BizziError('unsupported', 'this agent does not support steering');
     const turnId = rt.state.currentTurnId;
     if (!turnId) throw new BizziError('conflict', 'no turn in progress; use session.send');
+    rt.userSends = (rt.userSends ?? 0) + 1;
     const steerId = newId('st');
     const steering = (rt.steering ??= new Map());
     steering.set(steerId, false);
@@ -1214,6 +1249,38 @@ export class Sessions {
     }
   }
 
+  /** The workspace's hive that isn't ended (spec §12.6), if any. */
+  hiveOf(workspaceId: string): SessionInfo | undefined {
+    for (const rt of this.#byId.values()) {
+      if (rt.deleted || rt.info.role !== 'hive' || rt.info.workspaceId !== workspaceId || rt.info.status === 'ended') continue;
+      return { ...rt.info };
+    }
+    return undefined;
+  }
+
+  /** One hive per workspace: `conflict` naming the open one (other than `except`). */
+  #assertNoHive(workspaceId: string, except?: string): void {
+    for (const rt of this.#byId.values()) {
+      if (rt.deleted || rt.info.id === except || rt.info.role !== 'hive' || rt.info.workspaceId !== workspaceId || rt.info.status === 'ended') continue;
+      throw new BizziError('conflict', `this workspace already has a hive: ${rt.info.title || rt.info.id}`, { hiveId: rt.info.id });
+    }
+  }
+
+  /**
+   * Let a parent's live `child` helpers outlive it (spec §12.6, closing a hive): they become `detached`.
+   * Returns the ids it changed. Helpers on other machines are the orchestrator's (`detachRemote`).
+   */
+  detachHelpers(parentId: string): string[] {
+    const changed: string[] = [];
+    for (const rt of this.#byId.values()) {
+      if (rt.deleted || rt.info.spawnedBy !== parentId || rt.info.scope !== 'child' || rt.info.status === 'ended') continue;
+      rt.info.scope = 'detached';
+      this.#publish(rt);
+      changed.push(rt.info.id);
+    }
+    return changed;
+  }
+
   /**
    * Undo session.stop: an ended session is open again (`idle`) and its next message starts the agent,
    * resuming the conversation when the agent can (a terminal starts again on its next keystroke).
@@ -1225,6 +1292,7 @@ export class Sessions {
     if (rt.stopping) throw new BizziError('conflict', 'session is still stopping');
     if (rt.info.status !== 'ended') return { ...rt.info };
     this.#assertAccepting();
+    if (rt.info.role === 'hive') this.#assertNoHive(rt.info.workspaceId, rt.info.id);
     rt.state.closed = undefined;
     rt.state.queued = undefined;
     this.#append(rt, { type: 'session.status', data: { status: 'idle', reason: 'reopened' } });
@@ -2778,4 +2846,19 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 
 function nonNegative(n: unknown): number {
   return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/** A hive's helper model and effort as given, trimmed and capped; undefined when nothing is set. */
+function cleanHiveOptions(v: unknown): HiveOptions | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== 'object' || Array.isArray(v)) throw new BizziError('bad_request', 'hive must be an object');
+  const o = v as Record<string, unknown>;
+  const out: HiveOptions = {};
+  for (const k of ['helperModel', 'helperEffort'] as const) {
+    const val = o[k];
+    if (val === undefined || val === null) continue;
+    if (typeof val !== 'string' || val.length > 200) throw new BizziError('bad_request', `hive.${k} must be a string`);
+    if (val.trim()) out[k] = val.trim();
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }

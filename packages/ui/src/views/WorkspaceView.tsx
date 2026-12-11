@@ -12,12 +12,13 @@ import { contextMenuHandler, menuButtonHandler } from '../app/contextMenu.ts';
 import { reopenSessionFlow } from '../app/sessionActions.ts';
 import { requestFind } from '../app/find.ts';
 import { useNewSessionRequest } from '../app/workspaceIntents.ts';
+import { findHive } from '../lib/hive.ts';
 import { agentModes, defaultAgent, resolveMode } from '../lib/newSession.ts';
 import { Icon } from '../components/icons.tsx';
 import { ModelPicker, effortsFor, useAgentModels } from '../components/ModelPicker.tsx';
 import { MachineChip, WorkspaceTile, stripeStyle } from '../components/labels.tsx';
 import { Page, PageHeader } from '../components/layout.tsx';
-import { Badge, Button, Card, Disclosure, Empty, ErrorText, Field, IconButton, Input, Select, Spinner, StatusBadge, cx } from '../components/ui.tsx';
+import { Badge, Button, Card, Disclosure, Empty, ErrorText, Field, IconButton, Input, Segmented, Select, Spinner, StatusBadge, cx } from '../components/ui.tsx';
 import { WidgetRow } from '../components/Widget.tsx';
 import { formatRelative } from '../lib/format.ts';
 import { filterSessionBlocks, matchScore, queryTokens, sessionHaystack, snippetParts, textSearchQuery } from '../lib/quickSwitch.ts';
@@ -474,8 +475,14 @@ function NewSessionForm(props: { workspaceId: string; onCancel: () => void }): R
     const p = profiles.find((x) => x.id === id);
     if (!p) return;
     setProfileId(p.id);
-    setFields(fieldsOf(p));
     setTouched(true);
+    // A hive keeps its own light model and effort; the profile is what its helpers use.
+    if (hive) {
+      setHelper({ model: p.model ?? '', effort: p.effort ?? '' });
+      setFields((f) => ({ ...f, permissionMode: p.permissionMode ?? '' }));
+      return;
+    }
+    setFields(fieldsOf(p));
   };
   const pickAgent = (a: AgentKind): void => {
     setAgent(a);
@@ -485,9 +492,31 @@ function NewSessionForm(props: { workspaceId: string; onCancel: () => void }): R
     setTouched(false);
   };
 
-  const mode: SessionMode = resolveMode(fields.mode, modes);
+  // The hive (spec §12.6): one per workspace. On, the form's model and effort become the hive's own (its
+  // light defaults) and what the profile had moves to "Helpers use".
+  const existingHive = useBizzi((s) => findHive(s.sessions, props.workspaceId) ?? null);
+  const [hive, setHive] = useState(false);
+  const [helper, setHelper] = useState<{ model: string; effort: string }>({ model: '', effort: '' });
+  const toggleHive = async (on: boolean): Promise<void> => {
+    if (on === hive) return;
+    setHive(on);
+    if (!on) {
+      setFields((f) => ({ ...f, model: helper.model, effort: helper.effort }));
+      return;
+    }
+    setHelper({ model: fields.model, effort: fields.effort });
+    const settings = await store.getOrchestrationSettings({ machineId, workspaceId: props.workspaceId }).catch(() => null);
+    setFields((f) => ({
+      ...f,
+      model: listing?.agent === 'claude' && settings?.hiveModel !== undefined ? settings.hiveModel : f.model,
+      effort: settings?.hiveEffort ?? f.effort,
+    }));
+  };
+
+  const mode: SessionMode = hive ? 'structured' : resolveMode(fields.mode, modes);
   const { models } = useAgentModels(machineId, caps && mode === 'structured' && caps.models === 'dynamic' ? listing?.agent : undefined);
   const efforts = effortsFor(models, fields.model, caps?.effort ?? undefined);
+  const helperEfforts = effortsFor(models, helper.model, caps?.effort ?? undefined);
   const [title, setTitle] = useState('');
 
   const unsupported = listing?.support === 'unsupported';
@@ -499,6 +528,14 @@ function NewSessionForm(props: { workspaceId: string; onCancel: () => void }): R
       if (fields.model.trim()) params.model = fields.model.trim();
       if (fields.permissionMode) params.permissionMode = fields.permissionMode;
       if (fields.effort && efforts.includes(fields.effort)) params.effort = fields.effort;
+      if (hive) {
+        params.role = 'hive';
+        if (!params.title) params.title = 'Hive';
+        const options: NonNullable<typeof params.hive> = {};
+        if (helper.model.trim()) options.helperModel = helper.model.trim();
+        if (helper.effort && helperEfforts.includes(helper.effort)) options.helperEffort = helper.effort;
+        if (options.helperModel || options.helperEffort) params.hive = options;
+      }
     } else {
       params.cols = 100;
       params.rows = 30;
@@ -522,9 +559,34 @@ function NewSessionForm(props: { workspaceId: string; onCancel: () => void }): R
   }
 
   const structured = mode === 'structured';
+  const canHive = modes.includes('structured');
   return (
     <Card className="mb-4 p-4">
       <form onSubmit={(e) => void submit(e)} className="grid gap-3 sm:grid-cols-2">
+        {existingHive ? (
+          <div className="flex items-center gap-2 text-sm text-muted sm:col-span-2">
+            <Icon name="hive" size={14} className="shrink-0" />
+            <span className="min-w-0 flex-1">This workspace has a hive: send it your requests and it hands them to helpers.</span>
+            <Button size="sm" onClick={() => navigate({ name: 'session', sessionId: existingHive.id, tab: 'chat' })}>
+              Open
+            </Button>
+          </div>
+        ) : canHive ? (
+          <Field
+            label="Kind"
+            className="sm:col-span-2"
+            hint={hive ? 'The hive takes every request for this workspace, answers what it can and hands the rest to helpers. One per workspace.' : undefined}
+          >
+            <Segmented
+              value={hive ? 'hive' : 'session'}
+              onChange={(v) => void toggleHive(v === 'hive')}
+              items={[
+                { value: 'session', label: 'Session' },
+                { value: 'hive', label: 'Hive' },
+              ]}
+            />
+          </Field>
+        ) : null}
         <Field label="Agent">
           <Select value={listing?.agent ?? ''} onChange={(e) => pickAgent(e.target.value as AgentKind)}>
             {installed.map((a) => (
@@ -541,31 +603,38 @@ function NewSessionForm(props: { workspaceId: string; onCancel: () => void }): R
             agent={listing.agent}
             profiles={profiles}
             profile={profile}
-            fields={{ ...fields, mode: fields.mode && modes.includes(fields.mode) ? fields.mode : '' }}
+            fields={
+              hive
+                ? { ...fields, mode: fields.mode && modes.includes(fields.mode) ? fields.mode : '', model: helper.model, effort: helper.effort }
+                : { ...fields, mode: fields.mode && modes.includes(fields.mode) ? fields.mode : '' }
+            }
             preferredId={preferredProfile(prefs, listing.agent).id}
             onPick={pickProfile}
             onSaved={(p) => {
               setProfileId(p.id);
-              setFields(fieldsOf(p));
+              if (hive) setHelper({ model: p.model ?? '', effort: p.effort ?? '' });
+              else setFields(fieldsOf(p));
             }}
           />
         ) : (
           <div className="hidden sm:block" />
         )}
-        <Field label="Mode">
-          <div className="flex h-9 gap-1 rounded-md border border-border p-0.5">
-            {modes.map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => edit({ mode: m })}
-                className={`flex-1 rounded px-2 text-sm capitalize ${mode === m ? 'bg-panel-2 font-medium' : 'text-muted'}`}
-              >
-                {m}
-              </button>
-            ))}
-          </div>
-        </Field>
+        {hive ? null : (
+          <Field label="Mode">
+            <div className="flex h-9 gap-1 rounded-md border border-border p-0.5">
+              {modes.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => edit({ mode: m })}
+                  className={`flex-1 rounded px-2 text-sm capitalize ${mode === m ? 'bg-panel-2 font-medium' : 'text-muted'}`}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+          </Field>
+        )}
         {structured && caps && listing ? (
           <>
             {caps.models === 'dynamic' || caps.models.length > 0 ? (
@@ -595,7 +664,7 @@ function NewSessionForm(props: { workspaceId: string; onCancel: () => void }): R
               </Field>
             ) : null}
             {efforts.length ? (
-              <Field label="Effort">
+              <Field label={hive ? 'Hive effort' : 'Effort'}>
                 <Select value={efforts.includes(fields.effort) ? fields.effort : ''} onChange={(e) => edit({ effort: e.target.value })}>
                   <option value="">Agent default</option>
                   {efforts.map((m) => (
@@ -606,10 +675,39 @@ function NewSessionForm(props: { workspaceId: string; onCancel: () => void }): R
                 </Select>
               </Field>
             ) : null}
+            {hive ? (
+              <>
+                <div className="text-xs font-medium text-muted sm:col-span-2">Helpers use</div>
+                {caps.models === 'dynamic' || caps.models.length > 0 ? (
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-muted">Helper model</span>
+                    <ModelPicker
+                      machineId={machineId}
+                      agent={listing.agent}
+                      value={helper.model}
+                      onChange={(model) => setHelper((h) => ({ ...h, model }))}
+                      {...(Array.isArray(caps.models) ? { fixed: caps.models } : {})}
+                    />
+                  </div>
+                ) : null}
+                {helperEfforts.length ? (
+                  <Field label="Helper effort">
+                    <Select value={helperEfforts.includes(helper.effort) ? helper.effort : ''} onChange={(e) => setHelper((h) => ({ ...h, effort: e.target.value }))}>
+                      <option value="">Agent default</option>
+                      {helperEfforts.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                ) : null}
+              </>
+            ) : null}
           </>
         ) : null}
         <Field label="Title (optional)" className="sm:col-span-2">
-          <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={structured ? 'What is this session about?' : 'Terminal'} />
+          <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={hive ? 'Hive' : structured ? 'What is this session about?' : 'Terminal'} />
         </Field>
         {unsupported && mode === 'structured' ? (
           <div className="text-xs text-err sm:col-span-2">
@@ -626,7 +724,7 @@ function NewSessionForm(props: { workspaceId: string; onCancel: () => void }): R
             Cancel
           </Button>
           <Button type="submit" variant="primary" busy={create.busy}>
-            Start session
+            {hive ? 'Start hive' : 'Start session'}
           </Button>
         </div>
         <div className="sm:col-span-2">

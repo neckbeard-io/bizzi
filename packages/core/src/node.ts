@@ -108,6 +108,8 @@ export interface NodeOptions {
   machineExtras?: () => boolean;
   /** Grace period for adapters to confirm an interrupt (default 15 s). */
   interruptGraceMs?: number;
+  /** Waking a hive (spec §12.6): batch window and wakes in a row (tests shorten them). */
+  hiveWake?: { batchMs?: number; maxWakes?: number };
   /** Service extensions (provisioning, knowledge, secrets…); started in order, stopped in reverse. */
   extensions?: NodeExtension[];
   /** Workspace picker (fs.browse / fs.complete / fs.suggest) overrides; tests set `home` and `caseInsensitive`. */
@@ -432,7 +434,19 @@ export async function createNode(opts: NodeOptions): Promise<BizziNode> {
     });
     countWork();
     const hub = new HubPort();
-    const orchestration = new Orchestrator({ sessions, workspaces, registry, settings, bus, logger, store, machine, hub });
+    const orchestration = new Orchestrator({
+      sessions,
+      workspaces,
+      registry,
+      settings,
+      bus,
+      logger,
+      store,
+      machine,
+      hub,
+      prefs: () => readPrefs(),
+      ...(opts.hiveWake ? { hiveWake: opts.hiveWake } : {}),
+    });
     const restarts = new Restarts({ sessions, registry, bus, logger });
     for (const ext of opts.extensions ?? []) if (ext.prepareStart) startHooks.push(ext.prepareStart);
     // Runs as the node's OS user, like a terminal session (spec §10); see browse.ts.
@@ -526,6 +540,25 @@ class Node implements BizziNode {
   readonly #builtins: ReadonlySet<string>;
   readonly #started: NodeExtension[] = [];
   #closing?: Promise<void>;
+
+  /**
+   * A hive started without a model or effort gets the workspace's hive defaults (spec §12.6). The model
+   * ids are Claude's, so the model applies to Claude only; the effort wherever the agent has that level.
+   */
+  #hiveDefaults(params: MethodParams<'session.create'>): void {
+    const settings = this.orchestration.settings.effective(params.workspaceId);
+    if (params.model === undefined && params.agent === 'claude' && settings.hiveModel) params.model = settings.hiveModel;
+    if (params.effort === undefined && settings.hiveEffort) {
+      const mode = params.mode ?? 'structured';
+      let levels: readonly string[] = [];
+      try {
+        levels = this.registry.select(params.agent, mode)?.capabilities(mode).effort ?? [];
+      } catch {
+        levels = [];
+      }
+      if (levels.includes(settings.hiveEffort)) params.effort = settings.hiveEffort;
+    }
+  }
 
   constructor(
     version: string,
@@ -851,6 +884,10 @@ class Node implements BizziNode {
         }
         const purpose = oneOf(p, 'purpose', ['login'] as const);
         if (purpose) params.purpose = purpose;
+        const role = oneOf(p, 'role', ['hive'] as const);
+        if (role) params.role = role;
+        if (p.hive !== undefined && p.hive !== null) params.hive = p.hive as MethodParams<'session.create'>['hive'] & object;
+        if (role === 'hive') this.#hiveDefaults(params);
         return { session: await s.create(params) };
       },
       'session.fork': async (p) => ({ session: await s.fork(reqString(p, 'sessionId'), optString(p, 'title') || undefined) }),
@@ -889,7 +926,14 @@ class Node implements BizziNode {
         return {};
       },
       'session.stop': async (p) => {
-        await s.stop(reqString(p, 'sessionId'));
+        const id = reqString(p, 'sessionId');
+        // Closing a hive with "let them finish" (spec §12.6): its child helpers carry on, here and elsewhere.
+        if (oneOf(p, 'helpers', ['stop', 'detach'] as const) === 'detach') {
+          s.get(id);
+          s.detachHelpers(id);
+          this.orchestration.detachRemote(id);
+        }
+        await s.stop(id);
         return {};
       },
       'session.reopen': (p) => ({ session: s.reopen(reqString(p, 'sessionId')) }),

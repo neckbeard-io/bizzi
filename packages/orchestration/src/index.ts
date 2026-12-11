@@ -8,10 +8,10 @@ import type { BizziNode, NodeExtension } from '@bizzi/core';
 import { GLOBAL_CHANNEL, type InjectionPart, type Logger, type McpServerSpec } from '@bizzi/protocol';
 import { agentsToolsPart, approxTokens } from './measure.ts';
 import { AgentsServer } from './server.ts';
-import { MCP_SERVER_NAME, SERVER_INSTRUCTIONS, TOOLS_NOTE } from './tools.ts';
+import { HIVE_NOTE, MCP_SERVER_NAME, SERVER_INSTRUCTIONS, TOOLS_NOTE } from './tools.ts';
 
 export { AgentsServer, HISTORY_PATH, MCP_PATH } from './server.ts';
-export { MCP_SERVER_NAME, PROGRESS_EVERY_MS, SERVER_INSTRUCTIONS, SILENT_WAIT_MAX_MS, TOOLS_NOTE, createAgentsMcpServer, type AgentsMcpOptions } from './tools.ts';
+export { HIVE_NOTE, MCP_SERVER_NAME, PROGRESS_EVERY_MS, SERVER_INSTRUCTIONS, SILENT_WAIT_MAX_MS, TOOLS_NOTE, createAgentsMcpServer, type AgentsMcpOptions } from './tools.ts';
 
 export interface OrchestrationExtensionOptions {
   /** Loopback address for the MCP listener (default 127.0.0.1). */
@@ -83,10 +83,18 @@ export function createOrchestrationExtension(opts: OrchestrationExtensionOptions
       });
       if (tools) report.push(tools);
       // Claude shows the server's own instructions, which say the same; other agents get the note.
-      if (session.agent === 'claude') return { mcpServers: { [MCP_SERVER_NAME]: spec }, report };
-      const note = `## bizzi-agents tools\n${TOOLS_NOTE}`;
-      report.unshift({ kind: 'prompt', label: 'Note about the bizzi-agents tools', tokens: approxTokens(note) });
-      return { mcpServers: { [MCP_SERVER_NAME]: spec }, systemPromptAppend: note, report };
+      const notes: string[] = [];
+      if (session.agent !== 'claude') {
+        const note = `## bizzi-agents tools\n${TOOLS_NOTE}`;
+        report.unshift({ kind: 'prompt', label: 'Note about the bizzi-agents tools', tokens: approxTokens(note) });
+        notes.push(note);
+      }
+      // The workspace's hive (spec §12.6): what it's for, from its first turn.
+      if (session.role === 'hive') {
+        report.unshift({ kind: 'prompt', label: 'Hive instruction', tokens: approxTokens(HIVE_NOTE) });
+        notes.push(HIVE_NOTE);
+      }
+      return { mcpServers: { [MCP_SERVER_NAME]: spec }, ...(notes.length ? { systemPromptAppend: notes.join('\n\n') } : {}), report };
     },
   };
 }

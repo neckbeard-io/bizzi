@@ -41,10 +41,12 @@ import {
   type WorkspaceInfo,
   titleFromText,
 } from '@bizzi/protocol';
+import { preferredProfile, type UserPrefs } from '@bizzi/protocol';
 import type { AdapterRegistry } from './agents.ts';
 import { parseBudget, type Spent } from './budget.ts';
 import type { EventBus } from './bus.ts';
 import { normalizeRemoteUrl, originUrl } from './git.ts';
+import { HiveWaker } from './hive.ts';
 import type { HubPort } from './hub-port.ts';
 import type { Sessions } from './sessions.ts';
 import type { Store } from './store.ts';
@@ -56,7 +58,20 @@ import type { Workspaces } from './workspaces.ts';
 const MACHINE_KEY = 'orchestration.settings';
 const workspaceKey = (id: string) => `orchestration.settings.workspace.${id}`;
 
-const SETTING_KEYS = ['maxDepth', 'maxHelpersPerParent', 'maxHelpersPerMachine', 'onLimit', 'parentAnswersApprovals', 'treeBudgetUsd'] as const;
+const SETTING_KEYS = [
+  'maxDepth',
+  'maxHelpersPerParent',
+  'maxHelpersPerMachine',
+  'onLimit',
+  'parentAnswersApprovals',
+  'treeBudgetUsd',
+  'hiveModel',
+  'hiveEffort',
+  'hiveHelperModel',
+  'hiveHelperEffort',
+  'hiveMaxHelpers',
+  'hiveOnLimit',
+] as const;
 
 type Overrides = Partial<OrchestrationSettings>;
 
@@ -147,6 +162,21 @@ function parseOverrides(v: unknown): Overrides {
       case 'treeBudgetUsd':
         if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) throw new BizziError('bad_request', 'treeBudgetUsd must be a non-negative number');
         out.treeBudgetUsd = val;
+        break;
+      case 'hiveModel':
+      case 'hiveEffort':
+      case 'hiveHelperModel':
+      case 'hiveHelperEffort':
+        if (typeof val !== 'string' || val.length > 200) throw new BizziError('bad_request', `${k} must be a string`);
+        // An empty string means "the agent's own default", which differs from clearing (back to bizzi's default).
+        out[k] = val.trim();
+        break;
+      case 'hiveMaxHelpers':
+        out.hiveMaxHelpers = int(k, val, 0, 256);
+        break;
+      case 'hiveOnLimit':
+        if (val !== 'queue' && val !== 'fail') throw new BizziError('bad_request', "hiveOnLimit must be 'queue' or 'fail'");
+        out.hiveOnLimit = val;
         break;
     }
   }
@@ -392,6 +422,10 @@ export interface OrchestratorDeps {
   machine?: MachineInfo;
   /** Node → hub requests for cross-machine helpers (spec §12.4). */
   hub?: HubPort;
+  /** The user's prefs (agent profiles), for a hive's helper defaults (spec §12.6). */
+  prefs?: () => UserPrefs;
+  /** HiveWaker batch window and wakes in a row (tests shorten them). */
+  hiveWake?: { batchMs?: number; maxWakes?: number };
 }
 
 /**
@@ -410,11 +444,14 @@ export class Orchestrator {
   readonly #reported = new Map<string, Set<string>>();
   readonly #offHub: () => void;
   readonly #remote = new Map<string, RemoteHelper>();
+  /** Wakes a hive when its helpers finish (spec §12.6). */
+  readonly hive: HiveWaker;
 
   constructor(deps: OrchestratorDeps) {
     this.#d = deps;
     this.settings = deps.settings;
     this.#log = deps.logger.child({ component: 'orchestration' });
+    this.hive = new HiveWaker({ sessions: deps.sessions, bus: deps.bus, logger: deps.logger, ...deps.hiveWake });
     this.#loadRemote();
     this.#off = deps.bus.on(GLOBAL_CHANNEL, (ev) => {
       if (this.#queue.length > 0 && (ev.type === 'session.updated' || ev.type === 'session.removed')) setImmediate(() => this.#pump());
@@ -433,6 +470,7 @@ export class Orchestrator {
   close(): void {
     this.#off();
     this.#offHub();
+    this.hive.close();
     this.#queue.length = 0;
     this.#reported.clear();
   }
@@ -472,17 +510,18 @@ export class Orchestrator {
     return this.#assertLocal(parentId, helperId, undefined);
   }
 
-  async startHelper(parentId: string, req: StartHelperRequest): Promise<StartHelperResult> {
+  async startHelper(parentId: string, request: StartHelperRequest): Promise<StartHelperResult> {
     const sessions = this.#d.sessions;
     const parent = sessions.get(parentId).session;
     if (TERMINAL.includes(parent.status)) throw new BizziError('conflict', 'the calling session has ended');
-    if (typeof req.prompt !== 'string' || !req.prompt.trim()) throw new BizziError('bad_request', 'prompt is required');
+    if (typeof request.prompt !== 'string' || !request.prompt.trim()) throw new BizziError('bad_request', 'prompt is required');
+    const req = parent.role === 'hive' ? this.#hiveDefaults(parent, request) : request;
     if (req.machine !== undefined && req.machine !== null && req.machine !== '') {
       if (typeof req.machine !== 'string') throw new BizziError('bad_request', 'machine must be a machine id or name');
       const target = await this.#resolveMachine(req.machine);
       if (target) return this.#startRemote(parent, req, target);
     }
-    const settings = this.settings.effective(parent.workspaceId);
+    const settings = this.#settingsFor(parent);
     const depth = (parent.depth ?? 0) + 1;
     if (depth > settings.maxDepth) {
       throw new BizziError('conflict', `helper depth limit reached (max ${settings.maxDepth}); finish this work yourself`, {
@@ -548,7 +587,9 @@ export class Orchestrator {
     const remote = this.#remoteFor(parentId, helperId);
     if (remote) return this.#remoteWait(remote, until, ms, signal);
     this.assertHelper(parentId, helperId);
-    return this.#waitFor(helperId, until, ms, signal, parentId);
+    const r = await this.#waitFor(helperId, until, ms, signal, parentId);
+    this.hive.seen(helperId);
+    return r;
   }
 
   /** Structured summary of what the helper did since `since` (usage.md §2): never the raw transcript by default. */
@@ -560,7 +601,9 @@ export class Orchestrator {
       return r;
     }
     const info = this.assertHelper(parentId, helperId);
-    return this.#readFor(info, opts, parentId);
+    const r = await this.#readFor(info, opts, parentId);
+    this.hive.seen(helperId);
+    return r;
   }
 
   /** Machines a helper could run on: this one, plus every machine the hub knows when linked. */
@@ -748,7 +791,7 @@ export class Orchestrator {
   async #startRemote(parent: SessionInfo, req: StartHelperRequest, machine: MachineInfo): Promise<StartHelperResult> {
     const sessions = this.#d.sessions;
     const hub = this.#d.hub!;
-    const settings = this.settings.effective(parent.workspaceId);
+    const settings = this.#settingsFor(parent);
     const depth = (parent.depth ?? 0) + 1;
     if (depth > settings.maxDepth) {
       throw new BizziError('conflict', `helper depth limit reached (max ${settings.maxDepth}); finish this work yourself`, {
@@ -875,6 +918,47 @@ export class Orchestrator {
     let remote = 0;
     for (const r of this.#remote.values()) if (r.parentId === parentId && !TERMINAL.includes(r.info.status)) remote++;
     return local + remote;
+  }
+
+  /**
+   * The guardrails for `parent`'s helpers: its workspace's settings, with a hive's own helper limit and
+   * onLimit in place of the per-parent ones (spec §12.6).
+   */
+  #settingsFor(parent: SessionInfo): OrchestrationSettings {
+    const settings = this.settings.effective(parent.workspaceId);
+    if (parent.role !== 'hive') return settings;
+    return { ...settings, maxHelpersPerParent: settings.hiveMaxHelpers, onLimit: settings.hiveOnLimit };
+  }
+
+  /**
+   * A hive's helper gets the model and effort chosen for its helpers when its `session_start` names none,
+   * never the hive's own low effort (spec §12.6). Model ids and effort levels are an agent's own, so the
+   * hive's choice applies to helpers of its own agent; other agents get the user's preferred profile.
+   */
+  #hiveDefaults(parent: SessionInfo, req: StartHelperRequest): StartHelperRequest {
+    if (req.model && req.effort) return req;
+    const settings = this.settings.effective(parent.workspaceId);
+    const agent = req.agent;
+    const profile = this.#d.prefs ? preferredProfile(this.#d.prefs(), agent) : undefined;
+    const same = agent === parent.agent;
+    const model = (same ? (parent.hive?.helperModel ?? settings.hiveHelperModel) : undefined) || profile?.model;
+    const effort = (same ? (parent.hive?.helperEffort ?? settings.hiveHelperEffort) : undefined) || profile?.effort;
+    const out = { ...req };
+    if (!out.model && model) out.model = model;
+    if (!out.effort && effort) out.effort = effort;
+    return out;
+  }
+
+  /** Closing a hive with "let them finish" (spec §12.6): its child helpers on other machines outlive it. */
+  detachRemote(parentId: string): void {
+    let changed = false;
+    for (const r of this.#remote.values()) {
+      if (r.parentId !== parentId || r.scope !== 'child' || TERMINAL.includes(r.info.status)) continue;
+      r.scope = 'detached';
+      r.info = { ...r.info, scope: 'detached' };
+      changed = true;
+    }
+    if (changed) this.#saveRemote();
   }
 
   /** A parent ended (or was deleted): stop its child helpers on other machines, now or on the next link. */
@@ -1331,8 +1415,9 @@ export class Orchestrator {
           this.#queue.splice(i, 1);
           continue;
         }
-        const parentWs = this.#d.sessions.has(q.parentId) ? this.#d.sessions.get(q.parentId).session.workspaceId : s.workspaceId;
-        if (this.#limitReached(q.parentId, this.settings.effective(parentWs))) {
+        const parentInfo = this.#d.sessions.has(q.parentId) ? this.#d.sessions.get(q.parentId).session : undefined;
+        const limits = parentInfo ? this.#settingsFor(parentInfo) : this.settings.effective(s.workspaceId);
+        if (this.#limitReached(q.parentId, limits)) {
           i++;
           continue;
         }

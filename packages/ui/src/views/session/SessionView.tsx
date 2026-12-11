@@ -180,6 +180,12 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
         style={stripeStyle(machine?.color)}
         subtitle={
           <span className="inline-flex max-w-full min-w-0 items-center gap-1">
+            {session.role === 'hive' ? (
+              <span className="inline-flex shrink-0 items-center gap-1 text-accent-text" title="This workspace's hive: send it your requests and it hands them to helpers">
+                <Icon name="hive" size={12} />
+                Hive ·
+              </span>
+            ) : null}
             <span className="shrink-0 capitalize">{session.agent}</span>
             {session.model ? <span className="shrink-0">· {session.model}</span> : null}
             {showMachine && machine ? (

@@ -58,6 +58,8 @@ import type {
   SessionBrief,
   SessionBudget,
   SessionPurpose,
+  SessionRole,
+  HiveOptions,
   SessionInfo,
   SessionMode,
   ThemeFile,
@@ -231,6 +233,13 @@ export interface Methods {
       /** Stored on the session (`SessionInfo.purpose`). */
       purpose?: SessionPurpose;
       /**
+       * 'hive': start the workspace's hive (spec §12.6). `conflict` with `data.hiveId` when the workspace
+       * already has one that isn't ended; `bad_request` for a terminal session or a helper.
+       */
+      role?: SessionRole;
+      /** Hives only: what its helpers get when its `session_start` names no model or effort. */
+      hive?: HiveOptions;
+      /**
        * The first message the caller sends right after creating the session. `session.create` doesn't
        * send it; bizzi uses it to pick what it injects when the agent starts (the memory digest).
        */
@@ -271,7 +280,11 @@ export interface Methods {
   'session.dismissAsks': { params: { sessionId: string }; result: Empty };
   /** Restart the agent process on the installed version at the next safe point and resume (updates.md §5). */
   'session.restart': { params: { sessionId: string }; result: Empty };
-  'session.stop': { params: { sessionId: string }; result: Empty };
+  /**
+   * End the session. Its `child` helpers stop with it, unless `helpers: 'detach'`: then its live `child`
+   * helpers become `detached` first and carry on (spec §12.6, closing a hive).
+   */
+  'session.stop': { params: { sessionId: string; helpers?: 'stop' | 'detach' }; result: Empty };
   /**
    * Reopen an ended session: it is `idle` again, keeps its history, and the next message starts the
    * agent, resuming the conversation when the agent can. Helpers stopped with it stay ended. A no-op

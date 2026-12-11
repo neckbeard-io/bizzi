@@ -28,9 +28,35 @@ test('hotkeys: ⌘ on macOS, Ctrl elsewhere, exactly that modifier', () => {
   assert.equal(matchHotkey(key('е', { code: 'KeyT', ctrlKey: true }), { mac: false, prefs: on }), 'newSession');
 });
 
+test('hotkeys: ⌘J opens the hive, ⇧⌘T reopens the last closed session; ⇧ is part of the match', () => {
+  assert.equal(matchHotkey(key('j', { metaKey: true }), { mac: true, prefs: on }), 'openHive');
+  assert.equal(matchHotkey(key('j', { ctrlKey: true }), { mac: false, prefs: on }), 'openHive');
+  assert.equal(matchHotkey(key('j', { ctrlKey: true }), { mac: false, prefs: on, inTerminal: true }), null, 'Ctrl+J is a newline in the shell');
+  assert.equal(matchHotkey(key('T', { metaKey: true, shiftKey: true }), { mac: true, prefs: on }), 'reopenSession');
+  assert.equal(matchHotkey(key('T', { ctrlKey: true, shiftKey: true }), { mac: false, prefs: on }), 'reopenSession');
+  assert.equal(matchHotkey(key('t', { metaKey: true }), { mac: true, prefs: on }), 'newSession', '⌘T is still a new session');
+  assert.equal(matchHotkey(key('J', { metaKey: true, shiftKey: true }), { mac: true, prefs: on }), null);
+  const reopen = HOTKEYS.find((h) => h.id === 'reopenSession')!;
+  assert.equal(hotkeyLabel(reopen, true), '⇧⌘T');
+  assert.equal(hotkeyLabel(reopen, false), 'Ctrl+Shift+T');
+  assert.equal(MENU_COMMANDS['open-hive'], 'openHive');
+  assert.equal(MENU_COMMANDS['reopen-session'], 'reopenSession');
+});
+
 test('hotkeys: switched off per device; Ctrl+letter in a terminal stays with the shell (not ⌘)', () => {
   const prefs = readHotkeyPrefs({ newSession: false, junk: 1 });
-  assert.deepEqual(prefs, { newWorkspace: true, newSession: false, closeSession: true, groupByState: true, findInSession: true, quickSwitch: true, closePane: true, focusPane: true });
+  assert.deepEqual(prefs, {
+    newWorkspace: true,
+    newSession: false,
+    openHive: true,
+    closeSession: true,
+    reopenSession: true,
+    groupByState: true,
+    findInSession: true,
+    quickSwitch: true,
+    closePane: true,
+    focusPane: true,
+  });
   assert.equal(matchHotkey(key('t', { metaKey: true }), { mac: true, prefs }), null);
   assert.equal(matchHotkey(key('t', { ctrlKey: true }), { mac: false, prefs: on, inTerminal: true }), null);
   assert.equal(matchHotkey(key('w', { ctrlKey: true }), { mac: false, prefs: on, inTerminal: true }), null, 'Ctrl+W deletes a word in the shell');

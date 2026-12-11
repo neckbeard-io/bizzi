@@ -302,6 +302,18 @@ export interface ImportedHistoryItem {
 /** What a session is for when it isn't a conversation you started: 'login' = an `agent.login` flow. */
 export type SessionPurpose = 'login';
 
+/**
+ * A session's role (spec §12.6). 'hive': the workspace's dispatcher, one per workspace, that hands your
+ * requests to helpers. Set only at `session.create`; a session is a hive from its first turn or never.
+ */
+export type SessionRole = 'hive';
+
+/** What a hive gives its helpers when its `session_start` names no model or effort (spec §12.6). */
+export interface HiveOptions {
+  helperModel?: string;
+  helperEffort?: string;
+}
+
 export interface SessionInfo {
   id: string;
   machineId: string;
@@ -336,6 +348,10 @@ export interface SessionInfo {
   group?: string;
   /** Set for sessions bizzi runs for its own flows (`agent.login`): lists leave them out; their own page shows them. */
   purpose?: SessionPurpose;
+  /** 'hive': this workspace's dispatcher session (spec §12.6). */
+  role?: SessionRole;
+  /** Hives only: the helper model and effort chosen when it was started. */
+  hive?: HiveOptions;
   /** Highest seq viewed on any device (spec §4); "done, not yet seen" = idle with doneSeq > seenThrough. */
   seenThrough?: number;
   /**
@@ -438,6 +454,17 @@ export interface OrchestrationSettings {
   parentAnswersApprovals: boolean;
   /** Optional metered-spend cap for a whole session tree. */
   treeBudgetUsd?: number;
+  // ---- the hive (spec §12.6)
+  /** The hive's own model and effort, prefilled when one is started. Model ids are an agent's own (Claude here). */
+  hiveModel?: string;
+  hiveEffort?: string;
+  /** Override the preferred profile for every helper of a hive. */
+  hiveHelperModel?: string;
+  hiveHelperEffort?: string;
+  /** Live helpers a hive may have; counted instead of `maxHelpersPerParent`. */
+  hiveMaxHelpers: number;
+  /** What a hive's `session_start` does beyond its limits. */
+  hiveOnLimit: 'queue' | 'fail';
 }
 
 export const DEFAULT_ORCHESTRATION_SETTINGS: OrchestrationSettings = {
@@ -446,6 +473,10 @@ export const DEFAULT_ORCHESTRATION_SETTINGS: OrchestrationSettings = {
   maxHelpersPerMachine: 8,
   onLimit: 'fail',
   parentAnswersApprovals: false,
+  hiveModel: 'opus',
+  hiveEffort: 'low',
+  hiveMaxHelpers: 8,
+  hiveOnLimit: 'queue',
 };
 
 export type InputBlock =

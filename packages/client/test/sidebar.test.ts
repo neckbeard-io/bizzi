@@ -477,3 +477,26 @@ test('now feed: working, then failed, unseen and last-day sessions, newest first
   assert.deepEqual(feed.working.map((l) => l.line.sessionId), ['run']);
   assert.deepEqual(feed.recent.map((l) => l.line.sessionId), ['idle-new', 'done-old', 'failed-old']);
 });
+
+test('the hive comes first in its workspace, sidebar and page, with its helpers under it', () => {
+  const s = state([
+    sess('new', { updatedAt: T(30) }),
+    sess('hive', { role: 'hive', updatedAt: T(1) }),
+    sess('h1', { spawnedBy: 'hive', scope: 'child', depth: 1, status: 'running', updatedAt: T(20) }),
+    sess('old', { updatedAt: T(10) }),
+  ]);
+  const lines = selectWorkspaceBreakdown(s, 'w1');
+  assert.deepEqual(
+    lines.map((l) => [l.sessionId, l.depth, l.hive ?? false]),
+    [
+      ['hive', 0, true],
+      ['h1', 1, false],
+      ['new', 0, false],
+      ['old', 0, false],
+    ],
+  );
+  assert.deepEqual(
+    selectNestedSessions(s, 'w1').map((r) => r.session.id),
+    ['hive', 'h1', 'new', 'old'],
+  );
+});
