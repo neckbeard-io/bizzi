@@ -188,7 +188,7 @@ test('desktop, through a real rollout: download, stage, drain, restart onto the 
   let core = await startCore({ dir: dir.path, env, cred, build: { version: OLD, platform: PLATFORM, shellApi: 1 }, installer: new DesktopInstaller(dir.path), uiLayer: true });
   t.after(() => core.stop());
   await core.link!.waitConnected(5000);
-  await waitFor(() => env.hub.relay.machineView(machineId)?.update?.track === 'dev-fast', 3000, 'track');
+  await waitFor(() => env.hub.relay.machineView(machineId)?.update?.mode === 'now', 3000, 'mode');
   const { rollout } = await env.owner.call<{ rollout: RolloutInfo }>('updates.rollout', { version: v, canary: machineId });
 
   await waitFor(() => core.restarts.length === 1, 5000, 'restart');
@@ -236,7 +236,7 @@ test('a new core that never links goes back, and the hub hears rolled-back from 
   let core = await startCore({ dir: dir.path, env, cred, build: { version: OLD, platform: PLATFORM, shellApi: 1 }, installer: new DesktopInstaller(dir.path) });
   t.after(() => core.stop());
   await core.link!.waitConnected(5000);
-  await waitFor(() => env.hub.relay.machineView(machineId)?.update?.track === 'dev-fast', 3000, 'track');
+  await waitFor(() => env.hub.relay.machineView(machineId)?.update?.mode === 'now', 3000, 'mode');
   const { rollout } = await env.owner.call<{ rollout: RolloutInfo }>('updates.rollout', { version: v, canary: machineId });
   await waitFor(() => core.restarts.length === 1, 5000, 'restart');
   const coreId = JSON.parse(readFileSync(join(dir.path, 'core', 'candidate.json'), 'utf8')).core as string;

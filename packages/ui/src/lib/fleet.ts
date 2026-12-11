@@ -1,24 +1,31 @@
 // The Fleet page's logic (docs/fleet-updates.md §8.1): what each machine runs, and whether it is behind its
 // update track's target. Pure, so it is testable without React.
 
-import { DEFAULT_UPDATE_PREFS } from '@bizzi/protocol';
-import type { MachineInfo, MachineUpdatePrefs, UpdateMode, UpdateTrack } from '@bizzi/protocol';
+import { DEFAULT_UPDATE_PREFS, effectiveTrack, normalizeUpdatePrefs } from '@bizzi/protocol';
+import type { MachineInfo, MachineUpdatePrefs, RolloutInfo, UpdateMode, UpdateTrack } from '@bizzi/protocol';
 
-export const TRACK_LABEL: Record<UpdateTrack, string> = { stable: 'Stable', dev: 'Dev', 'dev-fast': 'Dev, fast' };
+export const TRACK_LABEL: Record<UpdateTrack, string> = { stable: 'Stable', dev: 'Dev', 'dev-fast': 'Fast builds' };
 export const TRACK_HINT: Record<UpdateTrack, string> = {
   stable: 'Stable releases.',
   dev: 'Every dev release, about 10 minutes after a change is merged.',
   'dev-fast': 'Every merged change within seconds; the app itself follows with the dev release.',
 };
-export const MODE_LABEL: Record<UpdateMode, string> = { now: 'Right away', ask: 'Ask first', pinned: 'Pinned' };
+export const MODE_LABEL: Record<UpdateMode, string> = { ask: 'Ask first', now: 'Fast', pinned: 'Pinned' };
 export const MODE_HINT: Record<UpdateMode, string> = {
-  now: 'Updates at the next safe point (no restart mid-turn).',
-  ask: 'Waits until you say go.',
+  ask: 'An update pill shows when one is ready; bizzi restarts when you click Update now.',
+  now: 'Restarts onto each update as soon as no turn is running, without asking. On Dev that includes every merged change within seconds.',
   pinned: 'Stays on the version it runs.',
 };
 
+/** A machine's prefs as it means them: a `dev-fast` track from an older client reads as dev + Fast. */
 export function updatePrefs(m: Pick<MachineInfo, 'update'>): MachineUpdatePrefs {
-  return m.update ?? DEFAULT_UPDATE_PREFS;
+  return normalizeUpdatePrefs(m.update ?? DEFAULT_UPDATE_PREFS);
+}
+
+/** The track whose target a machine follows: dev + Fast follows the fast builds. */
+export function followedTrack(m: Pick<MachineInfo, 'update'>, targets: Partial<Record<UpdateTrack, string>>): UpdateTrack {
+  const t = effectiveTrack(m.update);
+  return t === 'dev-fast' && !targets['dev-fast'] ? 'dev' : t;
 }
 
 /** The kind of install: desktop, host, container, or hub. */
@@ -96,11 +103,12 @@ export function trackTargets(machines: readonly MachineInfo[], hubTargets: Recor
   for (const m of machines) {
     if (!m.build) continue;
     const v = m.build.version;
-    const track = updatePrefs(m).track;
-    // A machine's version counts for its own track; a stable release counts for every track.
+    const family = effectiveTrack(m.update) === 'stable' ? 'stable' : 'dev';
+    // A machine's version counts for its own track (dev and its fast builds are one family); a stable release
+    // counts for every track.
     for (const t of ['stable', 'dev', 'dev-fast'] as const) {
       if (!versionFitsTrack(v, t)) continue;
-      if (t !== track && parse(v).pre.length > 0) continue;
+      if (parse(v).pre.length > 0 && (t === 'stable' ? 'stable' : 'dev') !== family) continue;
       const cur = targets[t];
       if (!cur || compareVersions(v, cur) > 0) targets[t] = v;
     }
@@ -120,7 +128,7 @@ export interface FleetStatus {
 }
 
 export function fleetStatus(m: MachineInfo, targets: Partial<Record<UpdateTrack, string>>): FleetStatus {
-  const prefs = updatePrefs(m);
+  const prefs = { ...updatePrefs(m), track: followedTrack(m, targets) };
   const target = targets[prefs.track];
   const version = runningVersion(m);
   if (prefs.mode === 'pinned') {
@@ -140,4 +148,15 @@ export function fleetMachines(machines: Readonly<Record<string, MachineInfo>>, h
   const list = Object.values(machines).sort((a, b) => a.name.localeCompare(b.name));
   if (hubMachine && !machines[hubMachine.id]) list.unshift({ ...hubMachine, online: true });
   return list;
+}
+
+/** Machines waiting for a go-ahead (mode "Ask first"): machine id → the version on offer, from running rollouts. */
+export function waitingUpdates(rollouts: readonly RolloutInfo[]): Map<string, string> {
+  const out = new Map<string, string>();
+  // Newest rollout first, so a machine waiting on two (a superseded one never ends as waiting) gets the latest.
+  for (const r of [...rollouts].sort((a, b) => b.startedAt.localeCompare(a.startedAt))) {
+    if (r.state !== 'running' && r.state !== 'paused') continue;
+    for (const e of r.machines) if (e.stage === 'waiting' && !out.has(e.machineId)) out.set(e.machineId, r.version);
+  }
+  return out;
 }

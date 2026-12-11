@@ -8,9 +8,17 @@
 
 import type { Ed25519PublicJwk } from './hub.ts';
 
-/** Which builds a machine takes (§5). `dev-fast` is only offered once the hub has received a fast build. */
+/**
+ * Which builds a machine takes (§5): `stable` or `dev`, set per machine. `dev-fast` is the hub's rollout track
+ * for fast builds (`npm run fleet:publish`): a machine is on it when it is on `dev` with mode `now` ("Fast",
+ * `effectiveTrack`). Prefs that still say `dev-fast` (older clients) read as dev + now.
+ */
 export type UpdateTrack = 'stable' | 'dev' | 'dev-fast';
-/** When a machine applies its track's target: at the next safe point, after the user says so, or never. */
+/**
+ * When a machine applies an update. `ask` (the default): the clients show an update pill and it waits until
+ * someone says go (`updates.approve`). `now` ("Fast"): at the next safe point, no prompt; on `dev` that
+ * includes every fast build. `pinned`: never.
+ */
 export type UpdateMode = 'now' | 'ask' | 'pinned';
 
 export const UPDATE_TRACKS: readonly UpdateTrack[] = ['stable', 'dev', 'dev-fast'];
@@ -104,7 +112,23 @@ export interface MachineUpdatePrefs {
   pinnedVersion?: string;
 }
 
-export const DEFAULT_UPDATE_PREFS: MachineUpdatePrefs = { track: 'stable', mode: 'now' };
+export const DEFAULT_UPDATE_PREFS: MachineUpdatePrefs = { track: 'stable', mode: 'ask' };
+
+/** The tracks a machine chooses from; `dev-fast` follows from dev + Fast. */
+export const MACHINE_TRACKS: readonly UpdateTrack[] = ['stable', 'dev'];
+
+/** The rollout track a machine is on: `dev-fast` for dev + `now` (and for prefs that still say `dev-fast`). */
+export function effectiveTrack(prefs: MachineUpdatePrefs | undefined): UpdateTrack {
+  const p = prefs ?? DEFAULT_UPDATE_PREFS;
+  if (p.track === 'dev-fast') return 'dev-fast';
+  if (p.track === 'dev' && p.mode === 'now') return 'dev-fast';
+  return p.track;
+}
+
+/** Prefs as a machine stores them: a `dev-fast` track becomes dev + `now`. */
+export function normalizeUpdatePrefs(prefs: MachineUpdatePrefs): MachineUpdatePrefs {
+  return prefs.track === 'dev-fast' ? { ...prefs, track: 'dev', mode: 'now' } : prefs;
+}
 
 export type UpdateStage =
   | 'queued'

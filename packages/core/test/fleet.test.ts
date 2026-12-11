@@ -95,17 +95,18 @@ test('machine.set { update } stores track and mode, keeps them across restarts, 
   await log.waitFor('machine.updated', (e) => e.data.machine.update?.track === 'dev');
   const pinned = await node.call('machine.set', { update: { mode: 'pinned', pinnedVersion: '0.2.0' } });
   assert.deepEqual(pinned.machine.update, { track: 'dev', mode: 'pinned', pinnedVersion: '0.2.0' });
-  // Other edits keep the prefs; dev-fast is allowed on the wire.
+  // Other edits keep the prefs; dev-fast (older clients) is stored as what it means now: dev + Fast.
   assert.equal((await node.call('machine.set', { description: 'Mac mini.' })).machine.update?.mode, 'pinned');
-  assert.equal((await node.call('machine.set', { update: { track: 'dev-fast' } })).machine.update?.track, 'dev-fast');
+  assert.deepEqual((await node.call('machine.set', { update: { track: 'dev-fast' } })).machine.update, { track: 'dev', mode: 'now', pinnedVersion: '0.2.0' });
+  await node.call('machine.set', { update: { mode: 'pinned' } });
   log.stop();
   await node.close();
 
   const again = await makeNode(dir.path);
   try {
-    assert.deepEqual(again.machine.update, { track: 'dev-fast', mode: 'pinned', pinnedVersion: '0.2.0' });
+    assert.deepEqual(again.machine.update, { track: 'dev', mode: 'pinned', pinnedVersion: '0.2.0' });
     const cleared = await again.call('machine.set', { update: { mode: 'now', pinnedVersion: '' } });
-    assert.deepEqual(cleared.machine.update, { track: 'dev-fast', mode: 'now' });
+    assert.deepEqual(cleared.machine.update, { track: 'dev', mode: 'now' });
     for (const bad of [{ track: 'nightly' }, { mode: 'later' }, { pinnedVersion: 'v 1' }, { pinnedVersion: 3 }]) {
       await assert.rejects(again.call('machine.set', { update: bad as never }), rejectsWith('bad_request'), JSON.stringify(bad));
     }
@@ -113,7 +114,7 @@ test('machine.set { update } stores track and mode, keeps them across restarts, 
     // A rejected call changes nothing, not even the fields that were fine.
     await assert.rejects(again.call('machine.set', { tags: ['x'], update: { track: 'nope' as never } }), rejectsWith('bad_request'));
     assert.deepEqual(again.machine.tags, ['gui']);
-    assert.deepEqual(again.machine.update, { track: 'dev-fast', mode: 'now' });
+    assert.deepEqual(again.machine.update, { track: 'dev', mode: 'now' });
   } finally {
     await again.close();
   }
