@@ -224,7 +224,7 @@ their last fast build (GitHub's compare API decides); a CI dev build at or after
 
 **Never backwards on its own.** A rollout skips a machine already on a newer build ("runs a newer build"),
 and a machine that links never catches up to an older target. Newer is SemVer precedence
-(`isNewerBuild`); a fast build is only ordered by its `X.Y.Z`. Only a rollback, or a rollout a person
+(`isNewerBuild`); a fast or local build is only ordered by its `X.Y.Z`. Only a rollback, or a rollout a person
 starts from the Fleet page (`RolloutInfo.downgrade`), moves machines back. A machine that reaches the
 rollout's version some other way (an app update, a new container image) counts as done.
 An older rollout that is still going skips a machine whose track has since moved on to another build

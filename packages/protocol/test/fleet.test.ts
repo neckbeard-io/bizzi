@@ -45,5 +45,7 @@ test('isNewerBuild: SemVer order, and fast builds only by X.Y.Z', () => {
   assert.ok(isNewerBuild('0.2.2-fast.abc1234', '0.2.1-dev.14'));
   assert.ok(!isNewerBuild('0.2.1-fast.abc1234', '0.2.1-dev.14'), 'same X.Y.Z: only the commits know');
   assert.ok(!isNewerBuild('0.2.1-dev.14', '0.2.1-fast.abc1234'));
+  assert.ok(!isNewerBuild('0.2.1-local.202612110244', '0.2.1-dev.18'), 'a local build is no newer than a dev build of its X.Y.Z');
+  assert.ok(isNewerBuild('0.2.2-local.202612110244', '0.2.1-dev.18'));
   assert.ok(!isNewerBuild('local', '0.2.1'));
 });

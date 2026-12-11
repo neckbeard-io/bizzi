@@ -35,6 +35,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - The hub's log now records who asked for each pairing code (device, kind and name, never the code) and, for every newly paired device or machine, whose code it used and where it connected from. So you can trace any machine on your hub back to the device that let it in.
 
 ### Fixed
+- A machine running a build installed from a bizzi checkout gets the hub's next release again, instead of being treated as ahead of it.
 - A message sent to a machine that has just gone to sleep no longer fails with a timeout while it is still on its way: bizzi waits for the machine to answer. If a send does fail but the message reaches the agent anyway, the message box clears and the error goes away, instead of a retry being refused with "a turn is already in progress".
 - A Mac kept awake for a running agent no longer falls asleep while bizzi restarts for an update, which used to leave it unreachable until someone woke it.
 - When bizzi restarts onto a new build (an update or a local install), this computer drops off the hub for about a second instead of about six: the new build is set up while the old one still runs, and the machine stays online until its sessions have stopped.

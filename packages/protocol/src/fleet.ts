@@ -131,6 +131,9 @@ export function normalizeUpdatePrefs(prefs: MachineUpdatePrefs): MachineUpdatePr
 }
 
 /** `X.Y.Z` and its pre-release identifiers, or undefined when `v` isn't a version. */
+/** Pre-release kinds named after a commit or a time, not a release number. */
+const UNORDERED: ReadonlySet<string> = new Set(['fast', 'local']);
+
 function versionParts(v: string): { core: number[]; pre: string[] } | undefined {
   const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v.trim());
   return m ? { core: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ? m[4].split('.') : [] } : undefined;
@@ -138,15 +141,16 @@ function versionParts(v: string): { core: number[]; pre: string[] } | undefined 
 
 /**
  * Whether build `a` is known to be newer than build `b`, by SemVer precedence (`0.2.0 < 0.2.1-dev.3 <
- * 0.2.1-dev.10 < 0.2.1`). A fast build (`X.Y.Z-fast.<commit>`) is only ordered by its `X.Y.Z`: against a
- * build of the same `X.Y.Z` the answer is false, because only the commit graph knows. Unparseable: false.
+ * 0.2.1-dev.10 < 0.2.1`). A fast build (`X.Y.Z-fast.<commit>`) or a local one (`X.Y.Z-local.<stamp>`) is only
+ * ordered by its `X.Y.Z`: against a build of the same `X.Y.Z` the answer is false, because only the commit graph
+ * knows. Unparseable: false.
  */
 export function isNewerBuild(a: string, b: string): boolean {
   const pa = versionParts(a);
   const pb = versionParts(b);
   if (!pa || !pb) return false;
   for (let i = 0; i < 3; i++) if (pa.core[i] !== pb.core[i]) return pa.core[i]! > pb.core[i]!;
-  if (pa.pre[0] === 'fast' || pb.pre[0] === 'fast') return false;
+  if (UNORDERED.has(pa.pre[0] ?? '') || UNORDERED.has(pb.pre[0] ?? '')) return false;
   if (!pa.pre.length || !pb.pre.length) return !pa.pre.length && pb.pre.length > 0;
   for (let i = 0; i < Math.min(pa.pre.length, pb.pre.length); i++) {
     const x = pa.pre[i]!;
