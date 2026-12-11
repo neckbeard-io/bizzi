@@ -40,6 +40,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 
 ### Fixed
 - Answers you've picked or typed for an agent's questions are kept until you send them: navigating to another page, switching sessions, reloading or restarting bizzi no longer clears them.
+- On the Fleet page, a long machine name no longer runs over the version next to it: it ends in "…" and shows in full when you hover. The build's commit now sits on the line below the version, next to where the build came from, instead of being cut off.
 - A machine running a build installed from a bizzi checkout gets the hub's next release again, instead of being treated as ahead of it.
 - A message sent to a machine that has just gone to sleep no longer fails with a timeout while it is still on its way: bizzi waits for the machine to answer. If a send does fail but the message reaches the agent anyway, the message box clears and the error goes away, instead of a retry being refused with "a turn is already in progress".
 - A Mac kept awake for a running agent no longer falls asleep while bizzi restarts for an update, which used to leave it unreachable until someone woke it.
