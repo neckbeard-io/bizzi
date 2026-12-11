@@ -1,8 +1,10 @@
 // npm run fleet:publish: a fast build of the current origin/dev for the fleet (docs/fleet-updates.md §3.2).
 //
-//   npm run fleet:publish [-- --dry-run] [--platforms darwin-arm64,linux-x64|all] [--hub <url>] [--data-dir <dir>]
+//   npm run fleet:publish [-- --dry-run] [--force] [--platforms darwin-arm64,linux-x64|all] [--hub <url>] [--data-dir <dir>]
 //
 // 1. Refuses unless the tree is clean and HEAD is the freshly fetched origin/dev: only merged code goes out.
+//    Skips (exit 0) in a helper session and when nothing the app runs changed since the last build this
+//    machine published (<data dir>/fleet-publish.json), as install:local does; --force publishes anyway.
 // 2. Version `<next X.Y.Z>-fast.<short commit>` (next X.Y.Z: the patch after the last closed CHANGELOG
 //    version, as dev releases count).
 // 3. Authenticates to the hub with this machine's hub credential (<data dir>/hub-credential.json, the
@@ -19,9 +21,9 @@
 
 import { execFileSync } from 'node:child_process';
 import { createPrivateKey, sign } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { credentialPath, hubHttpBase, loadCredential, requestToken, type HubCredential } from '@bizzi/hub';
@@ -38,6 +40,7 @@ import {
   type RolloutInfo,
   type UpdateManifest,
 } from '@bizzi/protocol';
+import { affectsApp } from './release/app-paths.ts';
 import { buildBundle, parsePlatforms, type Bundle, type BundleOptions } from './release/bundle.ts';
 import { bumpPatch, closedVersion } from './release/changelog.ts';
 
@@ -79,6 +82,57 @@ export function checkTree(repo: string, opts: { noFetch?: boolean } = {}): strin
     throw new Error(`fleet:publish only publishes origin/dev; HEAD is ${head.slice(0, 10)}, origin/dev is ${dev.slice(0, 10)}.\nRun \`git checkout --detach origin/dev\` first.`);
   }
   return head;
+}
+
+/** The last build this machine published: `<data dir>/fleet-publish.json`. */
+export interface LastPublished {
+  commit: string;
+  version: string;
+  at: string;
+}
+
+export function lastPublishedPath(dataDir: string): string {
+  return join(dataDir, 'fleet-publish.json');
+}
+
+export function readLastPublished(dataDir: string): LastPublished | undefined {
+  try {
+    const v = JSON.parse(readFileSync(lastPublishedPath(dataDir), 'utf8')) as Partial<LastPublished>;
+    return typeof v.commit === 'string' && typeof v.version === 'string' ? { commit: v.commit, version: v.version, at: String(v.at ?? '') } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeLastPublished(dataDir: string, v: LastPublished): void {
+  mkdirSync(dirname(lastPublishedPath(dataDir)), { recursive: true });
+  writeFileSync(lastPublishedPath(dataDir), JSON.stringify(v, null, 2) + '\n');
+}
+
+/**
+ * Why this publish should be skipped, like install:local's checks: every publish restarts the cores of the
+ * machines on Dev, fast, cutting off their running turns. Skipped in a helper session (the session that
+ * started the fan-out publishes once at a checkpoint) and when nothing the app runs changed since the last
+ * build this machine published. Undefined: go ahead. `--force` skips this check.
+ */
+export function skipReason(o: { repo: string; dataDir: string; commit: string; env?: NodeJS.ProcessEnv }): string | undefined {
+  const parent = (o.env ?? process.env)['BIZZI_PARENT_SESSION_ID'];
+  if (parent) return `this runs in a helper session (started by ${parent}). The session that started the fan-out publishes once its work is merged`;
+  const last = readLastPublished(o.dataDir);
+  if (!last) return undefined;
+  if (last.commit === o.commit) return `${o.commit.slice(0, 7)} is already published (${last.version})`;
+  let changed: string[];
+  try {
+    changed = execFileSync('git', ['diff', '--name-only', last.commit, o.commit], { cwd: o.repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+      .split('\n')
+      .filter(Boolean);
+  } catch {
+    return undefined; // the last commit isn't in this clone: publish
+  }
+  if (changed.every((f) => !affectsApp(f))) {
+    return `nothing the app runs changed since the last publish (${last.version}${changed.length ? `; only ${changed.length} file(s) in docs, tests, CI or scripts` : ''})`;
+  }
+  return undefined;
 }
 
 /** `<next X.Y.Z>-fast.<short commit>`; a short sha that is all digits with a leading 0 gets a `g` (SemVer). */
@@ -153,6 +207,7 @@ export async function publish(o: PublishOptions): Promise<PublishResult> {
     if (!missing.length) log('the hub already had every layer');
     const { rollout } = await hub.request<{ rollout: RolloutInfo }>('updates.rollout', { version, track: FAST_TRACK });
     log(`rollout ${rollout.id} on ${FAST_TRACK}: ${rollout.state}${rollout.canary ? `, canary ${rollout.canary}` : ''}`);
+    writeLastPublished(o.dataDir, { commit, version, at: new Date().toISOString() });
     return { version, bundle, platforms: built, uploaded, build, rollout };
   } finally {
     hub?.close();
@@ -273,6 +328,7 @@ if (import.meta.main) {
       platforms: { type: 'string' },
       hub: { type: 'string' },
       'data-dir': { type: 'string' },
+      force: { type: 'boolean' },
     },
   });
   const repo = fileURLToPath(new URL('..', import.meta.url));
@@ -285,8 +341,13 @@ if (import.meta.main) {
   if (platforms) opts.platforms = platforms;
   if (values.hub) opts.hub = values.hub;
   try {
-    checkTree(repo); // before spending a ui build on a tree that can't be published
+    const commit = checkTree(repo); // before spending a ui build on a tree that can't be published
     opts.noFetch = true;
+    const skip = opts.dryRun || values.force ? undefined : skipReason({ repo, dataDir: opts.dataDir, commit });
+    if (skip) {
+      process.stderr.write(`fleet:publish: skipped: ${skip}. Pass --force to publish anyway.\n`);
+      process.exit(0);
+    }
     // The ui layer is the production build of this very commit.
     execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'build:ui'], { cwd: repo, stdio: ['ignore', 'ignore', 'inherit'], shell: process.platform === 'win32' });
     const r = await publish(opts);
