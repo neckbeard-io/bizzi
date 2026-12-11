@@ -19,6 +19,7 @@ import {
   widgetText,
   widgetTone,
   windowShortLabel,
+  windowTone,
 } from '../src/index.ts';
 import type { BizziState, CompactItem, Timeline } from '../src/index.ts';
 
@@ -129,15 +130,22 @@ test('accounts and widgets per machine: only what the machine uses; null means e
   assert.deepEqual(selectWidgets(s, 'bar', null).map((w) => w.id), ['gpu', 'litellm']);
 });
 
-test('accounts: most constrained first, amber from 80%, red when limited', () => {
+test('accounts: most constrained first, amber from 70%, red from 85% or when limited', () => {
   const claude = account('claude', { windows: [{ id: 'five_hour', label: '5-hour', usedPercent: 62, windowMins: 300 }, { id: 'seven_day', label: '7-day', usedPercent: 31 }] });
   const codex = account('codex', { agent: 'codex', windows: [{ id: 'primary', label: 'primary', usedPercent: 85, windowMins: 300 }] });
   const api = account('api', { billing: 'metered', spend: { usd: 12, capUsd: 100 } });
   const limited = account('lim', { status: 'limited', windows: [{ id: 'five_hour', label: '5h', usedPercent: 40 }] });
   assert.equal(accountConstraint(api), 12);
   assert.equal(accountTone(claude), 'neutral');
-  assert.equal(accountTone(codex), 'warn');
+  assert.equal(accountTone(codex), 'err');
+  assert.equal(accountTone({ ...codex, windows: [{ id: 'primary', label: 'primary', usedPercent: 84 }] }), 'warn');
+  assert.equal(accountTone({ ...api, spend: { usd: 70, capUsd: 100 } }), 'warn');
+  assert.equal(accountTone({ ...api, spend: { usd: 86, capUsd: 100 } }), 'err');
+  assert.equal(accountTone({ ...claude, status: 'warning' }), 'warn');
   assert.equal(accountTone(limited), 'err');
+  assert.equal(windowTone({ id: 'w', label: 'w', usedPercent: 69 }), 'neutral');
+  assert.equal(windowTone({ id: 'w', label: 'w', usedPercent: 70 }), 'warn');
+  assert.equal(windowTone({ id: 'w', label: 'w', usedPercent: 85 }), 'err');
   const s = { accounts: { a: claude, b: codex, c: api, d: limited } } as unknown as BizziState;
   assert.deepEqual(
     selectAccounts(s).map((a) => a.accountId),
@@ -158,8 +166,9 @@ test('widgets: meter text with share, thresholds, explicit tones and staleness',
   const w: WidgetValue = { id: 'litellm', machineId: 'm1', label: 'billed', kind: 'meter', placement: ['bar'], value: 554, max: 2474, format: 'usd', observedAt: '2026-11-10T09:59:00Z' };
   assert.equal(widgetText(w), '$554 / $2,474 (22%)');
   assert.equal(widgetTone(w), 'neutral');
-  assert.equal(widgetTone({ ...w, value: 2400 }), 'err');
-  assert.equal(widgetTone({ ...w, value: 2000 }), 'warn');
+  assert.equal(widgetTone({ ...w, value: 2110 }), 'err'); // 85%
+  assert.equal(widgetTone({ ...w, value: 2000 }), 'warn'); // 81%
+  assert.equal(widgetTone({ ...w, value: 1700 }), 'neutral'); // 69%
   assert.equal(widgetTone({ ...w, tone: 'error' }), 'err');
   assert.equal(widgetText({ ...w, format: 'number', value: 3, max: 8 }), '3 / 8');
   assert.equal(widgetText({ id: 'ci', machineId: 'm1', label: 'CI', kind: 'status', placement: ['workspace'], text: 'passing' }), 'passing');

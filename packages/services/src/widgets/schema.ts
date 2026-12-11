@@ -369,7 +369,7 @@ point \`"$schema": "./${SCHEMA_FILE}"\` at it for editor help.
 | \`every\` | duration | \`"30s"\`, \`"5m"\`, \`"1h"\` (default 60s, minimum 1s) |
 | \`timeout\` | duration | per run (default 10s, max 120s) |
 | \`format\` | \`usd\` \\| \`percent\` \\| \`number\` \\| \`tokens\` | how the value is shown |
-| \`thresholds\` | \`{ "warn": 0.8, "error": 0.95 }\` | tone from value/max (or value without max) |
+| \`thresholds\` | \`{ "warn": 0.7, "error": 0.85 }\` | tone from value/max (or value without max) |
 | \`tooltip\`, \`link\` | strings | link must be http(s) |
 | \`billing\` | \`{ "account": "claude-via-litellm" }\` | also report value/max as this login's spend (usage panel) |
 | \`source\` | required | see below |
@@ -392,7 +392,7 @@ point \`"$schema": "./${SCHEMA_FILE}"\` at it for editor help.
     "max": "$.info.max_budget",
     "resetsAt": "$.info.budget_reset_at"
   },
-  "thresholds": { "warn": 0.8, "error": 0.95 },
+  "thresholds": { "warn": 0.7, "error": 0.85 },
   "billing": { "account": "claude-via-litellm" }
 }
 \`\`\`

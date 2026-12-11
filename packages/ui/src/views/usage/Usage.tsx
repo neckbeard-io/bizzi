@@ -58,13 +58,15 @@ export function UsageBar(props: { route: Route }): ReactNode {
       >
         {named ? <span className="max-w-48 shrink-0 truncate text-xs text-muted">{machine.name}</span> : null}
         {anyUsage && accounts.length === 0 && widgets.length === 0 ? <span className="text-sm text-muted">No usage reported here</span> : null}
-        {shown.map((a, i) => (
-          <Fragment key={`${a.agent}:${a.accountId}`}>
+        {[
+          ...shown.map((a) => ({ key: `login:${a.agent}:${a.accountId}`, node: <AccountMeter account={a} now={now} /> })),
+          ...(roomy ? widgets.map((w) => ({ key: `widget:${w.machineId}:${w.id}`, node: <WidgetChip widget={w} now={now} bar /> })) : []),
+        ].map((item, i) => (
+          <Fragment key={item.key}>
             {i > 0 ? <span aria-hidden className="h-7 w-px shrink-0 bg-fg/25" /> : null}
-            <AccountMeter account={a} now={now} />
+            {item.node}
           </Fragment>
         ))}
-        {roomy ? widgets.map((w) => <WidgetChip key={`${w.machineId}:${w.id}`} widget={w} now={now} />) : null}
         {more > 0 ? <span className="text-sm text-muted">+{more}</span> : null}
         <span className="flex-1" />
         <Icon name="gauge" size={16} className="shrink-0 text-muted" />
