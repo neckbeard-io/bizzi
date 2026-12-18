@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   breakdownEqual,
@@ -34,7 +34,7 @@ import { HOTKEYS, hotkeyLabel } from '../../lib/hotkeys.ts';
 import { LABEL_COLOR_NAME, labelVar, machineTagsLabel } from '../../lib/labels.ts';
 import { routeHref } from '../../lib/router.ts';
 import { AGENT_LABEL, MARK_LABEL, MARK_TEXT, pendingUpdatesLabel, visibleMarks } from '../../lib/states.ts';
-import { MAX_NEST_INDENT, groupWorkspaces, layoutSessionTree, readCollapsed } from '../../lib/sidebarTree.ts';
+import { MAX_NEST_INDENT, TREE_NAV_KEYS, groupWorkspaces, layoutSessionTree, readCollapsed, treeNavAction } from '../../lib/sidebarTree.ts';
 import type { WorkspaceGroup } from '../../lib/sidebarTree.ts';
 import { loadJson, saveJson } from '../../lib/storage.ts';
 import { machineMenu, sessionMenu, workspaceMenu } from '../menus.ts';
@@ -61,6 +61,10 @@ const ROW_HOVER = 'hover:bg-row-hover';
  * its sessions as marks, an urgent line and a hover breakdown. Each machine header opens the machine's page.
  *
  * Auto width (Shell): elements marked `data-fit-ignore` (session rows, notes) don't widen the sidebar.
+ *
+ * Keyboard: with a row focused, ↑/↓ move between rows and →/← open and close the ones with children
+ * (`onTreeKey`). Each row's link carries `data-tree-item` and `data-tree-level`, its caret `data-tree-toggle`,
+ * and the row around both `data-tree-row`.
  */
 export function MachineTree(props: {
   variant: Variant;
@@ -102,7 +106,7 @@ export function MachineTree(props: {
   const nest = useMemo(() => ({ folded: helpersFolded, onFold: foldHelpers }), [helpersFolded, foldHelpers]);
   if (machines.length === 0) return <div className="px-2 text-xs text-muted">No machines yet</div>;
   return (
-    <div className={cx('flex flex-col gap-1', props.className)}>
+    <div className={cx('flex flex-col gap-1', props.className)} onKeyDown={onTreeKey}>
       {machines.map((m) => (
         <MachineSection
           key={m.id}
@@ -120,6 +124,28 @@ export function MachineTree(props: {
       ))}
     </div>
   );
+}
+
+/** Arrow keys on a focused row: walks the visible `data-tree-item` links in order (see `treeNavAction`). */
+function onTreeKey(e: KeyboardEvent<HTMLDivElement>): void {
+  if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || !TREE_NAV_KEYS.has(e.key)) return;
+  const target = e.target instanceof Element ? e.target : null;
+  // The row's link, or (focus on its caret or a hover action) the link of the row it sits in.
+  const current = target?.closest<HTMLElement>('[data-tree-item]') ?? target?.closest('[data-tree-row]')?.querySelector<HTMLElement>('[data-tree-item]');
+  if (!current) return;
+  const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[data-tree-item]'));
+  const toggleOf = (el: HTMLElement): HTMLElement | null => el.closest('[data-tree-row]')?.querySelector<HTMLElement>('[data-tree-toggle]') ?? null;
+  const rows = items.map((el) => {
+    const expanded = toggleOf(el)?.getAttribute('aria-expanded');
+    return { level: Number(el.dataset.treeLevel ?? 0), expanded: expanded == null ? undefined : expanded === 'true' };
+  });
+  e.preventDefault();
+  const action = treeNavAction(rows, items.indexOf(current), e.key);
+  if (action?.kind === 'focus') items[action.index]!.focus();
+  else if (action?.kind === 'toggle') {
+    toggleOf(current)?.click();
+    current.focus();
+  }
 }
 
 function MachineSection(props: {
@@ -152,6 +178,7 @@ function MachineSection(props: {
         <span aria-hidden="true" className="pointer-events-none absolute inset-y-1 left-0 z-10 w-[3px] rounded-full" style={{ backgroundColor: labelVar(m.color) }} />
       ) : null}
       <div
+        data-tree-row
         onContextMenu={contextMenuHandler(() => machineMenu(store, m, { collapsed, onToggle: () => props.onToggle(m.id) }), m.name)}
         className={cx(
           'group relative flex items-center rounded-md pr-1.5',
@@ -161,6 +188,7 @@ function MachineSection(props: {
       >
         <button
           type="button"
+          data-tree-toggle
           onClick={() => props.onToggle(m.id)}
           className={cx('flex shrink-0 items-center justify-center rounded-md text-muted hover:text-fg', phone ? 'h-11 w-9' : 'h-8 w-6 pointer-coarse:h-11 pointer-coarse:w-8')}
           aria-expanded={!collapsed}
@@ -171,6 +199,8 @@ function MachineSection(props: {
         <a
           href={routeHref({ name: 'machine', machineId: m.id })}
           onClick={() => store.selectMachine(m.id)}
+          data-tree-item
+          data-tree-level={1}
           className={cx('flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded-md', phone ? 'text-sm' : 'text-xs')}
           title={`Open ${m.name} (${machineKind(m) ? `${machineKind(m)!.label} · ` : ''}${m.hostname}${summary.online ? '' : ', offline'}${m.tags.length ? `; tags: ${m.tags.join(', ')}` : ''}${m.color ? `; ${LABEL_COLOR_NAME[m.color].toLowerCase()}` : ''})`}
           aria-current={props.active ? 'page' : undefined}
@@ -245,6 +275,7 @@ function MachineSection(props: {
             <WorkspaceNode
               key={g.workspace.id}
               group={g}
+              level={2}
               variant={variant}
               online={summary.online}
               activeWorkspaceId={props.activeWorkspaceId}
@@ -263,6 +294,8 @@ function MachineSection(props: {
 
 function WorkspaceNode(props: {
   group: WorkspaceGroup;
+  /** Nesting level for keyboard navigation (machines are 1). */
+  level: number;
   variant: Variant;
   online: boolean;
   activeWorkspaceId: string | null;
@@ -331,6 +364,7 @@ function WorkspaceNode(props: {
     <div>
       <div
         ref={ref}
+        data-tree-row
         onMouseEnter={onEnter}
         onMouseLeave={onLeave}
         onContextMenu={contextMenuHandler(() => {
@@ -347,6 +381,7 @@ function WorkspaceNode(props: {
         {hasChildren ? (
           <button
             type="button"
+            data-tree-toggle
             onClick={() => onFold(w.id)}
             className={cx('flex shrink-0 items-center justify-center self-stretch rounded text-muted hover:text-fg', phone ? 'w-7' : 'w-[18px]')}
             aria-expanded={open}
@@ -360,6 +395,8 @@ function WorkspaceNode(props: {
         <a
           href={routeHref({ name: 'workspace', workspaceId: w.id })}
           className="flex min-w-0 flex-1 items-center gap-2 self-stretch"
+          data-tree-item
+          data-tree-level={props.level}
           title={w.path}
           aria-current={highlighted ? 'page' : undefined}
           {...(phone ? longPress : {})}
@@ -404,6 +441,8 @@ function WorkspaceNode(props: {
       {!open && row.urgent ? (
         <a
           data-fit-ignore
+          data-tree-item
+          data-tree-level={props.level + 1}
           href={routeHref({ name: 'session', sessionId: row.urgent.sessionId, tab: 'chat' })}
           className={cx('flex items-center gap-1.5 truncate rounded-md pr-2 pl-10 text-xs text-muted hover:text-fg', phone ? 'min-h-11 hover:bg-panel-2' : `h-6 pointer-coarse:h-9 ${ROW_HOVER}`)}
           title={`${AGENT_LABEL[row.urgent.agent]}: ${row.urgent.text}`}
@@ -424,6 +463,7 @@ function WorkspaceNode(props: {
                   <SessionLeaf
                     key={item.line.sessionId}
                     line={item.line}
+                    level={props.level + 1 + item.line.depth}
                     indent={item.indent}
                     expandable={item.expandable}
                     folded={item.folded}
@@ -435,6 +475,8 @@ function WorkspaceNode(props: {
                 ) : (
                   <a
                     key={`ended:${item.parentId}`}
+                    data-tree-item
+                    data-tree-level={props.level + 1 + item.depth}
                     href={routeHref({ name: 'session', sessionId: item.parentId, tab: 'chat' })}
                     className={cx('flex items-center rounded-md pr-2 text-[11px] text-muted hover:text-fg', phone ? 'min-h-9 active:bg-panel-2' : `h-5 pointer-coarse:h-8 ${ROW_HOVER}`)}
                     style={{ paddingLeft: nestPadding(item.indent) + CARET_SLOT + (phone ? 24 : 20) }}
@@ -457,6 +499,7 @@ function WorkspaceNode(props: {
             <WorkspaceNode
               key={t.id}
               group={{ workspace: t, worktrees: [] }}
+              level={props.level + 1}
               variant={variant}
               online={online}
               activeWorkspaceId={props.activeWorkspaceId}
@@ -497,7 +540,7 @@ interface HelperFolds {
  * what runs in the background, on a second line. Shared with the "By state" list (StateList.tsx), which puts
  * where the session lives in `lead`, before its name.
  */
-export function SessionLeaf(props: { line: SessionBreakdownLine; indent: number; expandable: boolean; folded: boolean; onFold: (id: string) => void; phone: boolean; online: boolean; active: boolean; lead?: ReactNode; below?: ReactNode }): ReactNode {
+export function SessionLeaf(props: { line: SessionBreakdownLine; /** Nesting level for the tree's keyboard navigation; unset outside the tree. */ level?: number; indent: number; expandable: boolean; folded: boolean; onFold: (id: string) => void; phone: boolean; online: boolean; active: boolean; lead?: ReactNode; below?: ReactNode }): ReactNode {
   const { line: l, phone } = props;
   const store = useStore();
   const elsewhere = l.elsewhere;
@@ -517,6 +560,7 @@ export function SessionLeaf(props: { line: SessionBreakdownLine; indent: number;
   const title = `${AGENT_LABEL[l.agent]} · ${l.title} · ${MARK_LABEL[l.state]}${elsewhere ? ` · worktree ${elsewhere.label}` : ''}${ctx.known ? ` · context ${ctx.label}` : ''}${helpers ? ` · ${helpersLabel}` : ''}${reason ? `\n${reason}` : ''}`;
   return (
     <div
+      data-tree-row
       onContextMenu={contextMenuHandler(() => {
         const s = store.getState().sessions[l.sessionId];
         return s ? sessionMenu(store, s, props.online) : [];
@@ -530,6 +574,7 @@ export function SessionLeaf(props: { line: SessionBreakdownLine; indent: number;
       {props.expandable ? (
         <button
           type="button"
+          data-tree-toggle
           onClick={() => props.onFold(l.sessionId)}
           className={cx('flex shrink-0 items-center justify-center rounded text-muted hover:text-fg', phone ? 'h-11' : 'h-7 pointer-coarse:h-10')}
           style={{ width: CARET_SLOT }}
@@ -542,7 +587,7 @@ export function SessionLeaf(props: { line: SessionBreakdownLine; indent: number;
       ) : (
         <span className="shrink-0" style={{ width: CARET_SLOT }} />
       )}
-      <a href={routeHref({ name: 'session', sessionId: l.sessionId, tab: 'chat' })} className="block min-w-0 flex-1 pr-2" title={title} aria-current={props.active ? 'page' : undefined}>
+      <a href={routeHref({ name: 'session', sessionId: l.sessionId, tab: 'chat' })} className="block min-w-0 flex-1 pr-2" title={title} aria-current={props.active ? 'page' : undefined} data-tree-item={props.level === undefined ? undefined : ''} data-tree-level={props.level}>
         <span className={cx('flex items-center gap-1.5', phone ? 'min-h-11 text-sm' : 'h-7 text-[13px] pointer-coarse:h-10')}>
           <AgentMark agent={l.agent} state={l.state} size={phone ? 18 : 14} title={`${AGENT_LABEL[l.agent]} · ${MARK_LABEL[l.state]}`} />
           {l.mode === 'terminal' ? <Icon name="terminal" size={12} className="shrink-0 text-muted" /> : null}

@@ -48,6 +48,8 @@ export type SessionTreeItem =
       parentId: string;
       n: number;
       indent: number;
+      /** Nesting depth (uncapped): one deeper than `parentId`. */
+      depth: number;
     };
 
 /**
@@ -68,7 +70,7 @@ export function layoutSessionTree(lines: readonly SessionBreakdownLine[], folded
   const flush = (depth: number): void => {
     while (pending.length > 0 && pending[pending.length - 1]!.depth >= depth) {
       const p = pending.pop()!;
-      out.push({ kind: 'ended', parentId: p.parentId, n: p.n, indent: Math.min(p.depth + 1, MAX_NEST_INDENT) });
+      out.push({ kind: 'ended', parentId: p.parentId, n: p.n, indent: Math.min(p.depth + 1, MAX_NEST_INDENT), depth: p.depth + 1 });
     }
   };
   for (const line of lines) {
@@ -85,6 +87,52 @@ export function layoutSessionTree(lines: readonly SessionBreakdownLine[], folded
   }
   flush(0);
   return out;
+}
+
+// ---- Keyboard navigation
+
+/** One visible row of the tree, in display order: its nesting level, and whether it's open (`undefined`: no children). */
+export interface TreeNavRow {
+  level: number;
+  expanded?: boolean;
+}
+
+/** What a key does in the tree: move focus to row `index`, or open/close the focused row. */
+export type TreeNavAction = { kind: 'focus'; index: number } | { kind: 'toggle' };
+
+/** The keys the tree handles (without modifiers). */
+export const TREE_NAV_KEYS: ReadonlySet<string> = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
+
+/**
+ * Arrow keys on the focused row `index` (the tree pattern): ↑/↓ move between visible rows, Home/End to the
+ * first/last. → opens a closed row, or steps into an open one's first child; ← closes an open row, or steps
+ * out to its parent. `null`: nothing to do.
+ */
+export function treeNavAction(rows: readonly TreeNavRow[], index: number, key: string): TreeNavAction | null {
+  const row = rows[index];
+  if (!row) return null;
+  const focus = (i: number): TreeNavAction | null => (i >= 0 && i < rows.length && i !== index ? { kind: 'focus', index: i } : null);
+  switch (key) {
+    case 'ArrowDown':
+      return focus(index + 1);
+    case 'ArrowUp':
+      return focus(index - 1);
+    case 'Home':
+      return focus(0);
+    case 'End':
+      return focus(rows.length - 1);
+    case 'ArrowRight':
+      if (row.expanded === false) return { kind: 'toggle' };
+      if (row.expanded === true && (rows[index + 1]?.level ?? 0) > row.level) return focus(index + 1);
+      return null;
+    case 'ArrowLeft': {
+      if (row.expanded === true) return { kind: 'toggle' };
+      for (let i = index - 1; i >= 0; i--) if (rows[i]!.level < row.level) return focus(i);
+      return null;
+    }
+    default:
+      return null;
+  }
 }
 
 // ---- "By state" view
