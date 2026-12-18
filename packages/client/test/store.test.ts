@@ -312,3 +312,53 @@ test('an older node that cannot list models is not asked again', async (t) => {
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(server.requests.filter((r) => r.method === 'agents.models').length, asked);
 });
+
+test('event pacing: a lone event shows on the next frame, a stream at most every eventIntervalMs, user changes at once', async (t) => {
+  const server = await FakeServer.start();
+  server.handlers.set('sessions.list', () => ({ sessions: [SESSION] }));
+  server.handlers.set('session.get', () => ({ session: SESSION, capabilities: NO_SESSION }));
+  const client = new BizziClient({ backoff: { baseMs: 10, maxMs: 20 }, requestTimeoutMs: 1000 });
+  const scheduler = createManualScheduler();
+  const store = new BizziStore(client, { scheduler, eventIntervalMs: 80 });
+  t.after(async () => {
+    store.dispose();
+    client.close();
+    await server.stop();
+  });
+  await client.connect(server.url, 'secret');
+  await waitFor(() => server.requests.some((r) => r.method === 'sessions.list'));
+  await waitFor(() => scheduler.pending > 0);
+  scheduler.flush();
+  await store.openSession('s_1');
+  scheduler.flush();
+  const ch = sessionChannel('s_1');
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const delta = (text: string) => server.push(ch, { type: 'message.delta', data: { messageId: 'a', role: 'assistant', text } });
+  const text = () => {
+    const item = store.getState().timelines['s_1']?.items['msg:a'];
+    return item?.kind === 'message' ? item.text : '';
+  };
+
+  await sleep(100);
+  delta('a');
+  await waitFor(() => client.lastSeq(ch) === 1);
+  assert.equal(scheduler.pending, 1, 'after a quiet spell the event gets the next frame');
+  scheduler.flush();
+  assert.equal(text(), 'a');
+
+  delta('b');
+  delta('c');
+  await waitFor(() => client.lastSeq(ch) === 3);
+  assert.equal(scheduler.pending, 0, 'right after a flush the stream waits');
+  await waitFor(() => scheduler.pending === 1);
+  scheduler.flush();
+  assert.equal(text(), 'abc', 'both deltas land in one flush');
+
+  delta('d');
+  await waitFor(() => client.lastSeq(ch) === 4);
+  assert.equal(scheduler.pending, 0);
+  store.selectMachine('m_2');
+  assert.equal(scheduler.pending, 1, 'a change the user makes is not held back');
+  scheduler.flush();
+  assert.equal(text(), 'abcd');
+});
