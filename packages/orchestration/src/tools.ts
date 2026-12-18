@@ -40,13 +40,17 @@ export const SERVER_INSTRUCTIONS = [
     'Both are read-only: you can only drive (send, answer, stop) helpers you started.',
   "To pick up an earlier conversation, including one started outside bizzi: native_sessions_list finds the agents' own " +
     'conversations in a workspace, and session_start `resume: <ref>` continues one, with its earlier messages shown.',
+  'Sessions run only in registered workspaces. To start one in a folder that is not one yet (a new repo, another ' +
+    'project), register it with workspace_add (`create: true` makes the folder too), then pass its path or id to ' +
+    'session_start `workspace`. The user sees it in their sidebar like one they added.',
 ].join('\n');
 
 /** Short note appended to the system prompt of sessions that get these tools. */
 export const TOOLS_NOTE =
   'You can start helper sessions with the bizzi-agents MCP tools (session_start, session_wait, session_read, ' +
-  'session_send, session_answer, session_stop, sessions_list, machines_list): any installed agent on this machine, optionally ' +
-  'in a git worktree (`worktree: "<branch>"`), or on another online machine (`machine: "<name>"`). Give helpers ' +
+  'session_send, session_answer, session_stop, sessions_list, machines_list, workspace_add): any installed agent on this ' +
+  'machine, optionally in a git worktree (`worktree: "<branch>"`), in another folder you register with workspace_add, or ' +
+  'on another online machine (`machine: "<name>"`). Give helpers ' +
   'self-contained prompts, read their structured results instead of asking for transcripts, and stop them when done. ' +
   'sessions_overview and session_peek show every other session on this machine (read-only), e.g. to check that nothing ' +
   'is left uncommitted or waiting on the user. native_sessions_list plus session_start `resume` pick up an earlier ' +
@@ -137,7 +141,7 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
         workspace: z
           .string()
           .optional()
-          .describe('Workspace id or path registered on the target machine. Default: yours, or on another machine the one linked to yours (same repository).'),
+          .describe('Workspace id or path registered on the target machine (register a new folder with workspace_add first). Default: yours, or on another machine the one linked to yours (same repository).'),
         worktree: z.string().optional().describe('Branch name: run in a worktree of the workspace on this branch.'),
         model: z.string().optional(),
         permissionMode: z.string().optional().describe("Agent permission mode; clamped to be no looser than yours. Omit it to use yours (same agent) or the agent's default."),
@@ -376,6 +380,46 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
         if (helpers.length === 0) return text('No helpers.', { helpers: [] });
         const lines = helpers.map((h) => `${String(h.sessionId)} ${String(h.agent)} ${String(h.status)}${h.title ? ` — ${String(h.title)}` : ''}`);
         return text(lines.join('\n'), { helpers });
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'workspace_add',
+    {
+      title: 'Register a workspace',
+      description:
+        'Register a folder as a bizzi workspace on this machine (or on `machine`) so sessions can run in it: session_start ' +
+        '`workspace: <path or id>` then starts a helper there. `create: true` makes the folder first when it is missing ' +
+        '(needs a session that edits without asking). A folder already registered returns its workspace. Files are not ' +
+        'touched otherwise; a git repository is detected so worktrees work. The user sees the workspace in their sidebar.',
+      inputSchema: {
+        path: z.string().min(1).describe('Absolute path on the target machine; `~` is that machine\'s home.'),
+        name: z.string().optional().describe('Shown in the sidebar. Default: the folder name.'),
+        create: z.boolean().optional().describe('Create the folder (and missing parents) when it does not exist.'),
+        machine: z.string().optional().describe('Machine name or id (see machines_list). Default: this machine.'),
+      },
+    },
+    async (args) => {
+      try {
+        const r = await orch.addWorkspace(callerId, {
+          path: args.path,
+          ...(args.name ? { name: args.name } : {}),
+          ...(args.create ? { create: true } : {}),
+          ...(args.machine ? { machine: args.machine } : {}),
+        });
+        const w = r.workspace;
+        const head = r.added ? `Registered workspace ${w.name} (${w.kind}) at ${w.path} on ${r.machine}` : `${w.path} is already the workspace ${w.name} on ${r.machine}`;
+        return text(`${head} [${w.id}].\nStart a session in it with session_start { workspace: "${w.id}"${args.machine ? `, machine: "${args.machine}"` : ''}, … }.`, {
+          workspaceId: w.id,
+          name: w.name,
+          path: w.path,
+          kind: w.kind,
+          machine: r.machine,
+          added: r.added,
+        });
       } catch (err) {
         return errorResult(err);
       }

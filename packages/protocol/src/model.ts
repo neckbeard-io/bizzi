@@ -1317,6 +1317,21 @@ export interface HelperStartRequest {
   resumeRef?: string;
 }
 
+/** The `workspace_add` arguments, as sent to the target machine (`helper.workspace`). */
+export interface HelperWorkspaceRequest {
+  /** Absolute path on the target machine (`~` is its home). */
+  path: string;
+  name?: string;
+  /** Create the folder when it doesn't exist. */
+  create?: boolean;
+}
+
+export interface HelperWorkspaceResult {
+  workspace: WorkspaceInfo;
+  /** false when the folder was already a registered workspace. */
+  added: boolean;
+}
+
 export interface HelperStartResult {
   session: SessionInfo;
   workspace: WorkspaceInfo;

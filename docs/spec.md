@@ -607,6 +607,7 @@ Node-local MCP tools, injected next to the knowledge MCP server:
 - `session_wait { sessionId, until: "idle" | "waiting" | "done" | "ended", timeout }`
 - `session_read { sessionId, since? }`: structured summary of events since a cursor
 - `session_stop { sessionId }`, `sessions_list` (this session's helpers)
+- `workspace_add { path, name?, create?, machine? }`: registers a folder as a workspace so `session_start` can run a helper there (a new repo, another project). Registering a known folder returns its workspace. A read-only caller can't use it, and `create` (making the folder) needs a caller that edits without asking. On another machine it goes through the hub as `helper.workspace`.
 - `sessions_overview { workspace?, status?, agent?, updatedSince?, waitingOnly?, machine?, offset?, limit? }` and `session_peek { sessionId, since?, detail? }`: read-only views over **every** session on the node, not only helpers (below)
 
 **Boundary: the machine.** Without `machine`, `workspace` must be on the parent's node, so the node serves these tools without the hub and they work offline. Helpers on other machines go through the hub (§12.4).
