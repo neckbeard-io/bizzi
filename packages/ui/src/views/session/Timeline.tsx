@@ -452,24 +452,55 @@ function SteerStrip(props: { sessionId: string; onJump: (itemId: string) => void
   );
 }
 
-/** The prompt of the turn in view, kept above the timeline once its bubble scrolls off the top. */
+/** The prompt of the turn in view, kept above the timeline once its bubble scrolls off the top. Its text can be selected, and the copy button copies all of it. */
 function PinnedPrompt(props: { sessionId: string; itemId: string; onJump: () => void }): ReactNode {
   const text = useBizzi((s) => promptText(s.timelines[props.sessionId]?.items[props.itemId]));
   const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(t);
+  }, [copied]);
   if (!text) return null;
+  const iconButton = 'shrink-0 rounded-md p-1 text-muted hover:bg-panel-2 hover:text-fg';
   return (
     <div className="absolute inset-x-0 top-0 z-10 border-b border-border bg-bg/90 px-3 py-1.5 shadow-sm backdrop-blur md:px-5">
       <div className="mx-auto flex max-w-3xl items-start gap-1 rounded-xl bg-accent-soft py-1 pr-1 pl-3 text-sm">
-        <button
-          type="button"
-          className={cx('min-w-0 flex-1 py-0.5 text-left break-words whitespace-pre-wrap text-fg', open ? 'scrollbar-thin max-h-[40vh] overflow-y-auto' : 'line-clamp-2')}
-          onClick={() => setOpen((o) => !o)}
+        <div
+          role="button"
+          tabIndex={0}
+          className={cx('min-w-0 flex-1 cursor-pointer py-0.5 text-left break-words whitespace-pre-wrap text-fg select-text', open ? 'scrollbar-thin max-h-[40vh] overflow-y-auto' : 'line-clamp-2')}
+          onClick={() => {
+            // Selecting text to copy it shouldn't also fold or unfold the prompt.
+            if (window.getSelection()?.toString()) return;
+            setOpen((o) => !o);
+          }}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            setOpen((o) => !o);
+          }}
           aria-expanded={open}
           title={open ? 'Collapse' : 'Show the whole prompt'}
         >
           {text}
+        </div>
+        <button
+          type="button"
+          className={cx(iconButton, copied && 'text-ok hover:text-ok')}
+          onClick={() => {
+            void navigator.clipboard?.writeText(text).then(
+              () => setCopied(true),
+              () => setCopied(false),
+            );
+          }}
+          title={copied ? 'Copied' : 'Copy the prompt'}
+          aria-label={copied ? 'Copied' : 'Copy the prompt'}
+        >
+          <Icon name={copied ? 'check' : 'copy'} size={14} />
         </button>
-        <button type="button" className="shrink-0 rounded-md p-1 text-muted hover:bg-panel-2 hover:text-fg" onClick={props.onJump} title="Scroll to this prompt" aria-label="Scroll to this prompt">
+        <button type="button" className={iconButton} onClick={props.onJump} title="Scroll to this prompt" aria-label="Scroll to this prompt">
           <Icon name="chevronDown" size={14} className="rotate-180" />
         </button>
       </div>
