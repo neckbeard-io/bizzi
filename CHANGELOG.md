@@ -7,6 +7,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 ## Unreleased
 
 ### Added
+- The prompt pinned at the top of a conversation can now be copied: select any part of it, or click its copy button to copy all of it.
 - Move around the sidebar's machine › workspace › session tree with the arrow keys: ↑ and ↓ go from row to row, → opens a folded machine, workspace or session with helpers (or steps into it when it's open), and ← folds it (or steps out to the row above it). Home and End jump to the first and last row.
 - Clicking a session in the sidebar now keeps the focus on its row, so the arrow keys go on moving through the tree; start typing and the session's message box takes over with what you typed.
 - **Knowledge stays on its machine**: rules and memories an agent saves now stay on the machine where it saved them, so a work laptop and your personal machines no longer see each other's, even "global" ones. To share between some machines, put them in a group under **Settings → Knowledge → Sharing between machines**; to share one rule or memory everywhere, tick **Share with every machine** when editing it. Switching off **Keep knowledge on the machine that wrote it** brings back sharing everything everywhere.
