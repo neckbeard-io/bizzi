@@ -64,7 +64,7 @@ const ROW_HOVER = 'hover:bg-row-hover';
  *
  * Keyboard: with a row focused, ↑/↓ move between rows and →/← open and close the ones with children, and
  * typing a character moves into the open page's message box (`onTreeKey`). Opening a session from a row
- * leaves focus on the row (`useFocusOnOpen`), so the arrows keep working. Each row's link carries `data-tree-item` and `data-tree-level`, its caret `data-tree-toggle`,
+ * with the keyboard leaves focus on the row (`useFocusOnOpen`), so the arrows keep working. Each row's link carries `data-tree-item` and `data-tree-level`, its caret `data-tree-toggle`,
  * and the row around both `data-tree-row`.
  */
 export function MachineTree(props: {
