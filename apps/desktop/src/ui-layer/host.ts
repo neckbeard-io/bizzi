@@ -125,13 +125,15 @@ export class UiLayerHost implements UiLayerApi {
 
   /**
    * The page failed to load or its renderer died. Only counts while a downloaded ui is on trial: once a
-   * page is up, a later crash isn't the ui's doing as far as we can tell.
+   * page is up, a later crash isn't the ui's doing as far as we can tell. True when it fell back to the
+   * bundled ui (and reloaded the window); false leaves recovering to the caller.
    */
-  pageFailed(reason: string): void {
+  pageFailed(reason: string): boolean {
     const id = this.trialId;
-    if (!id || this.active?.id !== id) return;
+    if (!id || this.active?.id !== id) return false;
     this.endTrial();
     this.fallBack(id, reason, true);
+    return true;
   }
 
   /** The dir holding the staged uis, state.json and request.json. */
