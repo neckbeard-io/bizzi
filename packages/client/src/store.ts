@@ -185,6 +185,13 @@ export interface BizziStoreOptions {
   cache?: StoreCache;
   /** Debounce for cache writes, ms (default 1500). */
   cacheDelayMs?: number;
+  /**
+   * Shortest gap between two flushes caused by incoming events, ms (default 100; 0 with a custom
+   * scheduler). An event after a quiet spell still shows on the next frame; a steady stream (an agent
+   * typing its reply) re-renders at most this often instead of every frame. State changes the user
+   * makes are never paced.
+   */
+  eventIntervalMs?: number;
 }
 
 export type Listener = () => void;
@@ -267,6 +274,11 @@ export class BizziStore {
   readonly client: BizziClient;
   readonly terminal: TerminalStreams;
   private readonly scheduler: FrameScheduler;
+  private readonly eventIntervalMs: number;
+  private lastFlushAt = Number.NEGATIVE_INFINITY;
+  private paceTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Set while flush() applies events: their patches are notified by that same flush. */
+  private applying = false;
   private readonly logger: Logger;
   private readonly autoLoad: boolean;
   private readonly watchAttention: boolean;
@@ -299,6 +311,7 @@ export class BizziStore {
   constructor(client: BizziClient, options: BizziStoreOptions = {}) {
     this.client = client;
     this.scheduler = options.scheduler ?? createFrameScheduler();
+    this.eventIntervalMs = options.eventIntervalMs ?? (options.scheduler ? 0 : 100);
     this.terminal = options.terminal ?? new TerminalStreams();
     this.logger = options.logger ?? noopLogger;
     this.autoLoad = options.autoLoad ?? true;
@@ -356,6 +369,8 @@ export class BizziStore {
     this.unsubs.length = 0;
     this.cancelFlush?.();
     this.cancelFlush = null;
+    if (this.paceTimer) clearTimeout(this.paceTimer);
+    this.paceTimer = null;
     if (this.cacheTimer) clearTimeout(this.cacheTimer);
     if (this.knowledgeTimer) clearTimeout(this.knowledgeTimer);
     this.saveCache();
@@ -395,8 +410,18 @@ export class BizziStore {
   flush(): void {
     this.cancelFlush?.();
     this.cancelFlush = null;
+    if (this.paceTimer) clearTimeout(this.paceTimer);
+    this.paceTimer = null;
+    this.lastFlushAt = Date.now();
     const events = this.takeReady();
-    if (events.length > 0) this.applyEvents(events);
+    if (events.length > 0) {
+      this.applying = true;
+      try {
+        this.applyEvents(events);
+      } finally {
+        this.applying = false;
+      }
+    }
     if (this.notifyPending) {
       this.notifyPending = false;
       this.notifications++;
@@ -435,8 +460,24 @@ export class BizziStore {
     return ready ?? all;
   }
 
-  private schedule(): void {
-    if (this.cancelFlush) return;
+  /**
+   * Flush on the next frame. `paced` (incoming events) waits until `eventIntervalMs` has passed since
+   * the last flush; anything else cuts that wait short.
+   */
+  private schedule(paced = false): void {
+    if (this.cancelFlush || this.applying) return;
+    if (paced) {
+      const wait = this.lastFlushAt + this.eventIntervalMs - Date.now();
+      if (wait > 0) {
+        this.paceTimer ??= setTimeout(() => {
+          this.paceTimer = null;
+          this.schedule();
+        }, wait);
+        return;
+      }
+    }
+    if (this.paceTimer) clearTimeout(this.paceTimer);
+    this.paceTimer = null;
     this.cancelFlush = this.scheduler.schedule(() => {
       this.cancelFlush = null;
       this.flush();
@@ -619,7 +660,7 @@ export class BizziStore {
     }
     this.buffer.push(ev);
     this.notifyPending = true;
-    this.schedule();
+    this.schedule(true);
   }
 
   private applyEvents(events: ChannelEvent[]): void {
