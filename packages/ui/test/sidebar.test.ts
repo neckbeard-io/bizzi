@@ -4,7 +4,7 @@ import { BizziClient } from '@bizzi/client';
 import type { ChannelEvent } from '@bizzi/protocol';
 import { isEmptyPrefs, mergePrefs, prefsDiff, reconcilePrefs } from '../src/lib/prefs.ts';
 import { desktopRedirect, parseHash, phoneStartRedirect, routeHref } from '../src/lib/router.ts';
-import { IDLE_FOLD_AT, readGroupBy, readSectionFolds, sectionFolded } from '../src/lib/sidebarTree.ts';
+import { IDLE_FOLD_AT, readGroupBy, readSectionFolds, sectionFolded, treeNavAction } from '../src/lib/sidebarTree.ts';
 import {
   AUTO_MAX,
   AUTO_MIN,
@@ -166,4 +166,34 @@ test('by state: the grouping pref reads back safely; a long Idle starts folded, 
   assert.equal(sectionFolded('idle', 40, { idle: false }, false), false, 'opened by hand');
   assert.equal(sectionFolded('waiting', 1, { waiting: true }, false), true, 'folded by hand');
   assert.equal(sectionFolded('waiting', 1, { waiting: true }, true), false, 'holds the open session');
+});
+
+test('arrow keys walk the sidebar tree and open and close rows with children', () => {
+  // machine (open) › workspace (open) › session › helper; workspace (closed); second machine (closed)
+  const rows = [
+    { level: 1, expanded: true },
+    { level: 2, expanded: true },
+    { level: 3 },
+    { level: 4 },
+    { level: 2, expanded: false },
+    { level: 1, expanded: false },
+  ];
+  assert.deepEqual(treeNavAction(rows, 0, 'ArrowDown'), { kind: 'focus', index: 1 });
+  assert.deepEqual(treeNavAction(rows, 2, 'ArrowUp'), { kind: 'focus', index: 1 });
+  assert.equal(treeNavAction(rows, 0, 'ArrowUp'), null, 'nothing above the first row');
+  assert.equal(treeNavAction(rows, 5, 'ArrowDown'), null, 'nothing below the last row');
+  assert.deepEqual(treeNavAction(rows, 3, 'Home'), { kind: 'focus', index: 0 });
+  assert.deepEqual(treeNavAction(rows, 1, 'End'), { kind: 'focus', index: 5 });
+  // → opens a closed row, then steps into an open one; nothing on a leaf.
+  assert.deepEqual(treeNavAction(rows, 4, 'ArrowRight'), { kind: 'toggle' });
+  assert.deepEqual(treeNavAction(rows, 1, 'ArrowRight'), { kind: 'focus', index: 2 });
+  assert.equal(treeNavAction(rows, 3, 'ArrowRight'), null);
+  // ← closes an open row, else steps out to the parent; nothing on a closed top-level row.
+  assert.deepEqual(treeNavAction(rows, 1, 'ArrowLeft'), { kind: 'toggle' });
+  assert.deepEqual(treeNavAction(rows, 3, 'ArrowLeft'), { kind: 'focus', index: 2 });
+  assert.deepEqual(treeNavAction(rows, 4, 'ArrowLeft'), { kind: 'focus', index: 0 });
+  assert.equal(treeNavAction(rows, 5, 'ArrowLeft'), null);
+  // An open row with nothing visible under it: → does nothing.
+  assert.equal(treeNavAction([{ level: 1, expanded: true }, { level: 1 }], 0, 'ArrowRight'), null);
+  assert.equal(treeNavAction(rows, 0, 'x'), null);
 });
