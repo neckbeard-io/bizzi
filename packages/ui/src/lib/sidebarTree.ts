@@ -100,6 +100,14 @@ export interface TreeNavRow {
 /** What a key does in the tree: move focus to row `index`, or open/close the focused row. */
 export type TreeNavAction = { kind: 'focus'; index: number } | { kind: 'toggle' };
 
+/**
+ * A key that types a character (not ⌘/Ctrl/⌥ chords, Space or named keys like Enter and the arrows): on a
+ * focused tree row it moves focus into the open page's message box, where the character lands.
+ */
+export function isTypingKey(e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean }): boolean {
+  return e.key.length === 1 && e.key !== ' ' && !e.metaKey && !e.ctrlKey && !e.altKey;
+}
+
 /** The keys the tree handles (without modifiers). */
 export const TREE_NAV_KEYS: ReadonlySet<string> = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
 
