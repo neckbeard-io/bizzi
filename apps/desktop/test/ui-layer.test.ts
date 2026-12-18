@@ -325,7 +325,7 @@ test('host: a downloaded ui that never calls a bridge hook falls back to the bun
   // The bundled ui is never on trial.
   ui.pageLoadStarted();
   assert.equal(h.timers.size, 0);
-  ui.pageFailed('crash');
+  assert.equal(ui.pageFailed('crash'), false, 'the window recovers on its own');
   assert.equal(h.reloads.length, 2);
 });
 
@@ -338,7 +338,7 @@ test('host: a ui that comes up stays; failures after that are not its doing', (t
   ui.pageLoadStarted();
   ui.pageReady();
   assert.equal(h.timers.size, 0);
-  ui.pageFailed('renderer crashed (exit 1)');
+  assert.equal(ui.pageFailed('renderer crashed (exit 1)'), false, 'left to the window to reload');
   assert.equal(ui.activeUiId(), a.id);
   assert.equal(h.s.readState().lastFailure, null);
 });
@@ -350,7 +350,7 @@ test('host: a load failure or renderer crash during the trial falls back', (t) =
   ui.stageUi(a.id, a.file);
   ui.activateUi(a.id);
   ui.pageLoadStarted();
-  ui.pageFailed('renderer crashed (exit 11)');
+  assert.equal(ui.pageFailed('renderer crashed (exit 11)'), true, 'it fell back and reloaded');
   assert.equal(ui.activeUiId(), null);
   assert.equal(h.s.readState().lastFailure?.reason, 'renderer crashed (exit 11)');
   // previous is kept for a later revert by the update client.

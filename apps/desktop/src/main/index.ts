@@ -36,6 +36,7 @@ import { hubConnectSources, hubOrigin, parseHubOrigins, withHub } from '../share
 import { buildCsp } from './csp.ts';
 import { appMenu, shellAccelerators } from './menu.ts';
 import { presenceFor, smokeOptions, smokePassed, withRoute, type CheckResult, type SmokeOptions } from './presence.ts';
+import { RENDERER_RELOAD_DELAY_MS, ReloadBudget } from './recover.ts';
 import { trayIcon } from './tray.ts';
 import { APP_ORIGIN, handleAppProtocol, registerAppScheme, resolveUiSource, uiEntryUrl } from './ui.ts';
 import { UiLayerHost } from '../ui-layer/host.ts';
@@ -127,6 +128,8 @@ let uiMenu: UiMenu | null = null;
 /** JSON of the entries the menu was last built with ('' built-in); undefined before the first build. */
 let uiMenuJson: string | undefined;
 let quitting = false;
+/** Reloads of a window whose renderer died (render-process-gone), capped so a crash loop stops. */
+const rendererReloads = new ReloadBudget();
 let stopped = false;
 /** Set by "Quit and Stop Sessions": stop the core on quit instead of leaving it running. */
 let stopCoreOnQuit = false;
@@ -602,9 +605,21 @@ function createWindow(): void {
   win.webContents.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
     if (isMainFrame && code !== -3) uiHost?.pageFailed(`load failed: ${desc} (${code}) ${url}`);
   });
+  // The page's process died (a crash, or something killed it): reload it rather than leave a blank window.
+  // A downloaded ui still on trial falls back to the bundled one instead, which reloads too.
   win.webContents.on('render-process-gone', (_e, details) => {
     log.log('warn', 'renderer gone', { reason: details.reason, exitCode: details.exitCode });
-    uiHost?.pageFailed(`renderer ${details.reason} (exit ${details.exitCode})`);
+    if (uiHost?.pageFailed(`renderer ${details.reason} (exit ${details.exitCode})`)) return;
+    if (quitting) return;
+    if (!rendererReloads.take(Date.now())) {
+      log.log('error', 'renderer keeps dying; not reloading again for now', { reason: details.reason });
+      return;
+    }
+    setTimeout(() => {
+      if (!win || win.isDestroyed() || quitting) return;
+      log.log('info', 'reloading the window after its renderer died');
+      reloadWindow();
+    }, RENDERER_RELOAD_DELAY_MS);
   });
   if (smoke) smokeTest(win, smoke);
   loadedConn = undefined;

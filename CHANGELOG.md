@@ -40,6 +40,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - The hub's log now records who asked for each pairing code (device, kind and name, never the code) and, for every newly paired device or machine, whose code it used and where it connected from. So you can trace any machine on your hub back to the device that let it in.
 
 ### Fixed
+- The desktop window no longer goes blank when its page process dies or is killed: it reloads on its own (if the page keeps dying, it stops after three tries in a minute).
 - bizzi's window uses less CPU while agents stream their replies: about a quarter less with the streaming session open, and a third less with it in the background, by updating the screen at most ten times a second during a stream instead of every frame.
 - Answers you've picked or typed for an agent's questions are kept until you send them: navigating to another page, switching sessions, reloading or restarting bizzi no longer clears them.
 - On the Fleet page, a long machine name no longer runs over the version next to it: it ends in "…" and shows in full when you hover. The build's commit now sits on the line below the version, next to where the build came from, instead of being cut off.
