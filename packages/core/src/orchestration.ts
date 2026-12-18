@@ -26,6 +26,8 @@ import {
   type HelperStartResult,
   type HelperWaitResult,
   type HelperWaitUntil,
+  type HelperWorkspaceRequest,
+  type HelperWorkspaceResult,
   type InputBlock,
   type NativeSession,
   type Logger,
@@ -304,6 +306,16 @@ export interface StartHelperRequest {
   resumeRef?: string;
 }
 
+export interface AddWorkspaceRequest extends HelperWorkspaceRequest {
+  /** Machine id or name to register it on. Default (or this machine): here. */
+  machine?: string;
+}
+
+export interface AddWorkspaceResult extends HelperWorkspaceResult {
+  /** Name of the machine it's registered on. */
+  machine: string;
+}
+
 export type StartHelperResult = HelperStartResult;
 export type WaitResult = HelperWaitResult;
 export type ChangedFile = HelperChangedFile;
@@ -537,6 +549,51 @@ export class Orchestrator {
       workspace,
       req,
     );
+  }
+
+  /**
+   * `workspace_add`: register a folder as a workspace on this machine or on `machine`, creating it when
+   * `create`, so a session can start in it. A read-only caller can't; creating the folder needs a caller
+   * that edits without asking. Registering a known folder returns its workspace (`added: false`).
+   */
+  async addWorkspace(callerId: string, req: AddWorkspaceRequest): Promise<AddWorkspaceResult> {
+    const caller = this.#d.sessions.get(callerId).session;
+    if (TERMINAL.includes(caller.status)) throw new BizziError('conflict', 'the calling session has ended');
+    const request = pickWorkspace(req);
+    if (req.machine !== undefined && req.machine !== null && req.machine !== '') {
+      if (typeof req.machine !== 'string') throw new BizziError('bad_request', 'machine must be a machine id or name');
+      const target = await this.#resolveMachine(req.machine);
+      if (target) {
+        const parent: HelperParent = { sessionId: caller.id, agent: caller.agent, depth: caller.depth ?? 0 };
+        if (caller.permissionMode) parent.permissionMode = caller.permissionMode;
+        const r = await this.#d.hub!.request<HelperWorkspaceResult>('helper.workspace', { machineId: target.id, parent, request });
+        return { ...r, machine: target.name };
+      }
+    }
+    return { ...(await this.#addWorkspace(caller, request)), machine: this.#machineName() };
+  }
+
+  /** `helper.workspace`: a session on `caller`'s machine registers a folder here (`workspace_add`). */
+  async addWorkspaceForRemote(caller: NodeCaller | undefined, parent: HelperParent, req: HelperWorkspaceRequest): Promise<HelperWorkspaceResult> {
+    callerMachine(caller);
+    if (!parent || typeof parent !== 'object') throw new BizziError('bad_request', 'parent is required');
+    if (!AGENT_KINDS.includes(parent.agent)) throw new BizziError('bad_request', 'parent.agent is required');
+    if (parent.permissionMode !== undefined && typeof parent.permissionMode !== 'string') throw new BizziError('bad_request', 'parent.permissionMode must be a string');
+    if (!req || typeof req !== 'object') throw new BizziError('bad_request', 'request is required');
+    return this.#addWorkspace(parent, pickWorkspace(req));
+  }
+
+  async #addWorkspace(caller: { agent: AgentKind; permissionMode?: string | undefined }, req: HelperWorkspaceRequest): Promise<HelperWorkspaceResult> {
+    const level = permissionLevel(caller.agent, caller.permissionMode) ?? 1;
+    if (level < 1) throw new BizziError('conflict', `a read-only session (${caller.permissionMode}) can't register workspaces`);
+    if (req.create && level < 2) {
+      throw new BizziError('conflict', `creating a folder needs a session that edits without asking, and yours (${caller.permissionMode ?? 'default'}) asks first; create the folder yourself, then register it`);
+    }
+    const before = new Set(this.#d.workspaces.list().filter((w) => !w.hidden).map((w) => w.id));
+    const workspace = await this.#d.workspaces.create(req);
+    const added = !before.has(workspace.id);
+    if (added) this.#log.log('info', 'workspace registered by a session', { workspaceId: workspace.id, path: workspace.path });
+    return { workspace, added };
   }
 
   /**
@@ -1368,7 +1425,7 @@ export class Orchestrator {
     if (typeof ref !== 'string') throw new BizziError('bad_request', 'workspace must be a workspace id or path');
     const all = this.#d.workspaces.list();
     const ws = all.find((w) => w.id === ref) ?? all.find((w) => w.path === ref.replace(/\/+$/, ''));
-    if (!ws) throw new BizziError('not_found', `workspace ${ref} is not registered on ${this.#machineName()}`);
+    if (!ws) throw new BizziError('not_found', `workspace ${ref} is not registered on ${this.#machineName()}; register a folder with workspace_add`);
     return ws;
   }
 
@@ -1582,6 +1639,17 @@ function callerMachine(caller: NodeCaller | undefined): string {
     throw new BizziError('bad_request', 'caller is required (helper.* calls come through the hub)');
   }
   return caller.machineId;
+}
+
+/** A checked `workspace_add` request: only the fields that may travel to another machine. */
+function pickWorkspace(req: HelperWorkspaceRequest): HelperWorkspaceRequest {
+  if (typeof req.path !== 'string' || !req.path.trim()) throw new BizziError('bad_request', 'path is required');
+  if (req.name !== undefined && typeof req.name !== 'string') throw new BizziError('bad_request', 'name must be a string');
+  if (req.create !== undefined && typeof req.create !== 'boolean') throw new BizziError('bad_request', 'create must be a boolean');
+  const out: HelperWorkspaceRequest = { path: req.path.trim() };
+  if (req.name?.trim()) out.name = req.name.trim();
+  if (req.create) out.create = true;
+  return out;
 }
 
 /** The fields of a start request that travel to another machine. */

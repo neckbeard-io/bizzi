@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import os from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -106,7 +106,7 @@ test('bizzi-agents MCP: Claude asks Codex to review in a worktree, waits, reads 
   const { session: parent, workspace, client } = await parentWithClient(t, h, { permissionMode: 'acceptEdits' });
 
   const tools = (await client.listTools()).tools.map((x) => x.name).sort();
-  assert.deepEqual(tools, ['machines_list', 'native_sessions_list', 'session_answer', 'session_interrupt', 'session_peek', 'session_read', 'session_send', 'session_start', 'session_stop', 'session_wait', 'sessions_list', 'sessions_overview']);
+  assert.deepEqual(tools, ['machines_list', 'native_sessions_list', 'session_answer', 'session_interrupt', 'session_peek', 'session_read', 'session_send', 'session_start', 'session_stop', 'session_wait', 'sessions_list', 'sessions_overview', 'workspace_add']);
 
   const started = await call(client, 'session_start', {
     agent: 'codex',
@@ -162,6 +162,33 @@ test('bizzi-agents MCP: Claude asks Codex to review in a worktree, waits, reads 
   const stopped = await call(client, 'session_stop', { sessionId: helperId });
   assert.equal(textOf(stopped), 'Stopped.');
   assert.equal(h.node.sessions.get(helperId).session.status, 'ended');
+});
+
+test('bizzi-agents MCP: workspace_add registers a new folder, then session_start runs a helper in it', async (t) => {
+  const h = await harness(t);
+  const { client } = await parentWithClient(t, h, { permissionMode: 'acceptEdits' });
+  const dir = join(dirname(h.repo), 'new', 'project');
+
+  const unknown = await call(client, 'session_start', { agent: 'claude', prompt: 'x', workspace: dir });
+  assert.equal(unknown.isError, true);
+  assert.match(textOf(unknown), /not registered .*workspace_add/);
+
+  const added = await call(client, 'workspace_add', { path: dir, name: 'Project', create: true });
+  assert.equal(added.isError, undefined, textOf(added));
+  const sc = added.structuredContent!;
+  assert.equal(sc.added, true);
+  assert.equal(sc.name, 'Project');
+  assert.equal(sc.kind, 'dir');
+  assert.equal(sc.path, realpathSync(dir));
+  assert.match(textOf(added), /Registered workspace Project \(dir\) at .* on /);
+
+  const again = await call(client, 'workspace_add', { path: dir });
+  assert.equal(again.structuredContent!.added, false);
+  assert.equal(again.structuredContent!.workspaceId, sc.workspaceId);
+
+  const started = await call(client, 'session_start', { agent: 'claude', prompt: 'hello', workspace: dir });
+  assert.equal(started.isError, undefined, textOf(started));
+  assert.equal(h.node.sessions.get(started.structuredContent!.sessionId as string).session.workspaceId, sc.workspaceId);
 });
 
 test('bizzi-agents MCP: auth, ownership, guardrail errors and child cascade', async (t) => {

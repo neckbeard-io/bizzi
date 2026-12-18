@@ -23,6 +23,8 @@ import type {
   HelperStartResult,
   HelperWaitResult,
   HelperWaitUntil,
+  HelperWorkspaceRequest,
+  HelperWorkspaceResult,
   HistorySearchResult,
   InputBlock,
   InstallAction,
@@ -592,6 +594,14 @@ export interface Methods {
   'helper.start': {
     params: MachineTarget & { caller?: NodeCaller; parent: HelperParent; request: HelperStartRequest };
     result: HelperStartResult;
+  };
+  /**
+   * Node-to-node, through the hub: a session on the caller's machine registers a folder here as a
+   * workspace (the `workspace_add` tool), e.g. to start a helper in it. Same guardrails as locally.
+   */
+  'helper.workspace': {
+    params: MachineTarget & { caller?: NodeCaller; parent: HelperParent; request: HelperWorkspaceRequest };
+    result: HelperWorkspaceResult;
   };
   /** The other helper tools for a cross-machine helper; only its parent (`parentId` on `caller`) may use them. */
   'helper.send': {

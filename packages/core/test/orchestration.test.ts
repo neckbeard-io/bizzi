@@ -323,6 +323,43 @@ test('startHelper clamps the helper permission mode and validates input', async 
   await rejects(node.orchestration.startHelper(parent.id, { agent: 'claude', prompt: 'x', workspace: '/nowhere' }), 'not_found');
 });
 
+test('addWorkspace: registers or creates a folder, refused for read-only callers, create needs edit rights', async (t) => {
+  const { node, workspace, tmp } = await setup(t);
+  const orch = node.orchestration;
+  const session = async (permissionMode: string) => {
+    const { session: s } = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude', permissionMode });
+    return s.id;
+  };
+  const edits = await session('acceptEdits');
+  const asks = await session('default');
+  const readOnly = await session('plan');
+
+  const fresh = join(tmp.path, 'fresh');
+  await rejects(orch.addWorkspace(edits, { path: fresh }), 'not_found', /does not exist/);
+  await rejects(orch.addWorkspace(asks, { path: fresh, create: true }), 'conflict', /create the folder yourself/);
+  await rejects(orch.addWorkspace(readOnly, { path: workspace.path }), 'conflict', /read-only/);
+  await rejects(orch.addWorkspace(edits, { path: 'relative/dir', create: true }), 'bad_request', /absolute/);
+  await rejects(orch.addWorkspace(edits, { path: ' ' }), 'bad_request', /path is required/);
+
+  const r = await orch.addWorkspace(edits, { path: fresh, create: true, name: ' Fresh ' });
+  assert.equal(r.added, true);
+  assert.equal(r.workspace.name, 'Fresh');
+  assert.equal(r.machine, node.machine.name);
+  assert.ok(node.workspaces.list().some((w) => w.id === r.workspace.id));
+  // A caller that asks first may still register a folder that exists; a known one comes back as is.
+  const known = await orch.addWorkspace(asks, { path: fresh });
+  assert.deepEqual([known.added, known.workspace.id], [false, r.workspace.id]);
+  // A hidden workspace (bizzi's own) becomes the user's when a session registers it.
+  const { workspace: hidden } = await node.call('workspace.create', { path: join(tmp.path, 'home'), create: true, hidden: true });
+  const shown = await orch.addWorkspace(asks, { path: hidden.path });
+  assert.equal(shown.added, true);
+  assert.equal(shown.workspace.hidden, undefined);
+
+  const h = await orch.startHelper(edits, { agent: 'claude', prompt: 'x', workspace: r.workspace.path });
+  assert.equal(h.workspace.id, r.workspace.id);
+  await rejects(orch.addWorkspace(edits, { path: fresh, machine: 'elsewhere' }), 'machine_offline');
+});
+
 test('budgets: turns and tokens stop at the turn boundary; send refused; metered-only usd; tree cap', async (t) => {
   const metered = new FakeAdapter({ agent: 'opencode', probe: { billing: 'metered' }, usage: { inputTokens: 100, outputTokens: 50, costUsd: 0.4 } });
   const plan = new FakeAdapter({ agent: 'codex', probe: { billing: 'plan' }, usage: { inputTokens: 100, outputTokens: 50, costUsd: 0.4 } });

@@ -7,6 +7,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 ## Unreleased
 
 ### Added
+- Agents can now register a folder as a workspace, and create the folder if needed, on this machine or another one, then start a session there. Asking an agent to "start a session in a new ~/repo/x" no longer stops at "add the workspace in bizzi first". The new workspace shows in your sidebar like one you added.
 - The prompt pinned at the top of a conversation can now be copied: select any part of it, or click its copy button to copy all of it.
 - Move around the sidebar's machine › workspace › session tree with the arrow keys: ↑ and ↓ go from row to row, → opens a folded machine, workspace or session with helpers (or steps into it when it's open), and ← folds it (or steps out to the row above it). Home and End jump to the first and last row.
 - Clicking a session in the sidebar now keeps the focus on its row, so the arrow keys go on moving through the tree; start typing and the session's message box takes over with what you typed.

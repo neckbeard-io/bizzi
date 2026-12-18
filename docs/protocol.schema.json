@@ -789,6 +789,15 @@
         "$ref": "#/$defs/result:helper.start"
       }
     },
+    "helper.workspace": {
+      "description": "Node-to-node, through the hub: a session on the caller's machine registers a folder here as a workspace (the `workspace_add` tool), e.g. to start a helper in it. Same guardrails as locally.",
+      "params": {
+        "$ref": "#/$defs/params:helper.workspace"
+      },
+      "result": {
+        "$ref": "#/$defs/result:helper.workspace"
+      }
+    },
     "helper.send": {
       "description": "The other helper tools for a cross-machine helper; only its parent (`parentId` on `caller`) may use them.",
       "params": {
@@ -3385,6 +3394,42 @@
         "ended"
       ]
     },
+    "HelperWorkspaceRequest": {
+      "description": "The `workspace_add` arguments, as sent to the target machine (`helper.workspace`).",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Absolute path on the target machine (`~` is its home).",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "create": {
+          "description": "Create the folder when it doesn't exist.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "HelperWorkspaceResult": {
+      "type": "object",
+      "properties": {
+        "workspace": {
+          "$ref": "#/$defs/WorkspaceInfo"
+        },
+        "added": {
+          "description": "false when the folder was already a registered workspace.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "workspace",
+        "added"
+      ]
+    },
     "HistoryHit": {
       "type": "object",
       "properties": {
@@ -4687,6 +4732,7 @@
         "container.stop",
         "session.forkTo",
         "helper.start",
+        "helper.workspace",
         "helper.send",
         "helper.interrupt",
         "helper.stop",
@@ -7075,6 +7121,25 @@
             },
             "params": {
               "$ref": "#/$defs/params:helper.start"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "helper.workspace"
+            },
+            "params": {
+              "$ref": "#/$defs/params:helper.workspace"
             }
           }
         },
@@ -10894,6 +10959,31 @@
         }
       ]
     },
+    "params:helper.workspace": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/MachineTarget"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "caller": {
+              "$ref": "#/$defs/NodeCaller"
+            },
+            "parent": {
+              "$ref": "#/$defs/HelperParent"
+            },
+            "request": {
+              "$ref": "#/$defs/HelperWorkspaceRequest"
+            }
+          },
+          "required": [
+            "parent",
+            "request"
+          ]
+        }
+      ]
+    },
     "params:history.brief": {
       "type": "object",
       "properties": {
@@ -12907,6 +12997,9 @@
     },
     "result:helper.wait": {
       "$ref": "#/$defs/HelperWaitResult"
+    },
+    "result:helper.workspace": {
+      "$ref": "#/$defs/HelperWorkspaceResult"
     },
     "result:history.brief": {
       "type": "object",

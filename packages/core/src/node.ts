@@ -21,6 +21,7 @@ import {
   type MethodResult,
   type HelperParent,
   type HelperStartRequest,
+  type HelperWorkspaceRequest,
   type InputBlock,
   type NodeCaller,
   type SessionEventBody,
@@ -271,6 +272,7 @@ const MACHINE_TARGET_METHODS: ReadonlySet<string> = new Set([
   'helper.stop',
   'helper.wait',
   'helper.read',
+  'helper.workspace',
   'fork.prepare',
   'fork.receive',
 ] satisfies DispatchMethod[]);
@@ -1048,6 +1050,7 @@ class Node implements BizziNode {
         if (path) opts.path = path;
         return this.orchestration.remoteRead(p.caller as NodeCaller, reqString(p, 'parentId'), reqString(p, 'sessionId'), opts);
       },
+      'helper.workspace': (p) => this.orchestration.addWorkspaceForRemote(p.caller as NodeCaller, p.parent as HelperParent, p.request as HelperWorkspaceRequest),
       'fork.prepare': (p) => this.forks.prepare(p.caller as NodeCaller, p as unknown as MethodParams<'fork.prepare'>),
       'fork.receive': (p) => this.forks.receive(p.caller as NodeCaller, p as unknown as MethodParams<'fork.receive'>),
 

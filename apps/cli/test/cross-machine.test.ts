@@ -306,6 +306,18 @@ test('cross-machine helper: start on B, wait, read, send; guardrails, budget, ow
   assert.equal(viaMcp.machineId, b.node.machine.id);
   assert.equal(viaMcp.scope, 'detached');
 
+  // workspace_add on the mini: a new folder there (its own `~`), then a helper in it.
+  const dirB = join(b.dir, 'new-project');
+  const added = await orch.addWorkspace(parent.id, { machine: 'mini', path: dirB, create: true });
+  assert.deepEqual([added.added, added.machine, added.workspace.machineId], [true, 'mini', b.node.machine.id]);
+  assert.ok(existsSync(dirB));
+  assert.ok(b.node.workspaces.list().some((x) => x.id === added.workspace.id));
+  assert.ok(!a.node.workspaces.list().some((x) => x.id === added.workspace.id));
+  const inNew = await orch.startHelper(parent.id, { machine: 'mini', agent: 'claude', prompt: 'in the new folder', workspace: added.workspace.id });
+  assert.equal(inNew.session.workspaceId, added.workspace.id);
+  await orch.stop(parent.id, inNew.session.id);
+  await rejectsWith(b.node.dispatch('helper.workspace', { parent: { sessionId: parent.id, agent: 'claude', depth: 0 }, request: { path: dirB } }), 'bad_request', /caller/);
+
   // Cascade: stopping the parent on A stops its child helper on B; the detached one carries on.
   await client.call('session.stop', { sessionId: parent.id });
   await waitFor(() => b.node.sessions.get(helper.id).session.status === 'ended', 'remote child stopped with its parent');

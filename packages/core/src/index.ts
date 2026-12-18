@@ -69,6 +69,8 @@ export {
   clampPermission,
   isInside,
   permissionLevel,
+  type AddWorkspaceRequest,
+  type AddWorkspaceResult,
   type AnswerRequest,
   type AnswerResult,
   linkedWorkspace,
