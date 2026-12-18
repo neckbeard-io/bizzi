@@ -60,9 +60,19 @@ export function useIsWide(): boolean {
  * opened session is ready to type into. Only with a hardware keyboard: on touch-only phones and tablets focus
  * pops up the on-screen keyboard over what you opened. Leaves
  * focus alone when you're already typing somewhere else or a dialog is open, and on the sidebar tree's row
- * you opened it from, so the arrow keys keep walking the tree (typing a character there moves into `ref`:
- * `data-message-box`, MachineTree's `onTreeKey`).
+ * you opened it from with the keyboard, so the arrow keys keep walking the tree (typing a character there
+ * moves into `ref`: `data-message-box`, MachineTree's `onTreeKey`). A row clicked with the mouse also takes
+ * focus, but there the caret still goes to `ref`.
  */
+/**
+ * Focus on a sidebar tree row that came from the keyboard. Clicking a row's link focuses it too, but only
+ * keyboard focus (Tab, the tree's arrow keys, Enter) matches `:focus-visible`.
+ */
+function keyboardOnTreeRow(active: Element): boolean {
+  const row = active.closest('[data-tree-item]');
+  return row !== null && row.matches(':focus-visible');
+}
+
 export function useFocusOnOpen(ref: RefObject<HTMLTextAreaElement | HTMLInputElement | null>, enabled: boolean): void {
   const keyboard = useHasKeyboard();
   // A pane that isn't focused (restored beside others) leaves the caret where it is: focusing into it
@@ -75,7 +85,7 @@ export function useFocusOnOpen(ref: RefObject<HTMLTextAreaElement | HTMLInputEle
     done.current = true;
     if (background) return;
     const active = document.activeElement;
-    if (active && active !== document.body && active !== el && (active.matches('input, textarea, select, [contenteditable]') || active.closest('[role="dialog"], [data-tree-item]'))) return;
+    if (active && active !== document.body && active !== el && (active.matches('input, textarea, select, [contenteditable]') || active.closest('[role="dialog"]') || keyboardOnTreeRow(active))) return;
     el.focus({ preventScroll: true });
     const end = el.value.length;
     el.setSelectionRange(end, end);
