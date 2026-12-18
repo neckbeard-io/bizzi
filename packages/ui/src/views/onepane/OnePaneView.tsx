@@ -349,6 +349,7 @@ function RouteComposer(props: { sessionId?: string; onMakeRule: (workspaceId: st
               {images ? <AttachImageButton draft={draft} /> : null}
               <textarea
                 ref={ref}
+                data-message-box
                 rows={1}
                 value={text}
                 onChange={(e) => onEdit(e.target.value, e.target.selectionStart)}

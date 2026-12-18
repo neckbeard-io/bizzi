@@ -34,7 +34,7 @@ import { HOTKEYS, hotkeyLabel } from '../../lib/hotkeys.ts';
 import { LABEL_COLOR_NAME, labelVar, machineTagsLabel } from '../../lib/labels.ts';
 import { routeHref } from '../../lib/router.ts';
 import { AGENT_LABEL, MARK_LABEL, MARK_TEXT, pendingUpdatesLabel, visibleMarks } from '../../lib/states.ts';
-import { MAX_NEST_INDENT, TREE_NAV_KEYS, groupWorkspaces, layoutSessionTree, readCollapsed, treeNavAction } from '../../lib/sidebarTree.ts';
+import { MAX_NEST_INDENT, TREE_NAV_KEYS, groupWorkspaces, isTypingKey, layoutSessionTree, readCollapsed, treeNavAction } from '../../lib/sidebarTree.ts';
 import type { WorkspaceGroup } from '../../lib/sidebarTree.ts';
 import { loadJson, saveJson } from '../../lib/storage.ts';
 import { machineMenu, sessionMenu, workspaceMenu } from '../menus.ts';
@@ -62,8 +62,9 @@ const ROW_HOVER = 'hover:bg-row-hover';
  *
  * Auto width (Shell): elements marked `data-fit-ignore` (session rows, notes) don't widen the sidebar.
  *
- * Keyboard: with a row focused, ↑/↓ move between rows and →/← open and close the ones with children
- * (`onTreeKey`). Each row's link carries `data-tree-item` and `data-tree-level`, its caret `data-tree-toggle`,
+ * Keyboard: with a row focused, ↑/↓ move between rows and →/← open and close the ones with children, and
+ * typing a character moves into the open page's message box (`onTreeKey`). Opening a session from a row
+ * leaves focus on the row (`useFocusOnOpen`), so the arrows keep working. Each row's link carries `data-tree-item` and `data-tree-level`, its caret `data-tree-toggle`,
  * and the row around both `data-tree-row`.
  */
 export function MachineTree(props: {
@@ -126,8 +127,21 @@ export function MachineTree(props: {
   );
 }
 
-/** Arrow keys on a focused row: walks the visible `data-tree-item` links in order (see `treeNavAction`). */
+/**
+ * Keys on a focused row: arrows walk the visible `data-tree-item` links in order (see `treeNavAction`); a
+ * typed character moves into the open page's message box.
+ */
 function onTreeKey(e: KeyboardEvent<HTMLDivElement>): void {
+  if (isTypingKey(e)) {
+    // Not prevented: the key goes on to the box, which has focus by the time the character is typed.
+    const box = messageBox();
+    if (box) {
+      box.focus({ preventScroll: true });
+      const end = box.value.length;
+      box.setSelectionRange(end, end);
+    }
+    return;
+  }
   if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || !TREE_NAV_KEYS.has(e.key)) return;
   const target = e.target instanceof Element ? e.target : null;
   // The row's link, or (focus on its caret or a hover action) the link of the row it sits in.
@@ -146,6 +160,12 @@ function onTreeKey(e: KeyboardEvent<HTMLDivElement>): void {
     toggleOf(current)?.click();
     current.focus();
   }
+}
+
+/** The open page's message box (`data-message-box`): the focused pane's when there are several. */
+function messageBox(): HTMLTextAreaElement | null {
+  const boxes = Array.from(document.querySelectorAll<HTMLTextAreaElement>('textarea[data-message-box]')).filter((b) => !b.disabled);
+  return boxes.find((b) => b.closest('[data-pane]')?.hasAttribute('data-focused')) ?? (boxes.length === 1 ? boxes[0]! : null);
 }
 
 function MachineSection(props: {

@@ -59,7 +59,9 @@ export function useIsWide(): boolean {
  * Puts the caret (at the end of any draft) in `ref` once, the first time `enabled` is true, so a freshly
  * opened session is ready to type into. Only with a hardware keyboard: on touch-only phones and tablets focus
  * pops up the on-screen keyboard over what you opened. Leaves
- * focus alone when you're already typing somewhere else or a dialog is open.
+ * focus alone when you're already typing somewhere else or a dialog is open, and on the sidebar tree's row
+ * you opened it from, so the arrow keys keep walking the tree (typing a character there moves into `ref`:
+ * `data-message-box`, MachineTree's `onTreeKey`).
  */
 export function useFocusOnOpen(ref: RefObject<HTMLTextAreaElement | HTMLInputElement | null>, enabled: boolean): void {
   const keyboard = useHasKeyboard();
@@ -73,7 +75,7 @@ export function useFocusOnOpen(ref: RefObject<HTMLTextAreaElement | HTMLInputEle
     done.current = true;
     if (background) return;
     const active = document.activeElement;
-    if (active && active !== document.body && active !== el && (active.matches('input, textarea, select, [contenteditable]') || active.closest('[role="dialog"]'))) return;
+    if (active && active !== document.body && active !== el && (active.matches('input, textarea, select, [contenteditable]') || active.closest('[role="dialog"], [data-tree-item]'))) return;
     el.focus({ preventScroll: true });
     const end = el.value.length;
     el.setSelectionRange(end, end);

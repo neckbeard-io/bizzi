@@ -4,7 +4,7 @@ import { BizziClient } from '@bizzi/client';
 import type { ChannelEvent } from '@bizzi/protocol';
 import { isEmptyPrefs, mergePrefs, prefsDiff, reconcilePrefs } from '../src/lib/prefs.ts';
 import { desktopRedirect, parseHash, phoneStartRedirect, routeHref } from '../src/lib/router.ts';
-import { IDLE_FOLD_AT, readGroupBy, readSectionFolds, sectionFolded, treeNavAction } from '../src/lib/sidebarTree.ts';
+import { IDLE_FOLD_AT, readGroupBy, readSectionFolds, sectionFolded, isTypingKey, treeNavAction } from '../src/lib/sidebarTree.ts';
 import {
   AUTO_MAX,
   AUTO_MIN,
@@ -196,4 +196,13 @@ test('arrow keys walk the sidebar tree and open and close rows with children', (
   // An open row with nothing visible under it: → does nothing.
   assert.equal(treeNavAction([{ level: 1, expanded: true }, { level: 1 }], 0, 'ArrowRight'), null);
   assert.equal(treeNavAction(rows, 0, 'x'), null);
+});
+
+test('typing a character on a tree row counts as typing; chords, Space and named keys do not', () => {
+  const k = (key: string, mods: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean }> = {}) => isTypingKey({ key, metaKey: false, ctrlKey: false, altKey: false, ...mods });
+  assert.deepEqual(['a', 'Z', '7', '/', 'é'].map((key) => k(key)), [true, true, true, true, true]);
+  assert.deepEqual(['ArrowDown', 'Enter', 'Tab', 'Escape', ' ', 'Dead', 'Process'].map((key) => k(key)), [false, false, false, false, false, false, false]);
+  assert.equal(k('k', { metaKey: true }), false);
+  assert.equal(k('n', { ctrlKey: true }), false);
+  assert.equal(k('∑', { altKey: true }), false);
 });
