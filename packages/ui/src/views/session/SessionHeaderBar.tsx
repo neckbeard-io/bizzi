@@ -35,7 +35,7 @@ export function SessionHeaderBar(props: { session: SessionInfo }): ReactNode {
       {s.budget ? <BudgetTag budget={s.budget} spent={s.billing === 'metered' ? spent : undefined} /> : null}
       {s.spawnedBy ? (
         <span className="truncate text-muted">
-          helper{s.scope === 'detached' ? ' (detached)' : ''} of{' '}
+          {s.scope === 'detached' ? 'started by' : 'helper of'}{' '}
           <a className="text-fg hover:underline" href={routeHref({ name: 'session', sessionId: s.spawnedBy, tab: 'chat' })}>
             {parent?.title || s.spawnedBy}
           </a>

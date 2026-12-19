@@ -97,17 +97,26 @@ export function sessionContextUsage(s: BizziState, session: SessionInfo): Sessio
   return c && c.window > 0 ? c : undefined;
 }
 
-/** A helper started by another session (spec §12.1) whose parent is known. */
+/**
+ * Handed off (spec §12.1): another session started it as `detached`, so it stands on its own. Lists show it as
+ * a top-level row of its own workspace, never under the session that started it.
+ */
+function isDetached(session: SessionInfo): boolean {
+  return session.scope === 'detached';
+}
+
+/** A `child` helper started by another session (spec §12.1) whose parent is known. */
 export function isNestedHelper(s: BizziState, session: SessionInfo): boolean {
-  return session.spawnedBy !== undefined && session.spawnedBy in s.sessions;
+  return session.spawnedBy !== undefined && !isDetached(session) && session.spawnedBy in s.sessions;
 }
 
 /**
  * The parent a helper nests under in the sidebar: the session that started it, when that session is known,
- * still live (not ended) and on the same machine. Otherwise the helper is a top-level row of its own workspace.
+ * still live (not ended) and on the same machine. Otherwise, or when it was started detached, it is a top-level
+ * row of its own workspace.
  */
 export function liveParent(s: BizziState, session: SessionInfo): SessionInfo | null {
-  const p = session.spawnedBy !== undefined ? s.sessions[session.spawnedBy] : undefined;
+  const p = session.spawnedBy !== undefined && !isDetached(session) ? s.sessions[session.spawnedBy] : undefined;
   if (!p || p.id === session.id || p.machineId !== session.machineId || !sessionMarkState(s, p)) return null;
   return p;
 }
@@ -119,7 +128,7 @@ function liveHelperTree(s: BizziState, rootId: string): { session: SessionInfo; 
   const seen = new Set<string>([rootId]);
   const walk = (parent: SessionInfo, depth: number): void => {
     for (const c of byParent.get(parent.id) ?? []) {
-      if (seen.has(c.id) || c.machineId !== parent.machineId || !sessionMarkState(s, c)) continue;
+      if (seen.has(c.id) || isDetached(c) || c.machineId !== parent.machineId || !sessionMarkState(s, c)) continue;
       seen.add(c.id);
       out.push({ session: c, depth, parent });
       walk(c, depth + 1);
@@ -147,14 +156,14 @@ export function sessionMarkState(s: BizziState, session: SessionInfo): MarkState
   return isDoneUnseen(s, session) ? 'done' : 'idle';
 }
 
-/** Live helpers of a session, recursively (helpers of helpers too), depth-first in start order. */
+/** The helpers that end with a session, recursively (helpers of helpers too), depth-first in start order. Detached ones carry on. */
 export function selectDescendants(s: BizziState, sessionId: string): SessionInfo[] {
   const { byParent } = sessionIndex(s);
   const out: SessionInfo[] = [];
   const seen = new Set<string>([sessionId]);
   const walk = (id: string): void => {
     for (const c of byParent.get(id) ?? []) {
-      if (seen.has(c.id)) continue;
+      if (seen.has(c.id) || isDetached(c)) continue;
       seen.add(c.id);
       out.push(c);
       walk(c.id);
@@ -385,7 +394,7 @@ export function selectWorkspaceBreakdown(s: BizziState, workspaceId: string): Se
       }
       const helpers = depth === 0 ? tree.length : countBelow(rows, session.id);
       if (helpers > 0) line.helpers = helpers;
-      const ended = (byParent.get(session.id) ?? []).filter((c) => c.machineId === session.machineId && !sessionMarkState(s, c)).length;
+      const ended = (byParent.get(session.id) ?? []).filter((c) => !isDetached(c) && c.machineId === session.machineId && !sessionMarkState(s, c)).length;
       if (ended > 0) line.endedHelpers = ended;
       out.push(line);
     }
@@ -605,8 +614,8 @@ export interface SessionTreeRow {
 
 /**
  * Sessions of a workspace with helpers nested under their parent (spec §12.1): parents most recent first,
- * then each one's helpers (recursively) in start order. A helper whose parent is in another workspace (or
- * unknown) is a top-level row here.
+ * then each one's helpers (recursively) in start order. A detached session, or a helper whose parent is in
+ * another workspace (or unknown), is a top-level row here.
  */
 export function selectNestedSessions(s: BizziState, workspaceId: string): SessionTreeRow[] {
   const { byWorkspace } = sessionIndex(s);
@@ -616,9 +625,9 @@ export function selectNestedSessions(s: BizziState, workspaceId: string): Sessio
   // The workspace's hive first (spec §12.6), then the rest most recent first.
   const list = [...all.filter((x) => x.role === 'hive' && x.status !== 'ended'), ...all.filter((x) => x.role !== 'hive' || x.status === 'ended')];
   for (const session of list) {
-    if (session.spawnedBy && here.has(session.spawnedBy)) continue;
+    if (session.spawnedBy && !isDetached(session) && here.has(session.spawnedBy)) continue;
     out.push({ session, depth: 0 });
-    out.push(...selectHelperTree(s, session.id));
+    out.push(...helperRows(s, session.id, false));
   }
   return out;
 }
@@ -646,14 +655,18 @@ export function sessionSectionsEqual(a: WorkspaceSessionSections, b: WorkspaceSe
   return treeRowsEqual(a.open, b.open) && treeRowsEqual(a.ended, b.ended);
 }
 
-/** A session's helpers as tree rows (depth 1 = direct helper). */
+/** Everything a session started, as tree rows (depth 1 = direct helper), detached sessions included: its page lists them and what they cost. */
 export function selectHelperTree(s: BizziState, rootId: string): SessionTreeRow[] {
+  return helperRows(s, rootId, true);
+}
+
+function helperRows(s: BizziState, rootId: string, detached: boolean): SessionTreeRow[] {
   const { byParent } = sessionIndex(s);
   const out: SessionTreeRow[] = [];
   const seen = new Set<string>([rootId]);
   const walk = (id: string, depth: number): void => {
     for (const c of byParent.get(id) ?? []) {
-      if (seen.has(c.id)) continue;
+      if (seen.has(c.id) || (!detached && isDetached(c))) continue;
       seen.add(c.id);
       out.push({ session: c, depth });
       walk(c.id, depth + 1);

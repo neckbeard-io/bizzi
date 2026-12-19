@@ -43,6 +43,8 @@ export const SERVER_INSTRUCTIONS = [
   'Sessions run only in registered workspaces. To start one in a folder that is not one yet (a new repo, another ' +
     'project), register it with workspace_add (`create: true` makes the folder too), then pass its path or id to ' +
     'session_start `workspace`. The user sees it in their sidebar like one they added.',
+  'When the user asks you to hand work off, or to start a new session for them to carry on in, use `scope: "detached"`: ' +
+    'it becomes a session of its own in its workspace and keeps going without you. Don\'t wait on it.',
 ].join('\n');
 
 /** Short note appended to the system prompt of sessions that get these tools. */
@@ -129,8 +131,9 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
         'Start a helper session with any agent installed on this machine (or on `machine`) and send it `prompt`. Returns ' +
         'its sessionId right away; use session_wait / session_read for the result. The helper starts fresh: put ' +
         'everything it needs in the prompt. `worktree: "<branch>"` runs it in a git worktree of the workspace (created ' +
-        'if needed) so its edits stay separate. `scope: "child"` (default) stops it when you stop; "detached" outlives ' +
-        'you. Its permission mode is never looser than yours. On another machine it works on that machine\'s copy of ' +
+        'if needed) so its edits stay separate. `scope: "child"` (default) is a helper of yours: listed under you, and ' +
+        'it stops when you stop. "detached" hands the work off: it outlives you and the user finds it as a session of ' +
+        'its own in its workspace, not under you; use it when they ask for a new session or a handoff. Its permission mode is never looser than yours. On another machine it works on that machine\'s copy of ' +
         'the files (commit and push anything it should see first); an offline machine fails right away. ' +
         '`resume: "<ref>"` continues one of the agent\'s own earlier conversations (see native_sessions_list) instead ' +
         'of starting fresh; `prompt` is then the next message in it.',
@@ -146,7 +149,7 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
         model: z.string().optional(),
         permissionMode: z.string().optional().describe("Agent permission mode; clamped to be no looser than yours. Omit it to use yours (same agent) or the agent's default."),
         effort: z.string().optional(),
-        scope: z.enum(['child', 'detached']).optional(),
+        scope: z.enum(['child', 'detached']).optional().describe('child (default): your helper. detached: a handoff, a session of its own.'),
         title: z.string().optional().describe('Shown in the session list. Default: the start of the prompt.'),
         resume: z
           .string()

@@ -29,6 +29,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - Docker installs can add the optional **bizzi-updater** sidecar (`COMPOSE_PROFILES=updater`, see deploy/README.md). When a release needs a newer image, the hub can ask it to pull that image and recreate the hub and node containers with the same settings. If a new container doesn't come up healthy, the updater switches back to the old one. Only the sidecar gets the Docker socket, never the node your agents run in.
 
 ### Changed
+- When an agent hands work off to a new session, that session now appears in the workspace it runs in, like one you started yourself, instead of being tucked under the session that started it. Its header links back to where it came from. Helpers that work for a session still sit under it.
 - Agents now save memories to the current workspace when they don't name a scope.
 - A running session's status badge is now green and a little larger, so it's easier to spot.
 - A desktop app on a hub now takes its version from the hub instead of following its own GitHub channel: it installs exactly the release the hub put on that machine, when that machine's **Ask first**, **Fast** or **Pinned** says so, so the app and the hub never drift apart. Settings › Updates shows the hub's choice and links to the Fleet page. On its own, without a hub, the app still updates from GitHub as before.
