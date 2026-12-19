@@ -374,6 +374,41 @@ test('helpers nest under the session that started them, wherever they run; workt
   assert.equal(nextSessionAfterClose(st, 'h1'), 'h2');
 });
 
+test('a detached session is a top-level row of its own workspace while the session that started it is live', () => {
+  const st = state(
+    [
+      sess('lead', { updatedAt: T(9) }),
+      sess('child', { spawnedBy: 'lead', scope: 'child', createdAt: T(1) }),
+      sess('handoff', { spawnedBy: 'lead', scope: 'detached', workspaceId: 'w2', status: 'running', createdAt: T(2) }),
+      sess('handoff-helper', { spawnedBy: 'handoff', scope: 'child', workspaceId: 'w2', createdAt: T(3) }),
+      sess('here', { spawnedBy: 'lead', scope: 'detached', updatedAt: T(5), createdAt: T(4) }),
+      sess('done', { spawnedBy: 'lead', scope: 'detached', workspaceId: 'w2', status: 'ended', createdAt: T(5) }),
+    ],
+    { workspaces: { w1: ws('w1'), w2: ws('w2') } },
+  );
+  const rows = (id: string) => selectWorkspaceBreakdown(st, id).map((l) => [l.sessionId, l.depth, l.parentId ?? null, l.helpers ?? 0, l.endedHelpers ?? 0]);
+  assert.deepEqual(rows('w1'), [
+    ['lead', 0, null, 1, 0],
+    ['child', 1, 'lead', 0, 0],
+    ['here', 0, null, 0, 0],
+  ]);
+  assert.deepEqual(rows('w2'), [
+    ['handoff', 0, null, 1, 0],
+    ['handoff-helper', 1, 'handoff', 0, 0],
+  ]);
+  // Its state shows on its own workspace's mark, not on the mark of the session that started it.
+  assert.deepEqual(selectWorkspaceRow(st, 'w1').marks.map((m) => [m.sessionId, m.state, m.helpers]).sort(), [['here', 'idle', 0], ['lead', 'idle', 1]]);
+  assert.deepEqual(selectWorkspaceRow(st, 'w2').marks.map((m) => [m.sessionId, m.state, m.helpers]), [['handoff', 'working', 1]]);
+  assert.equal(selectWorktreeUse(st, 'w2'), 'sessions');
+  // Once ended it is in its workspace's "Ended" group, and the workspace page lists it the same way.
+  assert.deepEqual(selectEndedSessions(st, 'w2').map((x) => x.id), ['done']);
+  assert.deepEqual(selectNestedSessions(st, 'w1').map((r) => `${r.session.id}@${r.depth}`), ['lead@0', 'child@1', 'here@0']);
+  // The page of the session that started it still lists it, with what it cost.
+  assert.deepEqual(selectHelperTreeModel(st, 'lead')?.nodes.map((n) => n.sessionId), ['lead', 'child', 'handoff', 'handoff-helper', 'here', 'done']);
+  // Closing the starter doesn't end it, so it can be the next session shown.
+  assert.equal(nextSessionAfterClose(st, 'lead'), 'here');
+});
+
 test('helpers on another machine are not nested under their parent', () => {
   const st = state([sess('lead'), sess('remote', { spawnedBy: 'lead', machineId: 'm2', workspaceId: 'w9' })]);
   assert.deepEqual(selectWorkspaceBreakdown(st, 'w1').map((l) => l.sessionId), ['lead']);
