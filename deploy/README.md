@@ -260,9 +260,11 @@ then `docker compose up -d`. `docker compose logs updater` should say `bizzi-upd
   it's removed, the old one is renamed back and started, the tag points at the previous image again,
   and the hub is left alone. A container a crashed updater left renamed gets its name back when the
   updater next starts.
-- **Track tag, not a pinned version.** The updater pulls the tag your compose file names (`latest` or
-  `dev`) and records the new image the way compose does. A later `docker compose up -d` then sees
-  nothing to change and leaves the containers alone. With a pinned version (`BIZZI_TAG=0.2.1`) the
+- **Track tag, not a pinned version.** Name `latest` or `dev` in your compose file. The updater pulls
+  that tag, or the release the hub asks for, and then points the tag at the image now running and
+  records it the way compose does. A later `docker compose up -d` then sees nothing to change and
+  leaves the containers alone. The updater reads the tag from its own container, so give it the same
+  `BIZZI_TAG` as the hub and node. With a pinned version (`BIZZI_TAG=0.2.1`) the
   updater can still pull another tag, but compose would put the pinned image back on the next `up`.
   The trade-off: with a track tag, a `docker compose pull` by hand also moves you to the newest image
   of the track, and which version you run is whatever the tag named when it was pulled. Pin a version

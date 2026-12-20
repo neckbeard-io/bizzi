@@ -16,6 +16,7 @@ import {
   parseDockerHost,
   parseImageRef,
   parseRepository,
+  trackTagOf,
   type UpdateOperation,
 } from '../src/index.ts';
 import { FakeDocker } from './fake-docker.ts';
@@ -24,7 +25,7 @@ const NODE = 'ghcr.io/acme/bizzi-node:dev';
 const HUB = 'ghcr.io/acme/bizzi-hub:dev';
 const TOKEN = 'x'.repeat(40);
 
-async function setup(o: { newNode?: Parameters<FakeDocker['addImage']>[1]; newHub?: Parameters<FakeDocker['addImage']>[1] } = {}) {
+async function setup(o: { newNode?: Parameters<FakeDocker['addImage']>[1]; newHub?: Parameters<FakeDocker['addImage']>[1]; trackTag?: string } = {}) {
   const fake = new FakeDocker();
   await fake.listen();
   fake.addImage(NODE, { level: 1 });
@@ -43,6 +44,7 @@ async function setup(o: { newNode?: Parameters<FakeDocker['addImage']>[1]; newHu
     docker: new Docker({ socketPath: fake.socketPath }),
     registry: null,
     project: 'bizzi',
+    ...(o.trackTag ? { trackTag: o.trackTag } : {}),
     healthTimeoutMs: 300,
     healthIntervalMs: 5,
     settleMs: 20,
@@ -77,6 +79,14 @@ describe('helpers', () => {
     assert.deepEqual(newerVersionTags(tags, '0.2.1-dev.1'), ['0.2.1-dev.2', '0.2.1']);
     assert.deepEqual(newerVersionTags(tags, '0.2.0'), ['0.2.1']);
     assert.deepEqual(newerVersionTags(tags, null), []);
+  });
+
+  test('track tags', () => {
+    assert.equal(trackTagOf('ghcr.io/acme/bizzi-node:dev'), 'dev');
+    assert.equal(trackTagOf('ghcr.io/acme/bizzi-node'), 'latest');
+    assert.equal(trackTagOf('ghcr.io/acme/bizzi-node:0.2.1-dev.9'), undefined);
+    assert.equal(trackTagOf('ghcr.io/acme/bizzi-node:0.2.1'), undefined);
+    assert.equal(trackTagOf(undefined), undefined);
   });
 
   test('demuxes framed container logs', () => {
@@ -283,6 +293,33 @@ describe('update', () => {
     assert.equal(op.state, 'succeeded', op.error ?? '');
     assert.equal(fake.byName('bizzi-node-1')!.createBody!.Image, 'ghcr.io/acme/bizzi-node:0.3.0');
     assert.equal(fake.find(hub.Id)?.State.Running, true, 'hub untouched');
+    await fake.close();
+  });
+
+  test('after an update to a version, the track tag names the running image, so a later compose up keeps it', async () => {
+    const { fake, updater } = await setup({ trackTag: 'dev' });
+    const release = (version: string, hub: Parameters<FakeDocker['addImage']>[1] = {}) => {
+      const images = { node: fake.addImage(null, { level: 2 }), hub: fake.addImage(null, { level: 2, ...hub }) };
+      fake.remote.set(`ghcr.io/acme/bizzi-node:${version}`, images.node.Id);
+      fake.remote.set(`ghcr.io/acme/bizzi-hub:${version}`, images.hub.Id);
+      return images;
+    };
+    const tags = () => ({ node: fake.tags.get(NODE), hub: fake.tags.get(HUB) });
+
+    // The containers still name the track tag here…
+    const first = release('0.3.0-dev.1');
+    assert.equal((await run(updater, { tag: '0.3.0-dev.1' })).state, 'succeeded');
+    assert.deepEqual(tags(), { node: first.node.Id, hub: first.hub.Id });
+
+    // …and a version from then on, so the updater's own tag says which track it is.
+    const second = release('0.3.0-dev.2');
+    assert.equal((await run(updater, { tag: '0.3.0-dev.2' })).state, 'succeeded');
+    assert.deepEqual(tags(), { node: second.node.Id, hub: second.hub.Id });
+
+    // Only what got updated moves: the hub that rolled back keeps its tag.
+    const third = release('0.3.0-dev.3', { behaviour: 'unhealthy' });
+    assert.equal((await run(updater, { tag: '0.3.0-dev.3' })).state, 'rolled-back');
+    assert.deepEqual(tags(), { node: third.node.Id, hub: second.hub.Id });
     await fake.close();
   });
 
