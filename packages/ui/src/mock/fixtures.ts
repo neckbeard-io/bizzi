@@ -624,7 +624,12 @@ export const SESSIONS: SessionInfo[] = [
     updatedAt: iso(-60 * 4),
     lastSeq: 0,
     // Its last reply asks you something halfway through, not at the end.
-    asks: 'Should the drawer also open when an item is added from a product card? (+1 more)',
+    asks: 'Keep the old mini-cart in the header, or remove it now? (+1 more)',
+    needs: [
+      { kind: 'decision', title: 'Keep the old mini-cart in the header, or remove it now?' },
+      { kind: 'question', title: 'Should adding an item from a product card open the cart drawer?' },
+    ],
+    answer: 'The cart drawer is redesigned and the checkout button stays in view',
   },
   {
     id: 's_ext',

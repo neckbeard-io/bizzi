@@ -54,6 +54,8 @@
   --state-failed: #ee1144;
   --state-idle: #868c9c;
   --state-waiting-foreground: #000000;
+  --state-working-foreground: #ffffff;
+  --state-done-foreground: #ffffff;
   --radius: 0.5rem;
   /* Identity colors (spec §11.1), DEFAULT_LABELS in defaults.ts; resolveTheme derives them per theme. */
   --label-red: #ff1f3d;
@@ -119,6 +121,8 @@
   --state-failed: #ff3333;
   --state-idle: #6c7488;
   --state-waiting-foreground: #000000;
+  --state-working-foreground: #000000;
+  --state-done-foreground: #000000;
   --radius: 0.5rem;
   --label-red: #ff2c4f;
   --label-orange: #ff8b00;
@@ -226,6 +230,8 @@
   --color-state-failed: var(--state-failed);
   --color-state-idle: var(--state-idle);
   --color-state-waiting-foreground: var(--state-waiting-foreground);
+  --color-state-working-foreground: var(--state-working-foreground);
+  --color-state-done-foreground: var(--state-done-foreground);
   --color-agent-claude: var(--agent-claude);
   --color-agent-codex: var(--agent-codex);
   --color-agent-opencode: var(--agent-opencode);

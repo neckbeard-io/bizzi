@@ -57,6 +57,8 @@ const PATHS = {
   tree: 'M5 4h5v4H5zM14 10h5v4h-5zM14 17h5v4h-5zM7.5 8v11h6.5M7.5 12h6.5',
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15 9.5v.01',
   condense: 'M4 12h16M8 4l4 4 4-4M8 20l4-4 4 4',
+  // One path splitting in two: a choice to make.
+  decision: 'M12 21v-8M12 13 5 6M12 13l7-7M5 11V6h5M14 6h5v5',
   more: 'M4 12a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0M10.5 12a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0M17 12a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0',
 } as const;
 
