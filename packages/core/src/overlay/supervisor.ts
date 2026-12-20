@@ -427,15 +427,18 @@ export function startSupervisor(opts: SupervisorOptions): Supervisor {
         }
         lastCode = exitCodeOf(r);
         emit({ type: 'exit', core: t.id, code: r.code, signal: r.signal });
-        if (stopping) break;
         if (t.trial) {
+          // Stopped while a health check was under way: the exit is seen first, but the trial ended all the same.
+          if (stopping) reason = 'the container stopped before the new core was healthy';
           recordFailure(t.id, reason, { exitCode: r.code, signal: r.signal, output: tail.text() });
           state.trial = null;
           save();
+          if (stopping) break;
           log('going back to the previous core', { core: state.current ?? IMAGE_CORE_ID });
           next = currentTarget();
           continue; // the previous core was healthy before: no delay
         }
+        if (stopping) break;
         if (t.id !== IMAGE_CORE_ID) {
           recordFailure(t.id, reason, { exitCode: r.code, signal: r.signal, output: tail.text() });
           demoteCurrent();
