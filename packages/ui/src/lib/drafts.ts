@@ -1,6 +1,6 @@
 // Unsent composer text and unsent answers to agent questions, kept in localStorage so it survives a reload, an app restart or an update.
 // Written on every change (no debounce): an app quit doesn't wait for timers or unload events.
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { loadJson, remove, saveJson } from './storage.ts';
 import { parseDraft, serializeDraft } from './questions.ts';
 import type { QuestionDraft } from './questions.ts';
@@ -59,6 +59,16 @@ function safeStorage(): Storage | null {
   }
 }
 
+/** Every mounted user of a draft, told about each change to it, so they all show the same text. */
+const writers = new Set<(id: string, text: string) => void>();
+
+/** Change a draft from outside its message box; an open one shows it at once. */
+export function editDraft(id: string, change: (text: string) => string): void {
+  const next = change(loadDraft(id));
+  saveDraft(id, next);
+  for (const w of writers) w(id, next);
+}
+
 let pruned = false;
 
 /**
@@ -85,9 +95,17 @@ export function useDraft(id: string, initial?: () => string): [string, (text: st
     (next: string) => {
       setState({ id, text: next });
       saveDraft(id, next);
+      for (const w of writers) w(id, next);
     },
     [id],
   );
+  useEffect(() => {
+    const w = (changed: string, next: string): void => {
+      if (changed === id) setState((s) => (s.id === id && s.text === next ? s : { id, text: next }));
+    };
+    writers.add(w);
+    return () => void writers.delete(w);
+  }, [id]);
   return [text, set];
 }
 

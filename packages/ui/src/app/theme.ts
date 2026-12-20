@@ -5,7 +5,7 @@
 // theme, applied once per change.
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { BizziStore } from '@bizzi/client';
-import type { ThemeFile, UserPrefs } from '@bizzi/protocol';
+import type { CardPlacement, CardStyle, ThemeFile, UserPrefs } from '@bizzi/protocol';
 import { applyTheme, paintEntry, PAINT_CACHE_KEY } from '../lib/theme/apply.ts';
 import type { PaintCache } from '../lib/theme/apply.ts';
 import { BUILTIN_CATALOG, DEFAULT_THEME_ID, DEVICE_THEME_ID, bizziDefault, builtinTheme, deviceTheme, normalizeAccent } from '../lib/theme/builtins/index.ts';
@@ -20,6 +20,8 @@ import { loadJson, loadString, remove, saveJson, saveString } from '../lib/stora
 const MODE_KEY = 'bizzi.theme'; // existing key (system|light|dark), also read by theme-init.js
 const ID_KEY = 'bizzi.theme.id';
 const DENSITY_KEY = 'bizzi.theme.density';
+const CARD_STYLE_KEY = 'bizzi.cards.style';
+const CARD_PLACEMENT_KEY = 'bizzi.cards.placement';
 const UI_FONT_KEY = 'bizzi.font.ui';
 const CODE_FONT_KEY = 'bizzi.font.code';
 /** The selected custom theme's JSON, so it applies at startup before the hub answers. */
@@ -39,6 +41,9 @@ export type ThemeState = {
   /** Interface and code font prefs ('' = bizzi's default; see lib/fonts.ts). */
   uiFont: string;
   codeFont: string;
+  /** How loud reply cards are, and where they go (spec §11.4). */
+  cardStyle: CardStyle;
+  cardPlacement: CardPlacement;
   /** A theme shown but not chosen (failed import, unsaved create). */
   preview: Theme | null;
   custom: CustomTheme[];
@@ -71,6 +76,9 @@ function isDensityPref(d: unknown): d is DensityPref {
   return d === 'theme' || d === 'compact' || d === 'comfortable' || d === 'spacious';
 }
 
+const asCardStyle = (v: unknown): CardStyle | undefined => (v === 'quiet' || v === 'ranked' || v === 'loud' ? v : undefined);
+const asCardPlacement = (v: unknown): CardPlacement | undefined => (v === 'end' || v === 'inline' ? v : undefined);
+
 let state: ThemeState = {
   mode: ((): ModePref => {
     const m = urlParams?.get('mode') ?? loadString(MODE_KEY);
@@ -83,6 +91,8 @@ let state: ThemeState = {
   })(),
   uiFont: loadString(UI_FONT_KEY) ?? '',
   codeFont: loadString(CODE_FONT_KEY) ?? '',
+  cardStyle: asCardStyle(loadString(CARD_STYLE_KEY)) ?? 'ranked',
+  cardPlacement: asCardPlacement(loadString(CARD_PLACEMENT_KEY)) ?? 'end',
   preview: null,
   custom: readThemeFiles(loadJson<ThemeFile[]>(LOCAL_KEY) ?? []),
   customSource: null,
@@ -175,6 +185,11 @@ export const themeStore = {
     applyLocal(fonts);
     void pushPrefs(fonts);
   },
+  /** Reply card style and placement for every device. */
+  setCards(cards: { cardStyle?: CardStyle; cardPlacement?: CardPlacement }): void {
+    applyLocal(cards);
+    void pushPrefs(cards);
+  },
   /** Show a theme without choosing it (null ends the preview). */
   preview(theme: Theme | null): void {
     set({ preview: theme });
@@ -197,6 +212,10 @@ function cachedPrefs(): UserPrefs {
   if (ui !== null) p.uiFont = ui;
   const code = loadString(CODE_FONT_KEY);
   if (code !== null) p.codeFont = code;
+  const style = asCardStyle(loadString(CARD_STYLE_KEY));
+  if (style) p.cardStyle = style;
+  const placement = asCardPlacement(loadString(CARD_PLACEMENT_KEY));
+  if (placement) p.cardPlacement = placement;
   return p;
 }
 
@@ -212,6 +231,16 @@ function applyLocal(p: UserPrefs): void {
   if (p.density && isDensityPref(p.density)) {
     saveString(DENSITY_KEY, p.density);
     if (p.density !== state.density) patch.density = p.density;
+  }
+  const style = asCardStyle(p.cardStyle);
+  if (style) {
+    saveString(CARD_STYLE_KEY, style);
+    if (style !== state.cardStyle) patch.cardStyle = style;
+  }
+  const placement = asCardPlacement(p.cardPlacement);
+  if (placement) {
+    saveString(CARD_PLACEMENT_KEY, placement);
+    if (placement !== state.cardPlacement) patch.cardPlacement = placement;
   }
   for (const key of ['uiFont', 'codeFont'] as const) {
     const v = p[key];

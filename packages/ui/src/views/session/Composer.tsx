@@ -220,7 +220,7 @@ export function Composer(props: { sessionId: string }): ReactNode {
               disabled={closed}
               className="block max-h-[200px] min-h-[36px] w-full resize-none bg-transparent px-1.5 py-1.5 text-[15px] leading-6 placeholder:text-muted/80 focus:outline-none md:text-sm"
               aria-label="Message"
-              data-message-box
+              data-message-box={sessionId}
             />
             <div className="flex items-center gap-1">
               {caps?.images !== false ? <AttachImageButton draft={draft} disabled={closed} /> : null}

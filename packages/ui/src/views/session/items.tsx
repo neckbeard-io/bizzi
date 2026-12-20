@@ -23,11 +23,12 @@ import { questionSpecs, selectMachineOnline, steerState } from '@bizzi/client';
 import type { ApprovalDecisionKind, ApprovalResolution, InputBlock, QuestionItem as QuestionSpec, ToolKind } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { useAction } from '../../app/hooks.ts';
+import { useThemeState } from '../../app/theme.ts';
 import { DiffBlock } from '../../components/DiffView.tsx';
 import { Icon } from '../../components/icons.tsx';
 import type { IconName } from '../../components/icons.tsx';
 import { Badge, Button, Disclosure, ErrorText, Input, Modal, Spinner, Textarea, cx } from '../../components/ui.tsx';
-import { askItemId, askQuestions } from '../../lib/asks.ts';
+import { cardsItemId, lastReplyId, replyCards } from '../../lib/cards.ts';
 import { lineCount, shouldCollapse } from '../../lib/attachments.ts';
 import { sameSummary, summarizeActivity } from '../../lib/condense.ts';
 import { diffStats, parseUnifiedDiff } from '../../lib/diff.ts';
@@ -40,6 +41,7 @@ import { AGENT_LABEL } from '../../lib/states.ts';
 import { RevealProvider, useFindReveal } from './FindBar.tsx';
 import { Markdown } from './Markdown.tsx';
 import { useHtmlFileLinks } from './htmlFileLinks.ts';
+import { ReplyCards } from './ReplyCards.tsx';
 
 /** One timeline row. Subscribes to its own item only, so a streaming delta re-renders just this row. */
 export const TimelineRow = memo(function TimelineRow(props: { sessionId: string; itemId: string }): ReactNode {
@@ -283,10 +285,15 @@ function SteerRow(props: { sessionId: string; item: SteerItem }): ReactNode {
 
 function MessageRow(props: { sessionId: string; item: MessageItem }): ReactNode {
   const m = props.item;
-  // The reply the session's question to you came from: its questions are highlighted.
-  const asking = useBizzi((s) => m.role === 'assistant' && !m.parentToolId && askItemId(s, props.sessionId) === m.id);
-  const asks = useBizzi((s) => (asking ? s.sessions[props.sessionId]?.asks : undefined));
-  const marks = useMemo(() => (asking ? askQuestions(m.text, asks) : undefined), [asking, m.text, asks]);
+  const reply = m.role === 'assistant' && !m.parentToolId && !m.streaming;
+  // What this reply needs from you, or answers (spec §11.4); `live` while the session waits on it.
+  const live = useBizzi((s) => reply && cardsItemId(s, props.sessionId) === m.id);
+  const current = useBizzi((s) => reply && !!m.cards && lastReplyId(s, props.sessionId) === m.id);
+  const asks = useBizzi((s) => (live ? s.sessions[props.sessionId]?.asks : undefined));
+  const cards = useMemo(() => (reply ? replyCards(m, live, asks) : []), [reply, m, live, asks]);
+  const { cardStyle, cardPlacement } = useThemeState();
+  const inline = cardPlacement === 'inline';
+  const [slots, setSlots] = useState<ReadonlyMap<number, HTMLElement> | null>(null);
   const fileLinks = useHtmlFileLinks(props.sessionId);
   if (m.parentToolId && m.role === 'user') return <SubagentPromptRow item={m} />;
   if (m.role === 'user') return <UserBubble><UserText text={m.text} /></UserBubble>;
@@ -295,7 +302,14 @@ function MessageRow(props: { sessionId: string; item: MessageItem }): ReactNode 
   // A subagent's text sits indented under its Agent call, like its tool calls, so it doesn't read as the main reply.
   return (
     <div className={cx(m.parentToolId && 'ml-5 border-l-2 border-border pl-3 text-sm text-muted')} {...fileLinks}>
-      <Markdown text={m.text} className="leading-relaxed" streaming={m.streaming} marks={marks} />
+      <Markdown
+        text={m.text}
+        className={cx('leading-relaxed', cards.length > 0 && `rc-marks rc-${cardStyle}`, live && 'rc-live')}
+        streaming={m.streaming}
+        cards={cards}
+        onSlots={inline ? setSlots : undefined}
+      />
+      {cards.length > 0 ? <ReplyCards sessionId={props.sessionId} itemId={m.id} cards={cards} slots={inline ? slots : null} live={live} current={live || current} /> : null}
       {m.streaming ? <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-accent" /> : null}
     </div>
   );

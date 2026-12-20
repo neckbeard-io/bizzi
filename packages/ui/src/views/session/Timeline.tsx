@@ -8,13 +8,13 @@ import { useBizzi, useStore } from '../../app/context.tsx';
 import { useAction } from '../../app/hooks.ts';
 import { Icon } from '../../components/icons.tsx';
 import { Empty, Spinner, cx } from '../../components/ui.tsx';
-import { ASK_ATTR, askItemId, askQuestions } from '../../lib/asks.ts';
 import { timelineRows } from '../../lib/condense.ts';
 import { followAfterScroll } from '../../lib/follow.ts';
 import { pinnedPromptIndex, promptText } from '../../lib/pinnedPrompt.ts';
 import { AGENT_LABEL } from '../../lib/states.ts';
 import { RevealProvider, useTimelineFind } from './FindBar.tsx';
 import { ActivityGroup, TimelineRow } from './items.tsx';
+import { CardJumpContext, CardsPill } from './ReplyCards.tsx';
 
 const EMPTY: readonly string[] = [];
 /** A scroll this soon (ms) after the reader's last wheel, touch or key counts as theirs (covers momentum). */
@@ -203,13 +203,13 @@ export function Timeline(props: { sessionId: string }): ReactNode {
     v.scrollToIndex(index, { align: 'center' });
   };
 
-  // The ask bar: scroll the reply into view, then the question itself to the middle once its row renders.
-  const jumpToAsk = (id: string, ask: number): void => {
+  // Reply cards: scroll the reply into view, then the card or its sentence to the middle once its row renders.
+  const jumpInItem = (id: string, selector: string): void => {
     jumpToItem(id);
     let frames = 0;
     const seek = (): void => {
       const root = parentRef.current;
-      const marks = root?.querySelectorAll<HTMLElement>(`[data-find-item="${CSS.escape(id)}"] mark[${ASK_ATTR}="${ask}"]`);
+      const marks = root?.querySelectorAll<HTMLElement>(`[data-find-item="${CSS.escape(id)}"] ${selector}`);
       const first = marks?.[0];
       // A few frames more after it appears, so the virtualizer has measured the rows above it.
       if (!root || !first || ++frames < 3) {
@@ -221,9 +221,9 @@ export function Timeline(props: { sessionId: string }): ReactNode {
       root.scrollTop += box.top - view.top - view.height / 2 + box.height / 2;
       lastTop.current = root.scrollTop;
       for (const m of marks) {
-        m.classList.remove('ask-flash');
+        m.classList.remove('card-flash');
         void m.offsetWidth; // restart the animation
-        m.classList.add('ask-flash');
+        m.classList.add('card-flash');
       }
     };
     requestAnimationFrame(seek);
@@ -236,6 +236,10 @@ export function Timeline(props: { sessionId: string }): ReactNode {
     const el = parentRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   };
+
+  const jumpRef = useRef(jumpInItem);
+  jumpRef.current = jumpInItem;
+  const cardJump = useCallback((id: string, selector: string) => jumpRef.current(id, selector), []);
 
   if (order.length === 0) {
     return (
@@ -255,127 +259,74 @@ export function Timeline(props: { sessionId: string }): ReactNode {
   }
 
   return (
-    <div className="flex h-full flex-col">
-      {find.bar}
-      <div className="relative min-h-0 flex-1">
-        <div
-          ref={parentRef}
-          onScroll={onScroll}
-          onWheel={onWheel}
-          onKeyDown={onKeyDown}
-          onPointerDown={onPointerDown}
-          onTouchStart={(e) => {
-            touchY.current = e.touches[0]?.clientY ?? null;
-          }}
-          onTouchMove={onTouchMove}
-          onTouchEnd={() => {
-            touchY.current = null;
-          }}
-          className="scrollbar-thin h-full overflow-y-auto"
-          style={{ overflowAnchor: 'none' }}
-        >
-          {gap ? <div className="mx-auto max-w-3xl px-4 pt-2 text-xs text-warn">Some events could not be loaded; the timeline may be incomplete.</div> : null}
-          <div style={{ height: total, position: 'relative' }}>
-            {v.getVirtualItems().map((vi) => {
-              const row = rows[vi.index];
-              if (!row) return null;
-              const id = row.ids[0] ?? '';
-              return (
-                <div
-                  key={vi.key}
-                  data-index={vi.index}
-                  ref={v.measureElement}
-                  style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${vi.start}px)` }}
-                >
-                  {row.group ? (
-                    <div className="mx-auto max-w-3xl px-3 py-1.5 md:px-5">
-                      <ActivityGroup sessionId={sessionId} ids={row.ids} open={open.has(row.key)} onToggle={() => toggleGroup(row.key)} revealId={find.currentItemId} />
-                    </div>
-                  ) : (
-                    <div className="mx-auto max-w-3xl px-3 py-1.5 md:px-5" data-find-item={id}>
-                      <RevealProvider value={find.currentItemId === id}>
-                        <TimelineRow sessionId={sessionId} itemId={id} />
-                      </RevealProvider>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+    <CardJumpContext value={cardJump}>
+      <div className="flex h-full flex-col">
+        {find.bar}
+        <div className="relative min-h-0 flex-1">
+          <div
+            ref={parentRef}
+            onScroll={onScroll}
+            onWheel={onWheel}
+            onKeyDown={onKeyDown}
+            onPointerDown={onPointerDown}
+            onTouchStart={(e) => {
+              touchY.current = e.touches[0]?.clientY ?? null;
+            }}
+            onTouchMove={onTouchMove}
+            onTouchEnd={() => {
+              touchY.current = null;
+            }}
+            className="scrollbar-thin h-full overflow-y-auto"
+            style={{ overflowAnchor: 'none' }}
+          >
+            {gap ? <div className="mx-auto max-w-3xl px-4 pt-2 text-xs text-warn">Some events could not be loaded; the timeline may be incomplete.</div> : null}
+            <div style={{ height: total, position: 'relative' }}>
+              {v.getVirtualItems().map((vi) => {
+                const row = rows[vi.index];
+                if (!row) return null;
+                const id = row.ids[0] ?? '';
+                return (
+                  <div
+                    key={vi.key}
+                    data-index={vi.index}
+                    ref={v.measureElement}
+                    style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${vi.start}px)` }}
+                  >
+                    {row.group ? (
+                      <div className="mx-auto max-w-3xl px-3 py-1.5 md:px-5">
+                        <ActivityGroup sessionId={sessionId} ids={row.ids} open={open.has(row.key)} onToggle={() => toggleGroup(row.key)} revealId={find.currentItemId} />
+                      </div>
+                    ) : (
+                      <div className="mx-auto max-w-3xl px-3 py-1.5 md:px-5" data-find-item={id}>
+                        <RevealProvider value={find.currentItemId === id}>
+                          <TimelineRow sessionId={sessionId} itemId={id} />
+                        </RevealProvider>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
-        {pinnedIndex >= 0 && rows[pinnedIndex]?.ids[0] ? (
-          <PinnedPrompt key={rows[pinnedIndex].key} sessionId={sessionId} itemId={rows[pinnedIndex].ids[0]} onJump={() => jumpToPrompt(pinnedIndex)} />
-        ) : null}
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 flex flex-col items-center gap-2 px-3">
-          <SteerStrip sessionId={sessionId} onJump={jumpToItem} />
-          {showJump ? (
-            <button
-              type="button"
-              onClick={jump}
-              className="pointer-events-auto flex items-center gap-1 rounded-full border border-border bg-panel px-3 py-1 text-xs shadow-md"
-            >
-              <Icon name="chevronDown" size={14} /> Latest
-            </button>
+          {pinnedIndex >= 0 && rows[pinnedIndex]?.ids[0] ? (
+            <PinnedPrompt key={rows[pinnedIndex].key} sessionId={sessionId} itemId={rows[pinnedIndex].ids[0]} onJump={() => jumpToPrompt(pinnedIndex)} />
           ) : null}
-        </div>
-      </div>
-      <AskBar sessionId={sessionId} onJump={jumpToAsk} />
-    </div>
-  );
-}
-
-/**
- * Kept above the composer while the session's last reply asks you something (`SessionInfo.asks`): the
- * questions, wherever they stand in the reply, each a link to it there, and a way to dismiss them.
- */
-function AskBar(props: { sessionId: string; onJump: (itemId: string, ask: number) => void }): ReactNode {
-  const { sessionId } = props;
-  const store = useStore();
-  const itemId = useBizzi((s) => askItemId(s, sessionId));
-  const text = useBizzi((s) => {
-    const it = itemId ? s.timelines[sessionId]?.items[itemId] : undefined;
-    return it?.kind === 'message' ? it.text : '';
-  });
-  const asks = useBizzi((s) => s.sessions[sessionId]?.asks);
-  const agent = useBizzi((s) => s.sessions[sessionId]?.agent);
-  const online = useBizzi((s) => selectMachineOnline(s, s.sessions[sessionId]?.machineId));
-  const questions = useMemo(() => (itemId ? askQuestions(text, asks) : []), [itemId, text, asks]);
-  const dismiss = useAction(() => store.dismissAsks(sessionId));
-  if (!itemId || questions.length === 0) return null;
-  const who = agent ? AGENT_LABEL[agent] : 'the agent';
-  return (
-    <div className="shrink-0 border-t border-state-waiting/50 bg-state-waiting/10 px-3 py-1.5 md:px-5" role="status" data-ask-bar="">
-      <div className="mx-auto flex max-w-3xl items-start gap-2">
-        <Icon name="question" size={15} className="mt-0.5 shrink-0 text-state-waiting" />
-        <div className="min-w-0 flex-1">
-          <div className="text-[11px] font-semibold text-state-waiting">
-            {who.charAt(0).toUpperCase() + who.slice(1)} asks you{questions.length > 1 ? ` ${questions.length} things` : ''}
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 flex flex-col items-center gap-2 px-3">
+            <SteerStrip sessionId={sessionId} onJump={jumpToItem} />
+            <CardsPill sessionId={sessionId} scrollRef={parentRef} />
+            {showJump ? (
+              <button
+                type="button"
+                onClick={jump}
+                className="pointer-events-auto flex items-center gap-1 rounded-full border border-border bg-panel px-3 py-1 text-xs shadow-md"
+              >
+                <Icon name="chevronDown" size={14} /> Latest
+              </button>
+            ) : null}
           </div>
-          {questions.map((q, i) => (
-            <button
-              key={`${i}:${q}`}
-              type="button"
-              onClick={() => props.onJump(itemId, i)}
-              className="line-clamp-2 block w-full text-left text-sm text-fg hover:underline"
-              title="Show it in the reply"
-            >
-              {questions.length > 1 ? <span className="mr-1 text-muted">{i + 1}.</span> : null}
-              {q}
-            </button>
-          ))}
         </div>
-        <button
-          type="button"
-          className="shrink-0 rounded-md p-1 text-muted hover:bg-panel-2 hover:text-fg disabled:opacity-50"
-          onClick={() => void dismiss.run()}
-          disabled={!online || dismiss.busy}
-          title={online ? 'Dismiss: nothing to answer here' : 'The machine is offline'}
-          aria-label="Dismiss question"
-        >
-          <Icon name="x" size={14} />
-        </button>
       </div>
-    </div>
+    </CardJumpContext>
   );
 }
 

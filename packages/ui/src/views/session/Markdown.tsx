@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { markQuestions } from '../../lib/asks.ts';
+import type { ReplyCard } from '@bizzi/protocol';
+import { markCards } from '../../lib/cards.ts';
 import { cachedMarkdown, renderMarkdownAsync } from '../../lib/markdownClient.ts';
 
 /**
@@ -11,9 +12,11 @@ import { cachedMarkdown, renderMarkdownAsync } from '../../lib/markdownClient.ts
  * newer HTML arrives the previous render stays on screen (it is a prefix of the current text), so
  * the message never flashes back to plain text, including when the stream ends.
  *
- * `marks`: questions to the user to highlight in the rendered text (the reply a session's `asks` came from).
+ * `cards`: the reply's cards, whose quotes are highlighted in the rendered text. With `onSlots`, each found quote
+ * also gets an empty element after its paragraph to put its card in; it's called with them, by card index,
+ * whenever the HTML is rendered again.
  */
-export const Markdown = memo(function Markdown(props: { text: string; className?: string; streaming?: boolean; marks?: readonly string[] }): ReactNode {
+export const Markdown = memo(function Markdown(props: { text: string; className?: string; streaming?: boolean; cards?: readonly ReplyCard[]; onSlots?: ((slots: ReadonlyMap<number, HTMLElement>) => void) | undefined }): ReactNode {
   const { text } = props;
   const streaming = props.streaming ?? false;
   const [shown, setShown] = useState<{ text: string; html: string } | null>(() => {
@@ -58,17 +61,19 @@ export const Markdown = memo(function Markdown(props: { text: string; className?
   const html = shown && (shown.text === text || text.startsWith(shown.text)) ? shown.html : (cachedMarkdown(text) ?? null);
   // React leaves the rendered HTML alone until it changes, so the marks are added once per render of it.
   // Taking them away means putting the HTML back.
-  const marks = props.marks?.join('\n') ?? '';
+  const { cards, onSlots } = props;
+  const marks = cards?.length ? JSON.stringify(cards.map((c) => [c.kind, c.quote])) : '';
   const marked = useRef(false);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el || html === null) return;
     if (marked.current) el.innerHTML = html;
     marked.current = false;
-    if (!marks) return;
-    markQuestions(el, marks.split('\n'));
+    if (!marks || !cards) return;
+    const slots = markCards(el, cards, !!onSlots);
+    onSlots?.(slots);
     marked.current = true;
-  }, [html, marks]);
+  }, [html, marks, onSlots]);
   if (html === null) return <div className={`whitespace-pre-wrap ${props.className ?? ''}`}>{text}</div>;
   return <div ref={box} className={`md ${props.className ?? ''}`} dangerouslySetInnerHTML={{ __html: html }} />;
 });

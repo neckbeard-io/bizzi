@@ -37,7 +37,8 @@ interface Unit {
 }
 
 /** Inline markdown → the text it renders as. */
-function plain(s: string): string {
+/** Markdown removed and whitespace collapsed: how a stretch of a reply reads once rendered. */
+export function replyPlainText(s: string): string {
   return s
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
@@ -141,7 +142,7 @@ const isQuoted = (ss: readonly string[], i: number): boolean => endsQuoted([...s
  * as they read in the rendered reply. At most {@link MAX_REPLY_QUESTIONS}.
  */
 export function replyQuestions(text: string): string[] {
-  const all = units(text).map((u) => ({ u, ss: sentences(plain(u.text)) }));
+  const all = units(text).map((u) => ({ u, ss: sentences(replyPlainText(u.text)) }));
   if (all.length === 0) return [];
   const lastPara = all.at(-1)!.u.para;
   const tail = all.filter((x) => x.u.para === lastPara).flatMap((x) => x.ss).slice(-2);

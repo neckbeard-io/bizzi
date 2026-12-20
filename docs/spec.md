@@ -601,14 +601,14 @@ Optional offers ("want me to also…?") get no card and don't make a session wai
 
 **Where cards come from.** The agent marks them itself:
 
-1. The node adds short instructions to the agent's system prompt, through the same `systemPromptAppend` as rules (§9). Sessions whose `asks` isn't tracked today (helpers: their parent reads them) don't get them.
+1. The node adds short instructions to the agent's system prompt, through the same `systemPromptAppend` as rules (§9). Helpers don't get them, since their parent reads their replies; sessions handed off (`detached`) do, and terminal sessions don't.
 2. The agent ends its reply with one fenced `bizzi-card` block: a JSON array of `{ kind, title, detail?, quote?, options? }`.
 3. The node takes the block out of the text, while streaming too, so clients, the history index and parents never see it. It validates the items and drops invalid ones; a block that doesn't parse is dropped and logged.
 4. Without a block (the agent forgot, or prompt injection is off), the node falls back to `replyQuestions`, skipping questions inside quotation marks, whether the whole sentence is quoted or a statement only mentions one. Those cards are Questions with the sentence as title and no options.
 
 A conversation continued outside bizzi shows the raw block. That's accepted.
 
-**In the reply.** Each card's `quote` is marked in the text in the card's color, wherever it stands; a quote that isn't found is skipped and the card still shows. Clicking a card's title scrolls to its sentence and flashes it. Picking an option writes the answer into the message box, one numbered line per card when there are several, and nothing is sent until you press Send. When the cards scroll out of view while the session waits, a small pill above the message box leads back to them. Once answered, set aside or cleared, the cards stay in the reply, muted.
+**In the reply.** Each card's `quote` is marked in the text in the card's color, wherever it stands; a quote that isn't found is skipped and the card still shows. Clicking a card's title scrolls to its sentence and flashes it. Picking an option writes the answer into the message box, one numbered line per card when there are several, and nothing is sent until you press Send. While the session waits, a small pill above the message box names the cards that are out of view and leads to the first of them. Once answered or cleared, the cards stay in the reply, muted.
 
 **Settings › Appearance › Reply cards:**
 
@@ -640,7 +640,7 @@ Pills stand in this order, solid, with the icon and the word. A Question pill sh
 
 **Open:**
 
-1. How reliably do Codex, OpenCode and agy write the block, and does Claude still do so late in a long session? A first try with Claude (11 short prompts) marked every reply as intended. Measure before removing the old detector.
+1. How reliably do OpenCode and agy write the block, and does every agent still do so late in a long session? Tried with 4 short prompts each on two Claude models and Codex: the kinds and quotes were right every time, except that Codex gave no card for a buried answer. The old detector stays as the fallback.
 
 **Later:** reminders, so a session you set aside comes back by itself ("tomorrow morning"). Deliberately not in the first version.
 
