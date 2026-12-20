@@ -585,6 +585,78 @@ Desktop only. Like most editors, bizzi can open more than one window: **File ›
 - **Unchanged:** test builds keep their separation, and smoke runs open exactly one window. The phone and the browser client stay single-window (a browser can open more tabs, and each tab already works as a client).
 - **Later still:** dragging a pane (§11.1 Panes) out into its own window, and back.
 
+### 11.4 Reply cards and what a session needs from you
+
+Status: decided 2026-12-19, being built. It replaces the highlight and ask bar of §11.1 (`replyQuestions`). That detector guesses from the wording, so it flags questions meant for someone else (a phone script) and statements that quote one, misses asks without a question mark ("tell me when you've paired"), and shows questions that say nothing on their own ("Should I go ahead?").
+
+**Kinds.** A finished reply can carry up to five cards:
+
+| Kind | Means | Session waits on you |
+|---|---|---|
+| **Decision** | the agent can't or shouldn't go on until you choose | yes |
+| **Question** | the agent needs a fact or a step from you | yes |
+| **Answer** | the direct answer to what you asked, when the reply would bury it | no |
+
+Optional offers ("want me to also…?") get no card and don't make a session wait. Each card has a title that makes sense without the reply, optionally one sentence of detail, up to four answer options, and the sentence of the reply it came from.
+
+**Where cards come from.** The agent marks them itself:
+
+1. The node adds short instructions to the agent's system prompt, through the same `systemPromptAppend` as rules (§9). Sessions whose `asks` isn't tracked today (helpers: their parent reads them) don't get them.
+2. The agent ends its reply with one fenced `bizzi-card` block: a JSON array of `{ kind, title, detail?, quote?, options? }`.
+3. The node takes the block out of the text, while streaming too, so clients, the history index and parents never see it. It validates the items and drops invalid ones; a block that doesn't parse is dropped and logged.
+4. Without a block (the agent forgot, or prompt injection is off), the node falls back to `replyQuestions`, skipping questions inside quotation marks, whether the whole sentence is quoted or a statement only mentions one. Those cards are Questions with the sentence as title and no options.
+
+A conversation continued outside bizzi shows the raw block. That's accepted.
+
+**In the reply.** Each card's `quote` is marked in the text in the card's color, wherever it stands; a quote that isn't found is skipped and the card still shows. Clicking a card's title scrolls to its sentence and flashes it. Picking an option writes the answer into the message box, one numbered line per card when there are several, and nothing is sent until you press Send. When the cards scroll out of view while the session waits, a small pill above the message box leads back to them. Once answered, set aside or cleared, the cards stay in the reply, muted.
+
+**Settings › Appearance › Reply cards:**
+
+- **Style:** *Quiet* (a plain card with colored labels), ***Ranked*** (default: decisions filled and large, questions tinted, answers plain with a colored label), *Loud* (full color and large text for every kind).
+- **Where cards go** (under Style, applies to all three): ***Together at the end*** (default) or *Where they come up*, each under the paragraph its quote is in. A card without a found quote goes to the end.
+
+Kind is never told by color alone: every card and pill carries its icon (a fork, a question mark, a check) and the word. Colors are the theme's vivid state colors: waiting for decisions, working for questions, done for answers. Every pair must stay at least ΔE 18 apart under simulated protanopia, deuteranopia and tritanopia, as [theming.md](theming.md) §3 requires of state colors.
+
+**In lists: what kind of feedback is waiting.** A waiting session keeps its warning triangle, and the "Needs you" pill gives way to one pill per kind, with a count when there are several ("2 decisions", "Question"). The text after them is the first item's title, in the normal text color.
+
+| Pill | Color | When | Agent is stopped until you act |
+|---|---|---|---|
+| **Approve** | waiting | a tool approval or a plan gate | yes |
+| **Log in** | waiting | the agent's login expired | yes |
+| **Budget** | waiting | a budget stop | yes |
+| **Decision** | waiting, like its card | a decision card | no, its turn is over |
+| **Question** | working, like its card | a question card, or the agent's own question tool | only for the question tool |
+
+Pills stand in this order, solid, with the icon and the word. A Question pill shares its color with the working state, so the row's triangle stays in the waiting color and keeps telling the state. The second line of a session row starts under the state symbol, not under the title, to leave more room for the text. Now, the by-state view, folded workspaces and push titles ("Decision: photo server") use the same names. A session that is done and not yet seen shows its Answer card's title as its line.
+
+**Set aside and Clear.** For when you've looked and don't want to act, or not now. Both are on the row (on hover; in the ⋯ or long-press menu on touch), in the session's menu and on the cards. They replace **Dismiss question**.
+
+- **Set aside:** the session stops counting as waiting: no pill, no pulse, not in any total or badge. Its triangle turns hollow, dashed and muted, and it moves to a folded **Set aside** section in the by-state view and on Now. It stays where it is in the tree. Works for every kind. An agent that is stopped stays stopped.
+- **Clear:** the need is gone and the session is idle. Only for decisions and questions from a reply. An approval, login, budget stop or question tool has to be answered or declined, because the agent is still waiting.
+- **Coming back:** Bring back undoes either one until the next turn. Anything new the session needs also makes it wait again. Sending a message ends the set-aside. Opening the session changes nothing.
+- It is stored on the session's node, so every device agrees. No push is sent for a set-aside session until it needs something new.
+
+**Protocol (additive).** `message.completed.cards?: ReplyCard[]` · `SessionInfo.needs?: { kind, title }[]`, with `asks` still sent for older clients · `SessionInfo.setAside?: { at }` · `session.setAside { sessionId, on }` · `session.dismissAsks` is Clear, and gains `undo`. Card style and placement go in `UserPrefs`, like the theme.
+
+**Open:**
+
+1. How reliably do Codex, OpenCode and agy write the block, and does Claude still do so late in a long session? A first try with Claude (11 short prompts) marked every reply as intended. Measure before removing the old detector.
+
+**Later:** reminders, so a session you set aside comes back by itself ("tomorrow morning"). Deliberately not in the first version.
+
+### 11.5 Opening HTML files from a reply
+
+Status: decided 2026-12-19, being built. Agents often answer with a file to look at (a report, a mockup), and today its path is plain text you have to copy into a browser.
+
+- **What becomes a link:** a path ending in `.html` or `.htm` in a reply: absolute, `~/…`, or relative to the session's workspace, as plain text, inline code or a markdown link. Not inside code blocks.
+- **Click:** opens the file in the default app for HTML files on the device you're using. The menu adds **Copy path** and **Show in Finder** (or the platform's file manager). Nothing opens without a click.
+- **Same machine (desktop app):** the desktop shell opens the file itself. It resolves symlinks first and opens only a regular file whose real name still ends in `.html` or `.htm`, so a link can't launch an app or a script. Any folder is allowed, since agents write to `/tmp` too.
+- **Another machine:** the desktop app fetches the file through the session's node (`fs.read`, so only inside the workspace) and opens a local copy. The page shows without the images, styles or scripts it loads from neighbouring files, and bizzi says so. A file outside the workspace offers Copy path only.
+- **Browser and phone:** Copy path only at first. Showing the page there needs an origin without access to bizzi: agent-written HTML must never run on the hub's own origin, where it could act as a paired device.
+- **Missing file:** the click says the file is gone.
+
+Open: should other files an agent names (images, PDFs, source) open too, in the Files tab or the default app?
+
 ## 12. Orchestration
 
 Three things that look alike:
