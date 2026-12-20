@@ -1,6 +1,7 @@
 // Markdown → safe HTML. Pure (no DOM), so it runs in a web worker and in Node tests.
 import { Marked } from 'marked';
-import type { Tokens } from 'marked';
+import type { Token, Tokens } from 'marked';
+import { HTML_FILE_ATTR, htmlPathInCode, htmlPathInHref, splitHtmlPaths } from './htmlFiles.ts';
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
@@ -19,18 +20,67 @@ export function safeUrl(href: string | null | undefined): string | null {
   return null;
 }
 
+/** Like `escapeHtml`, but entities the agent wrote (`&amp;`) stay: what marked does for text. */
+function escapeText(s: string): string {
+  return s.replace(/[<>"']|&(?!(?:#\d{1,7}|#x[a-f0-9]{1,6}|\w+);)/gi, (c) => ESC[c] ?? c);
+}
+
+// A path to an HTML file (htmlFiles.ts) becomes a link without an href, so nothing happens unless the
+// view around it handles the click (views/session/htmlFileLinks.ts).
+function htmlFileLink(path: string, inner: string): string {
+  return `<a class="html-file" role="link" tabindex="0" ${HTML_FILE_ATTR}="${escapeHtml(path)}">${inner}</a>`;
+}
+
+/** Text and code inside a link: that link wins. */
+const inLink = new WeakSet<object>();
+/** Text that touches its neighbours without a space, so its first or last word is only part of one. */
+const glued = new WeakMap<object, { start: boolean; end: boolean }>();
+
+function noteInline(tokens: readonly Token[]): void {
+  tokens.forEach((t, i) => {
+    if (t.type !== 'text') return;
+    const prev = tokens[i - 1];
+    const next = tokens[i + 1];
+    glued.set(t, { start: !!prev && prev.type !== 'br' && !/\s$/.test(prev.raw), end: !!next && next.type !== 'br' && !/^\s/.test(next.raw) });
+  });
+}
+
+function noteLinked(tokens: readonly Token[]): void {
+  for (const t of tokens) {
+    inLink.add(t);
+    if ('tokens' in t && t.tokens) noteLinked(t.tokens);
+  }
+}
+
 const marked = new Marked({
   gfm: true,
   breaks: false,
   async: false,
+  walkTokens(token: Token): void {
+    if (token.type === 'link') noteLinked((token as Tokens.Link).tokens);
+    else if (token.type === 'table') for (const c of [...(token as Tokens.Table).header, ...(token as Tokens.Table).rows.flat()]) noteInline(c.tokens);
+    else if ('tokens' in token && token.tokens) noteInline(token.tokens);
+  },
   renderer: {
+    text(token: Tokens.Text | Tokens.Escape): string | false {
+      if (token.type !== 'text' || ('tokens' in token && token.tokens) || token.escaped || inLink.has(token)) return false;
+      const pieces = splitHtmlPaths(token.text, glued.get(token));
+      if (!pieces.some((p) => p.path)) return false;
+      return pieces.map((p) => (p.path ? htmlFileLink(p.path, escapeText(p.text)) : escapeText(p.text))).join('');
+    },
+    codespan(token: Tokens.Codespan): string | false {
+      const path = inLink.has(token) ? null : htmlPathInCode(token.text);
+      return path ? htmlFileLink(path, `<code>${escapeHtml(token.text)}</code>`) : false;
+    },
     // Raw HTML from agents is shown as text, never injected.
     html(token: Tokens.HTML | Tokens.Tag): string {
       return escapeHtml(token.text);
     },
     link(this: unknown, token: Tokens.Link): string {
-      const href = safeUrl(token.href);
       const inner = (this as { parser: { parseInline(t: Tokens.Link['tokens']): string } }).parser.parseInline(token.tokens);
+      const file = htmlPathInHref(token.href);
+      if (file) return htmlFileLink(file, inner);
+      const href = safeUrl(token.href);
       if (!href) return inner;
       const title = token.title ? ` title="${escapeHtml(token.title)}"` : '';
       return `<a href="${escapeHtml(href)}"${title} target="_blank" rel="noopener noreferrer">${inner}</a>`;

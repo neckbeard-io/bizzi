@@ -39,6 +39,7 @@ import { answerText, buildAnswers, isOptional, isQuickPick, missingAnswers, setT
 import { AGENT_LABEL } from '../../lib/states.ts';
 import { RevealProvider, useFindReveal } from './FindBar.tsx';
 import { Markdown } from './Markdown.tsx';
+import { useHtmlFileLinks } from './htmlFileLinks.ts';
 
 /** One timeline row. Subscribes to its own item only, so a streaming delta re-renders just this row. */
 export const TimelineRow = memo(function TimelineRow(props: { sessionId: string; itemId: string }): ReactNode {
@@ -286,13 +287,14 @@ function MessageRow(props: { sessionId: string; item: MessageItem }): ReactNode 
   const asking = useBizzi((s) => m.role === 'assistant' && !m.parentToolId && askItemId(s, props.sessionId) === m.id);
   const asks = useBizzi((s) => (asking ? s.sessions[props.sessionId]?.asks : undefined));
   const marks = useMemo(() => (asking ? askQuestions(m.text, asks) : undefined), [asking, m.text, asks]);
+  const fileLinks = useHtmlFileLinks(props.sessionId);
   if (m.parentToolId && m.role === 'user') return <SubagentPromptRow item={m} />;
   if (m.role === 'user') return <UserBubble><UserText text={m.text} /></UserBubble>;
   if (m.role === 'system') return <div className={cx('text-xs whitespace-pre-wrap text-muted', m.parentToolId && 'ml-5')}>{m.text}</div>;
   // Same element tree streaming or not, so the rendered markdown carries over when the stream ends.
   // A subagent's text sits indented under its Agent call, like its tool calls, so it doesn't read as the main reply.
   return (
-    <div className={cx(m.parentToolId && 'ml-5 border-l-2 border-border pl-3 text-sm text-muted')}>
+    <div className={cx(m.parentToolId && 'ml-5 border-l-2 border-border pl-3 text-sm text-muted')} {...fileLinks}>
       <Markdown text={m.text} className="leading-relaxed" streaming={m.streaming} marks={marks} />
       {m.streaming ? <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-accent" /> : null}
     </div>

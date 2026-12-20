@@ -386,6 +386,10 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+/* A path to an HTML file (lib/htmlFiles.ts): no href, so it needs the pointer itself. */
+.md a.html-file {
+  cursor: pointer;
+}
 .md code {
   font-family: var(--bizzi-font-mono);
   font-size: 0.88em;

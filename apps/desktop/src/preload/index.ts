@@ -1,5 +1,6 @@
 // Sandboxed preload: exposes exactly `window.bizzi = { shellApi, connection, getConnection, onConnection,
-// coreStarting, platform, versions, accentColor, titleBar, isFullScreen, log, setChrome, setMenu, updates, hubs }`,
+// coreStarting, platform, versions, accentColor, titleBar, isFullScreen, log, setChrome, setMenu, updates, hubs,
+// htmlFiles }`,
 // applies menu navigation (a hash route) to the page's location and passes menu commands on as `bizzi:command`
 // window events. When this changes in a way the UI relies on, bump SHELL_API (shared/ipc.ts).
 // Nothing else from Electron or Node reaches the page.
@@ -7,6 +8,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { IPC_BOOTSTRAP, IPC_CHROME, IPC_COMMAND, IPC_CONNECTION, IPC_FULLSCREEN, IPC_HUB_ALLOW, IPC_HUB_FORGET, IPC_LOG, IPC_MENU, IPC_NAVIGATE, SHELL_API, isConnection, isMenuRoute, type BizziConnection, type Bootstrap, type HubAllowResult } from '../shared/ipc.ts';
 import { isCommandId } from '../shared/menu.ts';
+import { IPC_HTML_FILE, type HtmlFileRequest, type HtmlFileResult } from '../shared/html-file.ts';
 import { IPC_UPDATE_ACTION, IPC_UPDATE_STATE, type UpdateAction, type UpdateState } from '../shared/update.ts';
 
 const boot = (ipcRenderer.sendSync(IPC_BOOTSTRAP) as Bootstrap | null) ?? { connection: null, appVersion: '0.0.0' };
@@ -55,6 +57,16 @@ contextBridge.exposeInMainWorld('bizzi', {
   hubs: {
     allow: (url: string): Promise<HubAllowResult> => ipcRenderer.invoke(IPC_HUB_ALLOW, String(url)),
     forget: (url: string): Promise<void> => ipcRenderer.invoke(IPC_HUB_FORGET, String(url)),
+  },
+  // HTML files named in a reply (main/html-file.ts): main validates each request and every path.
+  htmlFiles: {
+    machineId: (): Promise<string | null> => ipcRenderer.invoke(IPC_HTML_FILE, { op: 'machine' } satisfies HtmlFileRequest),
+    open: (f: { machineId: string; path: string }): Promise<HtmlFileResult> =>
+      ipcRenderer.invoke(IPC_HTML_FILE, { op: 'open', machineId: f?.machineId, path: f?.path } satisfies HtmlFileRequest),
+    reveal: (f: { machineId: string; path: string }): Promise<HtmlFileResult> =>
+      ipcRenderer.invoke(IPC_HTML_FILE, { op: 'reveal', machineId: f?.machineId, path: f?.path } satisfies HtmlFileRequest),
+    openCopy: (f: { name: string; content: string; encoding: 'utf8' | 'base64' }): Promise<HtmlFileResult> =>
+      ipcRenderer.invoke(IPC_HTML_FILE, { op: 'copy', name: f?.name, content: f?.content, encoding: f?.encoding } satisfies HtmlFileRequest),
   },
   versions: {
     app: boot.appVersion,

@@ -3,7 +3,7 @@
 // No product logic lives here; the renderer talks to the core directly over WebSocket.
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
   app,
@@ -33,7 +33,9 @@ import { IPC_UPDATE_ACTION, IPC_UPDATE_STATE, parseUpdateAction } from '../share
 import { filePrefs, FLEET_POLICY_FILE, readFleetPolicy, UpdateController } from '../update/controller.ts';
 import { detectInstall, installUpdate, relaunchEnv } from '../update/install.ts';
 import { hubConnectSources, hubOrigin, parseHubOrigins, withHub } from '../shared/hubs.ts';
+import { IPC_HTML_FILE } from '../shared/html-file.ts';
 import { buildCsp } from './csp.ts';
+import { HtmlFiles } from './html-file.ts';
 import { appMenu, shellAccelerators } from './menu.ts';
 import { presenceFor, smokeOptions, smokePassed, withRoute, type CheckResult, type SmokeOptions } from './presence.ts';
 import { RENDERER_RELOAD_DELAY_MS, ReloadBudget } from './recover.ts';
@@ -122,6 +124,8 @@ const windowStateFile = join(app.getPath('userData'), 'window.json');
 let windowStateTimer: NodeJS.Timeout | null = null;
 
 let win: BrowserWindow | null = null;
+/** This computer's machine id, from its core; kept while the core restarts. */
+let ownMachineId: string | null = null;
 let tray: Tray | null = null;
 /** The page's menu entries (IPC_MENU); null: the built-in ones, until it sends some. */
 let uiMenu: UiMenu | null = null;
@@ -362,6 +366,20 @@ async function onReady(): Promise<void> {
     log.log('info', 'hub removed from the window CSP', { origin });
   });
 
+  // HTML files an agent names in a reply (spec §11.5). Headless runs do everything but the opening.
+  const htmlFiles = new HtmlFiles({
+    machineId: () => ownMachineId,
+    home: homedir(),
+    platform: process.platform,
+    copiesDir: join(app.getPath('userData'), 'html-copies'),
+    openPath: async (file) => (headless ? '' : shell.openPath(file)),
+    showInFolder: (file) => {
+      if (!headless) shell.showItemInFolder(file);
+    },
+    log: (level, msg, fields) => log.log(level, msg, { component: 'html-file', ...fields }),
+  });
+  ipcMain.handle(IPC_HTML_FILE, (e, raw: unknown) => (trustedSender(e) ? htmlFiles.handle(raw) : null));
+
   powerMonitor.on('suspend', () => log.log('info', 'system suspend', { component: 'power' }));
   powerMonitor.on('resume', () => log.log('info', 'system resume', { component: 'power' }));
 
@@ -472,6 +490,7 @@ function accentColor(): string | null {
 function onCoreStatus(status: CoreStatus): void {
   updateTray(status);
   const c = status.connection;
+  if (c) ownMachineId = c.machineId;
   const next = c ? { url: c.url, token: c.token } : null;
   if (!win || win.isDestroyed() || quitting) return;
   if (loadedConn === undefined) return; // still loading; the page bootstraps with this connection
