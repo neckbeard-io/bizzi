@@ -17,7 +17,7 @@ import { DEFAULT_SERVICES, UPDATER_PORT } from './api.ts';
 import { Docker, parseDockerHost } from './docker.ts';
 import { Registry } from './registry.ts';
 import { createUpdaterServer } from './server.ts';
-import { Updater, type LogLevel, type UpdaterLogger } from './updater.ts';
+import { Updater, trackTagOf, type LogLevel, type UpdaterLogger } from './updater.ts';
 
 const env = process.env;
 const logger: UpdaterLogger = {
@@ -35,12 +35,11 @@ if (token.length < 32) die('BIZZI_UPDATER_TOKEN must be set to a secret of at le
 delete env.BIZZI_UPDATER_TOKEN;
 
 const docker = new Docker(parseDockerHost(env.DOCKER_HOST));
-let project = env.BIZZI_UPDATER_PROJECT?.trim();
-if (!project) {
-  // Inside a container the hostname is its short id; compose labelled us with the project.
-  const self = await docker.inspectContainer(hostname()).catch(() => undefined);
-  project = self?.Config.Labels?.['com.docker.compose.project'];
-}
+// Inside a container the hostname is its short id; compose labelled us with the project, and only compose
+// recreates us, so our image still has the tag the compose file names.
+const self = await docker.inspectContainer(hostname()).catch(() => undefined);
+const project = env.BIZZI_UPDATER_PROJECT?.trim() || self?.Config.Labels?.['com.docker.compose.project'];
+const trackTag = trackTagOf(self?.Config.Image);
 if (!project) die('could not tell the compose project; set BIZZI_UPDATER_PROJECT');
 
 const services = (env.BIZZI_UPDATER_SERVICES ?? '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -53,6 +52,7 @@ const updater = new Updater({
       : new Registry({ insecure: (env.BIZZI_UPDATER_INSECURE_REGISTRIES ?? '').split(',').map((s) => s.trim()).filter(Boolean) }),
   project: project!,
   services: services.length ? services : DEFAULT_SERVICES,
+  ...(trackTag ? { trackTag } : {}),
   version: env.BIZZI_VERSION || '0.0.0-dev',
   logger,
   ...(healthSec > 0 ? { healthTimeoutMs: healthSec * 1000 } : {}),

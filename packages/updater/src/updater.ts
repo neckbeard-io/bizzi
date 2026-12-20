@@ -19,7 +19,7 @@ import {
 } from './api.ts';
 import { DockerError, type ContainerInspect, type ContainerSummary, type Docker, type ImageInspect } from './docker.ts';
 import { COMPOSE_IMAGE_LABEL, buildCreateSpec } from './recreate.ts';
-import { newerVersionTags, parseImageRef, parseLevel, type Registry } from './registry.ts';
+import { compareVersions, newerVersionTags, parseImageRef, parseLevel, type Registry } from './registry.ts';
 
 /**
  * Tag that keeps the image a container ran before an update (one per repository). Pulling moves the track tag,
@@ -54,6 +54,8 @@ export interface UpdaterOptions {
   registry: Registry | null;
   project: string;
   services?: readonly string[];
+  /** The tag the compose file names, for containers that already run a version tag (see `trackTagOf`). */
+  trackTag?: string;
   version?: string;
   logger?: UpdaterLogger;
   healthTimeoutMs?: number;
@@ -80,6 +82,12 @@ function imageInfo(ref: string, image: ImageInspect | undefined, id: string, fal
     level: parseLevel(labels[IMAGE_LEVEL_LABEL]),
     version: labels[IMAGE_VERSION_LABEL] ?? null,
   };
+}
+
+/** The tag of an image reference when it names a track (`latest`, `dev`); undefined for a version, which never moves. */
+export function trackTagOf(ref: string | undefined): string | undefined {
+  const tag = ref ? parseImageRef(ref)?.tag : undefined;
+  return tag && compareVersions(tag, '0.0.0') === undefined ? tag : undefined;
 }
 
 function healthOf(c: ContainerInspect): ContainerHealth {
@@ -134,6 +142,7 @@ export class Updater {
   readonly services: readonly string[];
   readonly #docker: Docker;
   readonly #registry: Registry | null;
+  readonly #trackTag: string | undefined;
   readonly #version: string;
   readonly #log: UpdaterLogger;
   readonly #healthTimeoutMs: number;
@@ -151,6 +160,7 @@ export class Updater {
     this.#registry = o.registry;
     this.project = o.project;
     this.services = o.services?.length ? o.services : DEFAULT_SERVICES;
+    this.#trackTag = o.trackTag;
     this.#version = o.version ?? '0.0.0';
     this.#log = o.logger ?? { log: () => {} };
     this.#healthTimeoutMs = o.healthTimeoutMs ?? 300_000;
@@ -353,7 +363,29 @@ export class Updater {
         op.error = `${su.service}: ${su.error}`;
       }
     }
+    await this.#moveTrackTags(op, targets);
     if (op.state === 'running') op.state = op.services.every((s) => s.state === 'unchanged') ? 'unchanged' : 'succeeded';
+  }
+
+  /**
+   * After an update to a version tag, point the track tag the compose file names at the image that now runs.
+   * Otherwise it keeps naming the image from before, and a `docker compose up -d` would go back to it.
+   * Last, because moving the tag can drop the image a container still to be recreated runs.
+   */
+  async #moveTrackTags(op: UpdateOperation, targets: Target[]): Promise<void> {
+    for (const repository of new Set(targets.map((t) => t.repository))) {
+      const same = targets.flatMap((t, i) => (t.repository === repository ? [{ t, su: op.services[i]! }] : []));
+      const moved = same.find(({ su }) => su.state === 'healthy');
+      if (!moved || same.some(({ su }) => su.state !== 'healthy' && su.state !== 'unchanged')) continue;
+      const track = trackTagOf(moved.t.container.Config.Image) ?? this.#trackTag;
+      if (!track || track === moved.t.tag) continue;
+      try {
+        await this.#docker.tag(moved.su.to!.ref, repository, track);
+      } catch (err) {
+        (moved.su.warnings ??= []).push(`could not point ${repository}:${track} at the new image: a \`docker compose up -d\` would go back to the previous one until you pull`);
+        this.#log.log('warn', 'could not move the track tag', { service: moved.su.service, tag: track, err: msg(err) });
+      }
+    }
   }
 
   async #recreate(t: Target, newImage: ImageInspect, su: ServiceUpdate, healthTimeoutMs: number): Promise<void> {
