@@ -47,7 +47,7 @@ export function Composer(props: { sessionId: string }): ReactNode {
     setMenuClosed(false);
     setMenuIndex(0);
   };
-  const draft = useDraftAttachments({ text, onChange: edit, textarea: ref, images: caps?.images ?? true });
+  const draft = useDraftAttachments({ id: sessionId, text, onChange: edit, textarea: ref, images: caps?.images ?? true });
 
   const builtins = useMemo(() => ({ mcp: hasMcpList }), [hasMcpList]);
   const commands = useMemo(() => sessionCommands(advertised, builtins), [advertised, builtins]);
@@ -82,7 +82,7 @@ export function Composer(props: { sessionId: string }): ReactNode {
       draft.clear();
       return;
     }
-    if (draft.pending > 0 || !draft.hasContent(text)) return;
+    if (draft.pending > 0 || draft.blocked || !draft.hasContent(text)) return;
     const input = draft.build(text);
     if (input.length === 0) return;
     if (busy) {
@@ -110,7 +110,7 @@ export function Composer(props: { sessionId: string }): ReactNode {
     draft.clear();
     send.reset();
   }, [sentAfterAll, send.error]);
-  const ready = draft.hasContent(text) && draft.pending === 0;
+  const ready = draft.hasContent(text) && draft.pending === 0 && !draft.blocked;
   const interrupt = useAction(() => store.interrupt(sessionId));
   const interruptRef = useRef(interrupt);
   interruptRef.current = interrupt;
@@ -175,6 +175,7 @@ export function Composer(props: { sessionId: string }): ReactNode {
         return;
       }
     }
+    if (draft.onKeyDown(e)) return;
     // With a hardware keyboard Enter sends and Shift+Enter adds a line; touch-only, Enter adds a line and the button sends.
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && keyboard) {
       e.preventDefault();
@@ -199,7 +200,7 @@ export function Composer(props: { sessionId: string }): ReactNode {
     <div className="pb-safe shrink-0 border-t border-border bg-panel">
       {mcpOpen ? <McpServersModal sessionId={sessionId} onClose={() => setMcpOpen(false)} /> : null}
       <div className="mx-auto max-w-3xl px-3 pt-2 pb-2 md:px-5">
-        <ErrorText error={send.error ?? interrupt.error ?? draft.error} />
+        <ErrorText error={send.error ?? interrupt.error ?? draft.error ?? draft.blocked} />
         <div className="relative">
           {menu.length > 0 ? <CompletionMenu title="Commands" items={menu} index={Math.min(menuIndex, menu.length - 1)} onPick={pick} onHover={setMenuIndex} /> : null}
           <div
@@ -231,7 +232,7 @@ export function Composer(props: { sessionId: string }): ReactNode {
                   <span className="hidden sm:inline">Stop</span>
                 </Button>
               ) : null}
-              <Button size="sm" variant="primary" icon="send" busy={send.busy} disabled={disabled || !ready} onClick={() => void send.run()} title={busy ? 'Steer' : 'Send'}>
+              <Button size="sm" variant="primary" icon="send" busy={send.busy} disabled={disabled || !ready} onClick={() => void send.run()} title={draft.blocked ?? (busy ? 'Steer' : 'Send')}>
                 <span className="hidden sm:inline">{busy ? 'Steer' : 'Send'}</span>
               </Button>
             </div>

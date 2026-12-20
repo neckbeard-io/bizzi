@@ -34,6 +34,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - Docker installs can add the optional **bizzi-updater** sidecar (`COMPOSE_PROFILES=updater`, see deploy/README.md). When a release needs a newer image, the hub can ask it to pull that image and recreate the hub and node containers with the same settings. If a new container doesn't come up healthy, the updater switches back to the old one. Only the sidecar gets the Docker socket, never the node your agents run in.
 
 ### Changed
+- Every pasted image has its own labelled thumbnail above the message box: click it to see it full size. Images are always numbered 1, 2, 3 in the order they stand in your message, also after you remove or move one, and Backspace takes out a whole `[Image 1]` at once. If an image can't be read back after a restart, a red **missing** tile says which one, and the message waits until you paste it again or remove it.
 - When an agent hands work off to a new session, that session now appears in the workspace it runs in, like one you started yourself, instead of being tucked under the session that started it. Its header links back to where it came from. Helpers that work for a session still sit under it.
 - Agents now save memories to the current workspace when they don't name a scope.
 - A running session's status badge is now green and a little larger, so it's easier to spot.
@@ -49,6 +50,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - The hub's log now records who asked for each pairing code (device, kind and name, never the code) and, for every newly paired device or machine, whose code it used and where it connected from. So you can trace any machine on your hub back to the device that let it in.
 
 ### Fixed
+- Images and long text you've pasted into a message you haven't sent no longer disappear when you open another session or page, reload, or restart bizzi. Before, only the text was kept, so `[Image 1]` went to the agent as words without its picture.
 - A right-click menu no longer closes by itself when the conversation scrolls while an agent is replying.
 - The desktop window no longer goes blank when its page process dies or is killed: it reloads on its own (if the page keeps dying, it stops after three tries in a minute).
 - bizzi's window uses less CPU while agents stream their replies: about a quarter less with the streaming session open, and a third less with it in the background, by updating the screen at most ten times a second during a stream instead of every frame.
