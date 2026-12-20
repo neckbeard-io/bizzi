@@ -5,7 +5,7 @@
 // A question counts when it ends the reply (one of the last two sentences of the last paragraph, whatever
 // its form) or when it is put to the user wherever it stands: it says "you", asks whether "I"/"we" should
 // do something, sits under a "Questions"-like heading, or is an item of a list introduced by a line ending
-// in ":". Headings, code, tables and quotes never count, nor a question answered by the next sentence
+// in ":". Headings, code, tables and quotes never count, nor a question inside quotation marks, nor a question answered by the next sentence
 // ("Why did it fail? Because…", "**Is it safe?** No, …").
 
 /** Most questions taken from one reply. */
@@ -121,6 +121,21 @@ function sentences(s: string): string[] {
 
 const isQuestion = (s: string): boolean => /\?[)"'’”\]]*$/.test(s);
 
+/** Whether `s` ends inside quotation marks opened in it. An inch mark (24") doesn't open any. */
+function endsQuoted(s: string): boolean {
+  let open = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '“') open = true;
+    else if (c === '”') open = false;
+    else if (c === '"' && (open || !/\d/.test(s[i - 1] ?? ''))) open = !open;
+  }
+  return open;
+}
+
+/** The question mark stands inside quotation marks: words for someone else, or a mention of a question. */
+const isQuoted = (ss: readonly string[], i: number): boolean => endsQuoted([...ss.slice(0, i), ss[i]!.replace(/\?[^?]*$/, '')].join(' '));
+
 /**
  * The questions a reply puts to the user, in order, as plain text: markdown removed and whitespace collapsed,
  * as they read in the rendered reply. At most {@link MAX_REPLY_QUESTIONS}.
@@ -133,7 +148,7 @@ export function replyQuestions(text: string): string[] {
   const out: string[] = [];
   for (const { u, ss } of all) {
     ss.forEach((s, i) => {
-      if (!isQuestion(s) || s.length < 3) return;
+      if (!isQuestion(s) || s.length < 3 || isQuoted(ss, i)) return;
       const next = ss[i + 1];
       if (next && ANSWER.test(next)) return;
       const trailing = u.para === lastPara && tail.includes(s);

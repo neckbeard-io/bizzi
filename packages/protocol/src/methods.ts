@@ -278,8 +278,16 @@ export interface Methods {
   'session.interrupt': { params: { sessionId: string }; result: Empty };
   /** Record that the user has seen the session through `seq` (spec §4 `seen_through`). Never moves backwards. */
   'session.markSeen': { params: { sessionId: string; seq: number }; result: { seenThrough: number } };
-  /** Clear `SessionInfo.asks`: the user has dealt with the question the last reply ended on. A no-op without one. */
-  'session.dismissAsks': { params: { sessionId: string }; result: Empty };
+  /**
+   * Clear what the last reply needs (`SessionInfo.asks`, `.needs`): the user won't act on it. A no-op without
+   * one. `undo` brings back what was cleared last, until the next turn starts or the node restarts.
+   */
+  'session.dismissAsks': { params: { sessionId: string; undo?: boolean }; result: Empty };
+  /**
+   * Put off whatever the session waits on (`SessionInfo.setAside`), or bring it back. Also for approvals,
+   * questions, logins and budget stops; the agent stays stopped on those. `on` without anything waiting: no-op.
+   */
+  'session.setAside': { params: { sessionId: string; on: boolean }; result: Empty };
   /** Restart the agent process on the installed version at the next safe point and resume (updates.md §5). */
   'session.restart': { params: { sessionId: string }; result: Empty };
   /**

@@ -54,7 +54,7 @@ import { KeepAwake, parseKeepAwakeSettings, readKeepAwakeSettings, type PowerBac
 import { parsePermissionId, unsupportedPermissions, type PermissionsBackend } from './permissions.ts';
 import { Restarts } from './restart.ts';
 import { asParams, oneOf, optBool, optInt, optString, reqBase64, reqInt, reqString, type Params } from './params.ts';
-import { Sessions, composePrepareStart, validateCommand, type AgentEnvProvider, type ExtrasOff, type PrepareStart } from './sessions.ts';
+import { Sessions, cardsPrepareStart, composePrepareStart, validateCommand, type AgentEnvProvider, type ExtrasOff, type PrepareStart } from './sessions.ts';
 import { History, type HistorySearchParams } from './history.ts';
 import { Store } from './store.ts';
 import { themesExtension } from './themes.ts';
@@ -107,6 +107,8 @@ export interface NodeOptions {
    * tools); false drops them, like `UserPrefs.sessionExtras: false` does on every machine. Default: on.
    */
   machineExtras?: () => boolean;
+  /** Ask agents to mark what their replies need the user to see (reply cards, spec §11.4). Default: off. */
+  replyCards?: boolean;
   /** Grace period for adapters to confirm an interrupt (default 15 s). */
   interruptGraceMs?: number;
   /** Waking a hive (spec §12.6): batch window and wakes in a row (tests shorten them). */
@@ -395,6 +397,7 @@ export async function createNode(opts: NodeOptions): Promise<BizziNode> {
     const settings = new OrchestrationSettingsStore(store, workspaces);
     // NodeOptions.prepareStart first, then each extension's, merged.
     const startHooks: PrepareStart[] = opts.prepareStart ? [opts.prepareStart] : [];
+    if (opts.replyCards) startHooks.push(cardsPrepareStart);
     // Read when a session starts; the prefs table opens with the built-in extensions below.
     let readPrefs = (): UserPrefs => ({});
     const extrasOff = (): ExtrasOff | undefined => {
@@ -904,7 +907,12 @@ class Node implements BizziNode {
       },
       'session.markSeen': (p) => ({ seenThrough: s.markSeen(reqString(p, 'sessionId'), reqInt(p, 'seq')) }),
       'session.dismissAsks': (p) => {
-        s.dismissAsks(reqString(p, 'sessionId'));
+        s.dismissAsks(reqString(p, 'sessionId'), p.undo === true);
+        return {};
+      },
+      'session.setAside': (p) => {
+        if (typeof p.on !== 'boolean') throw new BizziError('bad_request', 'on must be a boolean');
+        s.setAside(reqString(p, 'sessionId'), p.on);
         return {};
       },
       'history.search': (p) => {

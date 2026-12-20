@@ -368,6 +368,19 @@ export interface SessionInfo {
    */
   asks?: string;
   /**
+   * What the last reply needs from the user, from its cards (spec §11.4): decisions, then questions, each with a
+   * title that stands on its own. Set and cleared together with `asks`, which sums it up for older clients.
+   * Absent from older servers.
+   */
+  needs?: SessionNeed[];
+  /** Title of the last reply's answer card, if it has one: the line to show for a session that is done. */
+  answer?: string;
+  /**
+   * The user looked at what the session needs and put it off (`session.setAside`): it doesn't count as waiting.
+   * Cleared by the next turn and by anything new the session needs.
+   */
+  setAside?: { at: string };
+  /**
    * Latest context-window occupancy the agent reported (`context.updated`), without the breakdown, so lists
    * (the sidebar tree) can show it for sessions nobody has open. Absent until the agent reports one.
    */
@@ -385,6 +398,36 @@ export interface SessionInfo {
   updatedAt: string;
   lastSeq: number;
 }
+
+// ---- reply cards (spec §11.4)
+
+/**
+ * decision: the agent can't or shouldn't go on until the user chooses · question: it needs a fact or a step
+ * from the user · answer: the direct answer to what the user asked, when the reply would bury it.
+ */
+export type ReplyCardKind = 'decision' | 'question' | 'answer';
+
+export interface ReplyCard {
+  kind: ReplyCardKind;
+  /** One line that makes sense without the reply. */
+  title: string;
+  detail?: string;
+  /** The sentence of the reply it comes from, word for word (as the agent copied it; it may not be found). */
+  quote?: string;
+  /** Answers to pick from. Never on answer cards. */
+  options?: string[];
+}
+
+/** One thing a session's last reply waits on (`SessionInfo.needs`). */
+export interface SessionNeed {
+  kind: 'decision' | 'question';
+  title: string;
+}
+
+/** How loud reply cards are (`UserPrefs.cardStyle`). */
+export type CardStyle = 'quiet' | 'ranked' | 'loud';
+/** Where they go (`UserPrefs.cardPlacement`): together after the reply, or each under the paragraph it comes from. */
+export type CardPlacement = 'end' | 'inline';
 
 // ---- session history (history.search, history.brief)
 
@@ -755,6 +798,10 @@ export interface UserPrefs {
   knowledgeIsolation?: boolean;
   /** Machines that share their global knowledge with each other while `knowledgeIsolation` is on. A machine is in at most one group. */
   machineGroups?: MachineGroup[];
+  /** Reply cards (spec §11.4). Unset: `ranked`. */
+  cardStyle?: CardStyle;
+  /** Unset: `end`. */
+  cardPlacement?: CardPlacement;
 }
 
 /** A user-made set of machines that share global knowledge (`UserPrefs.machineGroups`). */

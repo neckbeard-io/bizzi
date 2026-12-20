@@ -30,6 +30,14 @@ test('replyQuestions: rhetorical questions, headings and code do not count', () 
   assert.deepEqual(replyQuestions(''), []);
 });
 
+test('replyQuestions: questions inside quotation marks do not count', () => {
+  assert.deepEqual(replyQuestions('**Ask before you agree:**\n\n- "Do you work on **Carrier** systems, and do you have parts in stock?"\n- "What\'s your license number?" Check it.\n\nDone.'), []);
+  assert.deepEqual(replyQuestions('The text is the title, so you\'d no longer see "B1, B2 or B3? (+2 more)". The mockup has two.\n\nDone.'), []);
+  assert.deepEqual(replyQuestions('It says “Should I merge?” in the bar.\n\nDone.'), []);
+  assert.deepEqual(replyQuestions('Should I bring it back by itself, like "tomorrow morning"? I left that out.\n\nDone.'), ['Should I bring it back by itself, like "tomorrow morning"?']);
+  assert.deepEqual(replyQuestions('Do you want the 24" rack? It fits.\n\nDone.'), ['Do you want the 24" rack?']);
+});
+
 test('asksSummary: the first question, and how many more', () => {
   assert.equal(asksSummary([]), undefined);
   assert.equal(asksSummary(['Merge?']), 'Merge?');

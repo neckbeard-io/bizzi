@@ -29,12 +29,14 @@ import {
   type MethodParams,
   type NativeSession,
   type QuestionAnswers,
+  type ReplyCard,
   type SessionEventBody,
   type SessionBudget,
   type SessionContext,
   type SessionEventMap,
   type HiveOptions,
   type SessionInfo,
+  type SessionNeed,
   type InjectionPart,
   type SessionInjection,
   type ContextUsage,
@@ -44,8 +46,12 @@ import {
   type StopReason,
   type Usage,
   type WorkspaceInfo,
+  CARD_INSTRUCTIONS,
+  CardStripper,
   asksSummary,
-  replyQuestions,
+  cardNeeds,
+  fallbackCards,
+  splitCards,
 } from '@bizzi/protocol';
 import type { AdapterRegistry } from './agents.ts';
 import { addTurn, budgetReached, parseBudget, sumSpent, usd, zeroSpent, type Spent } from './budget.ts';
@@ -123,6 +129,23 @@ export function composePrepareStart(
     return out;
   };
 }
+
+/**
+ * Whether the user is the one who reads this session's replies, so they get cards and can make it wait on them
+ * (spec §11.4). A helper's parent reads and answers its replies; one handed off has no parent reading.
+ */
+export function userReads(s: Pick<SessionInfo, 'spawnedBy' | 'scope'>): boolean {
+  return s.spawnedBy === undefined || s.scope === 'detached';
+}
+
+/** Start hook: asks the agent to mark what its replies need the user to see (spec §11.4). */
+export const cardsPrepareStart: PrepareStart = (session) => {
+  if (session.mode !== 'structured' || session.purpose || !userReads(session)) return {};
+  return {
+    systemPromptAppend: CARD_INSTRUCTIONS,
+    report: [{ kind: 'prompt', label: 'Reply cards', tokens: Math.ceil(CARD_INSTRUCTIONS.length / 4) }],
+  };
+};
 
 /** Why bizzi adds nothing to a session: switched off on every machine (`UserPrefs.sessionExtras`) or on this one. */
 export type ExtrasOff = 'everywhere' | 'machine';
@@ -291,7 +314,11 @@ interface Runtime {
   /** The user's latest messages (text), newest last, for re-titling (not persisted). */
   recent?: string[];
   /** The current turn's latest top-level assistant text, for `SessionInfo.asks` (not persisted). */
-  lastReply?: string;
+  lastReply?: { text: string; cards?: ReplyCard[] };
+  /** Card blocks being held back from the messages streaming now, by messageId (not persisted). */
+  strippers: Map<string, CardStripper>;
+  /** What `dismissAsks` cleared last, for its undo (not persisted). */
+  dismissed?: Pick<SessionInfo, 'asks' | 'needs' | 'setAside'>;
   /** `session.create` `promptHint`, for PrepareStart (not persisted). */
   promptHint?: string;
   /** What bizzi added when the agent last started (`session.context`; not persisted). */
@@ -341,6 +368,7 @@ function newRuntime(info: SessionInfo, state: SessionState, adapter: AgentAdapte
     state,
     adapter,
     generation: 0,
+    strippers: new Map(),
     stopping: false,
     pendingApprovals: new Map(),
     responding: new Set(),
@@ -492,6 +520,8 @@ export class Sessions {
       }
       this.#closeOpenTurn(rt, 'interrupted', 'node restarted');
       const status: SessionStatus = 'idle';
+      // A pending approval or question died with the agent process; only what the last reply needs stands.
+      if (rt.info.asks === undefined && !rt.info.needs) delete rt.info.setAside;
       if (!resumable && rt.info.agentSessionRef && !rt.state.startFresh) {
         rt.state.startFresh = true;
         this.#persist(rt);
@@ -637,24 +667,77 @@ export class Sessions {
     return next;
   }
 
-  /** Clear `asks`: the user has dealt with the question the last reply ended on. Emits `session.updated`. */
-  dismissAsks(id: string): void {
+  /**
+   * Clear what the last reply needs (`asks`, `needs`): the user won't act on it. `undo` brings back what was
+   * cleared last, until the next turn. Emits `session.updated`.
+   */
+  dismissAsks(id: string, undo = false): void {
     const rt = this.#get(id);
     if (rt.deleted) throw new BizziError('not_found', `session ${id} not found`);
-    if (rt.info.asks === undefined) return;
-    delete rt.info.asks;
-    // Not a change to the session itself: updatedAt (list order) stays put.
+    if (undo) {
+      if (!rt.dismissed) return;
+      Object.assign(rt.info, rt.dismissed);
+      rt.dismissed = undefined;
+    } else {
+      const { asks, needs, setAside } = rt.info;
+      if (asks === undefined && !needs) return;
+      rt.dismissed = { ...(asks !== undefined ? { asks } : {}), ...(needs ? { needs } : {}), ...(setAside ? { setAside } : {}) };
+      delete rt.info.asks;
+      delete rt.info.needs;
+      delete rt.info.setAside;
+    }
+    this.#attentionChanged(rt);
+  }
+
+  /** Put off what the session waits on, or bring it back (spec §11.4). Emits `session.updated`. */
+  setAside(id: string, on: boolean): void {
+    const rt = this.#get(id);
+    if (rt.deleted) throw new BizziError('not_found', `session ${id} not found`);
+    if (on === (rt.info.setAside !== undefined) || (on && !this.#waits(rt.info))) return;
+    if (on) rt.info.setAside = { at: new Date().toISOString() };
+    else delete rt.info.setAside;
+    this.#attentionChanged(rt);
+  }
+
+  /** Whether the session waits on the user at all, set aside or not. */
+  #waits(info: SessionInfo): boolean {
+    return info.status === 'waiting_approval' || info.status === 'waiting_input' || (info.status === 'idle' && (info.asks !== undefined || !!info.needs));
+  }
+
+  /** Not a change to the session itself: updatedAt (list order) stays put. */
+  #attentionChanged(rt: Runtime): void {
     this.#persist(rt);
     this.#d.bus.append(GLOBAL_CHANNEL, { type: 'session.updated', data: { session: { ...rt.info } } });
   }
 
   /**
-   * What a finished turn's final reply asks the user in plain text (`replyQuestions`), summed up. Only
-   * for turns that ended normally, and not for helpers: their parent session reads and answers them.
+   * What a finished turn's final reply needs from the user: the cards the agent marked, else the questions
+   * found in its text. Only for turns that ended normally and replies the user reads.
    */
-  #asks(rt: Runtime, stopReason: StopReason): string | undefined {
-    if (stopReason !== 'end_turn' || rt.info.spawnedBy !== undefined || !rt.lastReply) return undefined;
-    return asksSummary(replyQuestions(rt.lastReply));
+  #replyNeeds(rt: Runtime, stopReason: StopReason): { asks?: string; needs?: SessionNeed[]; answer?: string } {
+    if (stopReason !== 'end_turn' || !userReads(rt.info) || !rt.lastReply) return {};
+    const cards = rt.lastReply.cards ?? fallbackCards(rt.lastReply.text);
+    const needs = cardNeeds(cards);
+    const asks = asksSummary(needs.map((n) => n.title));
+    const answer = cards.find((c) => c.kind === 'answer')?.title;
+    return { ...(asks ? { asks, needs } : {}), ...(answer ? { answer } : {}) };
+  }
+
+  /** Takes the card block out of a reply (spec §11.4). Null when there is nothing to show of a delta yet. */
+  #takeCards(rt: Runtime, body: Extract<SessionEventBody, { type: 'message.delta' | 'message.completed' }>): SessionEventBody | null {
+    if (body.data.role !== 'assistant' || body.data.parentToolId) return body;
+    const { messageId } = body.data;
+    if (body.type === 'message.delta') {
+      let s = rt.strippers.get(messageId);
+      if (!s) rt.strippers.set(messageId, (s = new CardStripper()));
+      const text = s.push(body.data.text);
+      return text ? { type: body.type, data: { ...body.data, text } } : null;
+    }
+    rt.strippers.delete(messageId);
+    const { cards: _fromAdapter, ...data } = body.data;
+    const r = splitCards(data.text);
+    if (r.invalid) this.#log.log('warn', 'a reply card block held nothing usable', { sessionId: rt.info.id, agent: rt.info.agent });
+    return { type: body.type, data: { ...data, text: r.text, ...(r.cards.length > 0 ? { cards: r.cards } : {}) } };
   }
 
   get(id: string): { session: SessionInfo; capabilities: AgentCapabilities } {
@@ -2189,6 +2272,13 @@ export class Sessions {
       return;
     }
     switch (body.type) {
+      case 'message.delta':
+      case 'message.completed': {
+        const shown = this.#takeCards(rt, body);
+        if (!shown) return;
+        body = shown;
+        break;
+      }
       case 'turn.started':
         // The agent started a turn on its own (adapter contract): track it like any other turn, so the
         // session shows as working and a restart closes it. Only when nothing else is in flight.
@@ -2277,9 +2367,8 @@ export class Sessions {
       if (body.data.turnId !== rt.state.currentTurnId) return;
       // A turn's approvals and questions end with it; resolve them before the turn closes.
       this.#cancelPending(rt, false);
-      const { asks: _fromAdapter, ...data } = body.data;
-      const asks = this.#asks(rt, body.data.stopReason);
-      body = { type: 'turn.completed', data: asks ? { ...data, asks } : data };
+      const { asks: _asks, needs: _needs, answer: _answer, ...data } = body.data;
+      body = { type: 'turn.completed', data: { ...data, ...this.#replyNeeds(rt, body.data.stopReason) } };
     }
     const ev = this.#d.bus.append(sessionChannel(rt.info.id), body);
     rt.info.lastSeq = ev.seq;
@@ -2302,7 +2391,12 @@ export class Sessions {
         rt.state.currentTurnId = body.data.turnId;
         rt.cancelled.clear();
         rt.lastReply = undefined;
+        rt.dismissed = undefined;
+        rt.strippers.clear();
         delete info.asks;
+        delete info.needs;
+        delete info.answer;
+        delete info.setAside;
         setStatus('running');
         changed = true;
         // bizzi's own continue-after-restart and turns the agent started itself aren't the user's
@@ -2312,8 +2406,11 @@ export class Sessions {
       case 'turn.completed':
         info.doneSeq = ev.seq;
         rt.lastReply = undefined;
-        if (body.data.asks) info.asks = body.data.asks;
-        else delete info.asks;
+        rt.strippers.clear();
+        for (const k of ['asks', 'needs', 'answer'] as const) {
+          if (body.data[k]) Object.assign(info, { [k]: body.data[k] });
+          else delete info[k];
+        }
         rt.state.currentTurnId = undefined;
         rt.state.spent = addTurn(rt.state.spent ?? zeroSpent(), body.data.usage as Usage | undefined, info.billing);
         rt.responders.clear();
@@ -2352,7 +2449,9 @@ export class Sessions {
         setStatus(body.data.status);
         break;
       case 'message.completed':
-        if (body.data.role === 'assistant' && !body.data.parentToolId && body.data.text.trim()) rt.lastReply = body.data.text;
+        if (body.data.role === 'assistant' && !body.data.parentToolId && (body.data.text.trim() || body.data.cards)) {
+          rt.lastReply = { text: body.data.text, ...(body.data.cards ? { cards: body.data.cards } : {}) };
+        }
         break;
       case 'session.info':
         for (const k of ['agentSessionRef', 'model', 'permissionMode', 'effort', 'title'] as const) {
@@ -2416,6 +2515,11 @@ export class Sessions {
           changed = true;
         }
         break;
+    }
+    // Anything new to answer, or nothing left to wait on, ends a set-aside.
+    if (info.setAside && (body.type === 'approval.requested' || body.type === 'question.asked' || (changed && body.type === 'session.status') || !this.#waits(info))) {
+      delete info.setAside;
+      changed = true;
     }
     // A failed or closed session has no agent process left, so no background work either.
     if (info.background && (info.status === 'failed' || info.status === 'ended')) {

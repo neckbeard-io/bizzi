@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
 import type { AgentAdapter, ChannelEvent } from '@bizzi/protocol';
-import { createNode, type BizziNode } from '../src/index.ts';
+import { createNode, type BizziNode, type NodeOptions } from '../src/index.ts';
 import { FakeAdapter } from '../src/testing/index.ts';
 
 export function tempDir(prefix = 'bizzi-core-'): { path: string; cleanup: () => void } {
@@ -10,8 +10,8 @@ export function tempDir(prefix = 'bizzi-core-'): { path: string; cleanup: () => 
   return { path, cleanup: () => rmSync(path, { recursive: true, force: true }) };
 }
 
-export async function makeNode(dataDir: string, adapters: AgentAdapter[] = [new FakeAdapter()]): Promise<BizziNode> {
-  return createNode({ dataDir, adapters, version: '0.0.0-test', machineName: 'test-machine', interruptGraceMs: 200 });
+export async function makeNode(dataDir: string, adapters: AgentAdapter[] = [new FakeAdapter()], opts: Partial<NodeOptions> = {}): Promise<BizziNode> {
+  return createNode({ dataDir, adapters, version: '0.0.0-test', machineName: 'test-machine', interruptGraceMs: 200, ...opts });
 }
 
 export async function waitFor<T>(fn: () => T | undefined | false, timeoutMs = 5000, what = 'condition'): Promise<T> {
