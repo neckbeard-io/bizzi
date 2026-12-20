@@ -4,6 +4,7 @@ import type { MachineRole } from '@bizzi/protocol';
 import { loadJson, loadString, remove, saveJson, saveString } from './storage.ts';
 import type { DesktopMenu } from './appMenu.ts';
 import type { UpdateBridge } from './updates.ts';
+import type { HtmlFilesBridge } from './htmlFiles.ts';
 
 export interface ConnectionTarget {
   /** WebSocket URL of the client endpoint (node or hub). */
@@ -71,6 +72,8 @@ export interface BizziBridge {
     allow(url: string): Promise<'allowed' | 'reload' | null>;
     forget(url: string): Promise<void>;
   };
+  /** Desktop app: open HTML files an agent names in a reply (spec §11.5). */
+  htmlFiles?: HtmlFilesBridge;
 }
 
 /**

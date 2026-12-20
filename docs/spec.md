@@ -646,12 +646,13 @@ Pills stand in this order, solid, with the icon and the word. A Question pill sh
 
 ### 11.5 Opening HTML files from a reply
 
-Status: decided 2026-12-19, being built. Agents often answer with a file to look at (a report, a mockup), and today its path is plain text you have to copy into a browser.
+Status: built 2026-12-19. Agents often answer with a file to look at (a report, a mockup), and today its path is plain text you have to copy into a browser.
 
 - **What becomes a link:** a path ending in `.html` or `.htm` in a reply: absolute, `~/…`, or relative to the session's workspace, as plain text, inline code or a markdown link. Not inside code blocks.
 - **Click:** opens the file in the default app for HTML files on the device you're using. The menu adds **Copy path** and **Show in Finder** (or the platform's file manager). Nothing opens without a click.
 - **Same machine (desktop app):** the desktop shell opens the file itself. It resolves symlinks first and opens only a regular file whose real name still ends in `.html` or `.htm`, so a link can't launch an app or a script. Any folder is allowed, since agents write to `/tmp` too.
-- **Another machine:** the desktop app fetches the file through the session's node (`fs.read`, so only inside the workspace) and opens a local copy. The page shows without the images, styles or scripts it loads from neighbouring files, and bizzi says so. A file outside the workspace offers Copy path only.
+- **Another machine:** the desktop app fetches the file through the session's node (`fs.read`, so only inside the workspace) and opens a local copy. The page shows without the images, styles or scripts it loads from neighbouring files, and bizzi says so. A file outside the workspace, or over 6 MB, offers Copy path only. (A hub drops a connection with more than 16 MB waiting to be sent.)
+- **Container workspace:** only the workspace folder is the same file outside the container, so a path elsewhere in it offers Copy path only.
 - **Browser and phone:** Copy path only at first. Showing the page there needs an origin without access to bizzi: agent-written HTML must never run on the hub's own origin, where it could act as a paired device.
 - **Missing file:** the click says the file is gone.
 
