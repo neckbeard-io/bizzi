@@ -22,6 +22,7 @@ import type {
 import { questionSpecs, selectMachineOnline, steerState } from '@bizzi/client';
 import type { ApprovalDecisionKind, ApprovalResolution, InputBlock, QuestionItem as QuestionSpec, ToolKind } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../../app/context.tsx';
+import { contextMenuHandler, copyImage } from '../../app/contextMenu.ts';
 import { useAction } from '../../app/hooks.ts';
 import { useThemeState } from '../../app/theme.ts';
 import { DiffBlock } from '../../components/DiffView.tsx';
@@ -203,14 +204,16 @@ function UserText(props: { text: string }): ReactNode {
 function UserImage(props: { mediaType: string; dataBase64: string }): ReactNode {
   const [big, setBig] = useState(false);
   const src = dataUrl(props.mediaType, props.dataBase64);
+  // The desktop app has no right-click menu of its own; a browser's already copies (and saves) images.
+  const onContextMenu = window.bizzi ? contextMenuHandler(() => [{ label: 'Copy image', icon: 'copy', onSelect: () => copyImage(src) }]) : undefined;
   return (
     <>
-      <button type="button" className="block overflow-hidden rounded-lg border border-border" onClick={() => setBig(true)} title="View image">
+      <button type="button" className="block overflow-hidden rounded-lg border border-border" onClick={() => setBig(true)} onContextMenu={onContextMenu} title="View image">
         <img src={src} alt="Attached image" className="max-h-48 max-w-full object-contain" />
       </button>
       {big ? (
         <Modal title="Image" onClose={() => setBig(false)} wide>
-          <img src={src} alt="Attached image" className="mx-auto max-h-[75vh] max-w-full object-contain" />
+          <img src={src} alt="Attached image" className="mx-auto max-h-[75vh] max-w-full object-contain" onContextMenu={onContextMenu} />
         </Modal>
       ) : null}
     </>

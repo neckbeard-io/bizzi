@@ -39,19 +39,33 @@ export async function prepareImage(file: Blob): Promise<PreparedImage> {
   throw new Error('That image is too large to send.');
 }
 
-function loadImage(file: Blob): Promise<HTMLImageElement> {
+/** The image at `src` as PNG, the one image format every clipboard takes. */
+export async function pngBlob(src: string): Promise<Blob> {
+  const img = await loadSrc(src);
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  canvas.getContext('2d')?.drawImage(img, 0, 0);
+  const blob = await canvasBlob(canvas, 'image/png', undefined);
+  if (!blob) throw new Error('That image could not be read.');
+  return blob;
+}
+
+async function loadImage(file: Blob): Promise<HTMLImageElement> {
+  const url = URL.createObjectURL(file);
+  try {
+    return await loadSrc(url);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function loadSrc(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
     const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      resolve(img);
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('That file is not an image this device can open.'));
-    };
-    img.src = url;
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('That file is not an image this device can open.'));
+    img.src = src;
   });
 }
 

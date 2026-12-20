@@ -7,6 +7,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 ## Unreleased
 
 ### Added
+- Right-click an image you've sent, in the conversation or enlarged, and pick **Copy image** to put it on the clipboard, ready to paste anywhere.
 - Click an HTML file an agent mentions in a reply (a report, a mockup) to open it in your browser from the desktop app; right-click it for **Copy path** and **Show in Finder**. A file on another machine opens as a copy when it's in the session's workspace, without the images, styles and scripts next to it. In a browser or on a phone you can copy its path.
 - See what a session needs from you without opening it: in the sidebar and on the Now page, **Approve**, **Log in**, **Budget**, **Decision** and **Question** pills (with a count when there are several) replace the single **Needs you** label, followed by the first thing it needs. That line now starts further left, so more of it fits, and a finished session you haven't looked at shows its answer there.
 - **Set aside** a session that needs you when now isn't the time: it stops counting as waiting and moves to a folded **Set aside** section on the Now page and in the sidebar's **By state** view, until you pick **Bring back** or it needs something new. If you won't act on the decisions or questions in its last reply at all, **Clear** them (with Undo). Both are on the session's row when you point at it, and in its menu, where they replace **Dismiss question**.
@@ -48,6 +49,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - The hub's log now records who asked for each pairing code (device, kind and name, never the code) and, for every newly paired device or machine, whose code it used and where it connected from. So you can trace any machine on your hub back to the device that let it in.
 
 ### Fixed
+- A right-click menu no longer closes by itself when the conversation scrolls while an agent is replying.
 - The desktop window no longer goes blank when its page process dies or is killed: it reloads on its own (if the page keeps dying, it stops after three tries in a minute).
 - bizzi's window uses less CPU while agents stream their replies: about a quarter less with the streaming session open, and a third less with it in the background, by updating the screen at most ten times a second during a stream instead of every frame.
 - Answers you've picked or typed for an agent's questions are kept until you send them: navigating to another page, switching sessions, reloading or restarting bizzi no longer clears them.
