@@ -3,7 +3,7 @@
 import { contextFraction } from '@bizzi/protocol';
 import type { AgentKind, AgentListing, SessionContext, SessionInfo, SessionMode, SessionNeed, WorkspaceInfo } from '@bizzi/protocol';
 import type { BizziState } from './store.ts';
-import { selectSessionPrompt, selectSessionStatus } from './store.ts';
+import { selectKnowledgeSuggestionCount, selectSessionPrompt, selectSessionStatus } from './store.ts';
 import type { SessionPrompt } from './timeline.ts';
 
 /**
@@ -900,13 +900,13 @@ export function workspaceTreeEqual(a: WorkspaceTreeRow[], b: WorkspaceTreeRow[])
   return true;
 }
 
-/** Sessions waiting on you across every machine (Inbox tab badge). */
+/** Everything that waits on your answer, across every machine (the Now badge): sessions, plan gates, restart offers, knowledge suggestions. */
 export function selectWaitingCount(s: BizziState): number {
   let n = 0;
   for (const x of Object.values(s.sessions)) if (sessionMarkState(s, x) === 'waiting') n++;
   // Pipeline gates wait on you too (docs/pipelines.md).
   for (const p of Object.values(s.pipelines ?? {})) if (p.status === 'waiting' && p.gate) n++;
-  return n;
+  return n + selectRestartPrompts(s).length + selectKnowledgeSuggestionCount(s);
 }
 
 /** Installed agents bizzi doesn't support, per machine (inbox alerts). */

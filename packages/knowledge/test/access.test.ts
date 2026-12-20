@@ -18,6 +18,7 @@ import {
   originFromContext,
   planScopeMove,
   resolveRules,
+  saveSettings,
   updateKnowledge,
 } from '../src/index.ts';
 import type { KnowledgeContext, KnowledgeStore } from '../src/index.ts';
@@ -188,6 +189,15 @@ test('moveToScope: through the policy, wider only, duplicates reported', () => {
   assert.equal(asked.result?.decision, 'notice');
   assert.equal(store.require(ws2.id).status, 'superseded');
 
+  // Past this machine is always the user's call, even when they asked and the policy trusts agents.
+  saveSettings(store, { policy: { preset: 'trusting' } });
+  const ws3 = addKnowledge(store, { type: 'rule', title: 'Short commit subjects', body: '', scope: 'workspace' }, USER).item;
+  const wide = moveToScope(store, ws3.id, 'global', CTX, originFromContext(CTX, 'tool', { userRequested: true }));
+  assert.equal(wide.plan.decision, 'suggest');
+  assert.equal(wide.result?.item.status, 'suggested');
+  assert.equal(store.require(ws3.id).status, 'active');
+  saveSettings(store, { policy: { preset: 'balanced' } });
+
   // Wider only; available scopes only.
   assert.throws(() => planScopeMove(store, ids.projectRule, 'workspace', CTX, o), /not wider/);
   assert.throws(() => planScopeMove(store, ids.projectRule, 'project', CTX, o), /not wider/);
@@ -268,7 +278,7 @@ test('browse tools over MCP: list, rules_in_effect, get, promote', async () => {
     const before = store.list().length;
     const dry = await call(client, 'knowledge_promote', { id: ids.wsRule, scope: 'project', dryRun: true });
     assert.equal((dry.structuredContent as { decision: string }).decision, 'suggest');
-    assert.match(textOf(dry), /inbox/);
+    assert.match(textOf(dry), /user's OK/);
     assert.equal(store.list().length, before);
     const moved = await call(client, 'knowledge_promote', { id: ids.wsRule, scope: 'project' });
     const ms = moved.structuredContent as { id: string; status: string; moved: boolean };

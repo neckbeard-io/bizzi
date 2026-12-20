@@ -8,7 +8,7 @@ import { SectionTitle } from '../../components/layout.tsx';
 import { Button, Card, Checkbox, ErrorText, IconButton, Input, Select, Spinner, cx } from '../../components/ui.tsx';
 import { AGENT_SCOPE_LEVELS, PRESETS, SCOPE_HELP } from '../../lib/knowledge.ts';
 
-/** The on/off switches (every machine, this machine), the acceptance preset (what goes live vs. into the inbox) and the default scope for agent writes. */
+/** The on/off switches (every machine, this machine), the acceptance preset (what goes live vs. waits for an OK) and the default scope for agent writes. */
 export function KnowledgeSettings(): ReactNode {
   const store = useStore();
   const settings = useBizzi((s) => s.knowledgeSettings);
@@ -46,6 +46,8 @@ export function KnowledgeSettings(): ReactNode {
       </div>
     );
   }
+  // Older settings could say global; agents stop at their machine now.
+  const agentScope = settings.defaultAgentScope === 'global' ? 'machine' : settings.defaultAgentScope;
 
   const enabled = settings.enabled !== false;
   const everywhere = prefs?.sessionExtras !== false;
@@ -126,17 +128,17 @@ export function KnowledgeSettings(): ReactNode {
           );
         })}
       </div>
-      <p className="mt-2 text-xs text-muted">Whatever you write yourself is always live. Suggestions wait in the inbox; nothing about knowledge sends push notifications.</p>
+      <p className="mt-2 text-xs text-muted">Whatever you write yourself is always live. What waits for your OK is on the Now page and at the top of Knowledge; nothing about knowledge sends push notifications.</p>
 
       <SectionTitle>Default scope for agent writes</SectionTitle>
       <Card className="flex flex-wrap items-center gap-3 p-4">
         <div className="min-w-0 flex-1">
           <div className="text-sm">When an agent saves without naming a scope</div>
-          <div className="text-xs text-muted">{SCOPE_HELP[settings.defaultAgentScope]}</div>
+          <div className="text-xs text-muted">{SCOPE_HELP[agentScope]}. Agents never save wider than their own machine; sharing further is up to you.</div>
         </div>
         <Select
           className="w-auto"
-          value={settings.defaultAgentScope}
+          value={agentScope}
           disabled={save.busy}
           onChange={(e) => void save.run({ defaultAgentScope: e.target.value as KnowledgeScopeLevel })}
           aria-label="Default agent scope"
@@ -147,7 +149,7 @@ export function KnowledgeSettings(): ReactNode {
               {l === 'workspace' ? ' (recommended)' : ''}
             </option>
           ))}
-          {!AGENT_SCOPE_LEVELS.includes(settings.defaultAgentScope) ? <option value={settings.defaultAgentScope}>{settings.defaultAgentScope}</option> : null}
+          {!AGENT_SCOPE_LEVELS.includes(agentScope) ? <option value={agentScope}>{agentScope}</option> : null}
         </Select>
       </Card>
       <ErrorText error={save.error} className="mt-2" />

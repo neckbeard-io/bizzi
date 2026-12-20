@@ -1,14 +1,17 @@
 import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { shallowEqual } from '@bizzi/client';
-import type { KnowledgeInboxCard, KnowledgeItemInfo, KnowledgeScope, KnowledgeScopeLevel } from '@bizzi/protocol';
+import type { MachineInboxCard } from '@bizzi/client';
+import type { KnowledgeItemInfo, KnowledgeScope, KnowledgeScopeLevel } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { useAction } from '../../app/hooks.ts';
+import { useMachine } from '../../app/machine.ts';
 import { Icon } from '../../components/icons.tsx';
+import { MachineChip } from '../../components/labels.tsx';
 import { SectionTitle } from '../../components/layout.tsx';
 import { Badge, Button, ErrorText, Select, cx } from '../../components/ui.tsx';
 import { formatRelative } from '../../lib/format.ts';
-import { SCOPE_LEVELS, cardSummary, groupByScope, noticeAction, retargetScope, scopeLabel, splitInbox } from '../../lib/knowledge.ts';
+import { SCOPE_LEVELS, cardSummary, globalReach, groupByScope, noticeAction, retargetScope, scopeLabel, splitInbox } from '../../lib/knowledge.ts';
 import type { KnowledgeNotice, ScopeContext } from '../../lib/knowledge.ts';
 import { routeHref } from '../../lib/router.ts';
 
@@ -18,9 +21,23 @@ function useScopeCtx(): ScopeContext {
   return useBizzi((s) => ({ machines: s.machines, workspaces: s.workspaces, sessions: s.sessions }), shallowEqual);
 }
 
+/** "▪ mac-mini": the machine something waits on. Nothing when there is only one machine. */
+function OnMachine(props: { machineId: string }): ReactNode {
+  const machine = useMachine(props.machineId);
+  const several = useBizzi((s) => s.role === 'hub' && Object.keys(s.machines).length > 1);
+  if (!several || !machine) return null;
+  return (
+    <>
+      <MachineChip machine={machine} tags={false} className="align-bottom font-medium text-fg" />
+      {' · '}
+    </>
+  );
+}
+
 /**
- * Knowledge in the inbox, in two parts: suggestions waiting for a decision (one card per session,
- * accept / move / reject, in bulk), and changes agents already made that you can dismiss or undo.
+ * What waits on you about knowledge, from every machine, in two parts: suggestions waiting for a decision
+ * (one card per session, accept / move / reject, in bulk), and changes agents already made that you can
+ * dismiss or undo. The same list on the Now page and at the top of Knowledge.
  */
 export function KnowledgeInbox(): ReactNode {
   const cards = useBizzi((s) => s.knowledgeInbox);
@@ -30,13 +47,13 @@ export function KnowledgeInbox(): ReactNode {
     <>
       {suggestions.length > 0 ? (
         <>
-          <SectionTitle>Knowledge suggestions</SectionTitle>
+          <SectionTitle>Suggested rules and memories</SectionTitle>
           <div className="flex flex-col gap-4">
             {suggestions.map((c, i) => (
-              <SuggestionCard key={c.sessionId ?? `card-${i}`} card={c} />
+              <SuggestionCard key={`${c.machineId}:${c.sessionId ?? `card-${i}`}`} card={c} />
             ))}
           </div>
-          <p className="mt-2 text-xs text-muted">Not live yet. Suggestions come from agents and transcripts; accepted items reach every matching session on every machine.</p>
+          <p className="mt-2 text-xs text-muted">Not live yet: agents came up with these, so they wait for your OK.</p>
         </>
       ) : null}
       {notices.length > 0 ? <RecentChanges notices={notices} /> : null}
@@ -62,7 +79,7 @@ function RecentChanges(props: { notices: KnowledgeNotice[] }): ReactNode {
             <div className="font-medium">
               {n} change{n === 1 ? '' : 's'} already live
             </div>
-            <div className="text-xs text-muted">Nothing to approve. Agents saved these because you asked or your settings allow it. Dismiss to keep them, or undo.</div>
+            <div className="text-xs text-muted">Nothing to approve. Agents saved these because you asked, or your settings allow it. Dismiss to keep them, or undo.</div>
           </div>
           <Button size="sm" icon="check" disabled={busy} onClick={() => void dismiss.run(props.notices.map((x) => x.item.id))}>
             Dismiss all
@@ -105,6 +122,7 @@ function NoticeRow(props: { notice: KnowledgeNotice; ctx: ScopeContext; disabled
         </div>
         {it.body ? <div className="mt-0.5 line-clamp-2 text-sm whitespace-pre-wrap text-muted">{it.body}</div> : null}
         <div className="mt-1 truncate text-xs text-muted">
+          <OnMachine machineId={props.notice.machineId} />
           {scopeLabel(it.scope, props.ctx)}
           {agent ? <span className="capitalize">{` · ${agent}`}</span> : null}
           {sessionId ? (
@@ -136,7 +154,7 @@ function resolveTarget(item: KnowledgeItemInfo, t: Target, ctx: ScopeContext): K
   return retargetScope(item, t, ctx);
 }
 
-function SuggestionCard(props: { card: KnowledgeInboxCard }): ReactNode {
+function SuggestionCard(props: { card: MachineInboxCard }): ReactNode {
   const store = useStore();
   const { card } = props;
   const ctx = useScopeCtx();
@@ -179,6 +197,7 @@ function SuggestionCard(props: { card: KnowledgeInboxCard }): ReactNode {
         <div className="min-w-0 flex-1">
           <div className="font-medium first-letter:uppercase">{cardSummary(card)}</div>
           <div className="truncate text-xs text-muted">
+            <OnMachine machineId={card.machineId} />
             {card.agent ? <span className="capitalize">{card.agent}</span> : 'Extracted'}
             {card.sessionId ? (
               <>
@@ -200,6 +219,7 @@ function SuggestionCard(props: { card: KnowledgeInboxCard }): ReactNode {
           <SuggestionRow
             key={it.id}
             item={it}
+            machineId={card.machineId}
             ctx={ctx}
             checked={selected.has(it.id)}
             onCheck={(on) => toggle(it.id, on)}
@@ -248,6 +268,7 @@ function SuggestionCard(props: { card: KnowledgeInboxCard }): ReactNode {
 
 function SuggestionRow(props: {
   item: KnowledgeItemInfo;
+  machineId: string;
   ctx: ScopeContext;
   checked: boolean;
   onCheck: (on: boolean) => void;
@@ -258,7 +279,9 @@ function SuggestionRow(props: {
   onReject: () => void;
 }): ReactNode {
   const { item: it, ctx } = props;
+  const prefs = useBizzi((s) => s.prefs);
   const moved = props.target !== 'keep' && props.target !== it.scope.level ? retargetScope(it, props.target, ctx) : null;
+  const level = moved?.level ?? it.scope.level;
   return (
     <li className={cx('flex gap-2.5 px-3 py-2.5', props.checked && 'bg-accent-soft/40')}>
       <input type="checkbox" className="mt-1 h-4 w-4 shrink-0 accent-[var(--primary)]" checked={props.checked} onChange={(e) => props.onCheck(e.target.checked)} aria-label={`Select ${it.title}`} />
@@ -285,6 +308,7 @@ function SuggestionRow(props: {
             })}
           </Select>
           {moved ? <span className="text-accent-text">will move from {it.scope.level}</span> : null}
+          {level === 'global' ? <span>{globalReach(props.machineId, ctx.machines, prefs)}</span> : null}
         </div>
       </div>
       <div className="flex shrink-0 flex-col gap-1 sm:flex-row sm:items-start">

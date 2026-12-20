@@ -1,5 +1,6 @@
 // Pure helpers for the knowledge screens (docs/knowledge.md): scope labels, retargeting, filters.
 import { AGENT_KINDS } from '@bizzi/protocol';
+import type { MachineInboxCard } from '@bizzi/client';
 import type {
   AgentKind,
   KnowledgeInboxCard,
@@ -9,14 +10,15 @@ import type {
   KnowledgeScopeLevel,
   MachineInfo,
   SessionInfo,
+  UserPrefs,
   WorkspaceInfo,
 } from '@bizzi/protocol';
 
 /** Scope levels a person picks from (session is ephemeral, team is later). */
 export const SCOPE_LEVELS: readonly KnowledgeScopeLevel[] = ['global', 'tag', 'machine', 'project', 'workspace'];
 
-/** Scope levels agents can write at: tag rules are yours only (knowledge.md §9.5). */
-export const AGENT_SCOPE_LEVELS: readonly KnowledgeScopeLevel[] = ['global', 'machine', 'project', 'workspace'];
+/** Scope levels agents can save at: their own machine is the widest (knowledge.md §3.3). Wider is yours to decide. */
+export const AGENT_SCOPE_LEVELS: readonly KnowledgeScopeLevel[] = ['machine', 'project', 'workspace'];
 
 /** Agents knowledge can be limited to (plain shells don't read knowledge). */
 export const KNOWLEDGE_AGENTS: readonly AgentKind[] = AGENT_KINDS.filter((a) => a !== 'shell');
@@ -27,7 +29,7 @@ export const SCOPE_HELP: Record<KnowledgeScopeLevel, string> = {
   global: 'You, every project (other machines only through a group or sharing)',
   tag: 'Every machine with this tag, every project',
   machine: 'One machine, every project on it',
-  project: 'One project, on every machine and workspace',
+  project: 'One project, in every workspace it is checked out in',
   workspace: 'Only this directory on this machine',
   session: 'This session only',
   team: 'Shared with your team',
@@ -35,8 +37,8 @@ export const SCOPE_HELP: Record<KnowledgeScopeLevel, string> = {
 
 export const PRESETS: readonly { value: KnowledgePreset; label: string; description: string }[] = [
   { value: 'trusting', label: 'Trusting', description: 'Everything agents write goes live immediately; prune later.' },
-  { value: 'balanced', label: 'Balanced', description: 'Narrow scopes go live, global and unprompted rules wait in the inbox.' },
-  { value: 'strict', label: 'Strict', description: 'Only what you write goes live; every agent write is a suggestion.' },
+  { value: 'balanced', label: 'Balanced', description: 'Memories and the rules you ask for go live, with an undo. Rules an agent comes up with wait for your OK.' },
+  { value: 'strict', label: 'Strict', description: 'Only what you write goes live. Everything agents save waits for your OK, even what you asked for.' },
 ];
 
 /** What the scope labels and retargeting need from the store. */
@@ -75,6 +77,17 @@ export function scopeLabel(scope: KnowledgeScope, ctx: ScopeContext): string {
     default:
       return scope.level;
   }
+}
+
+/**
+ * How far a global item saved on `machineId` really applies, in words: with knowledge kept apart that is the
+ * machine itself and its group, not everywhere.
+ */
+export function globalReach(machineId: string, machines: ScopeContext['machines'], prefs: Pick<UserPrefs, 'knowledgeIsolation' | 'machineGroups'> | null | undefined): string {
+  if (prefs?.knowledgeIsolation === false) return 'every project, on every machine';
+  const name = machines[machineId]?.name ?? machineId;
+  const group = prefs?.machineGroups?.find((g) => g.machineIds.includes(machineId));
+  return group && group.machineIds.length > 1 ? `every project, on ${name} and the rest of “${group.name}”` : `every project, on ${name} only`;
 }
 
 export function sameScope(a: KnowledgeScope | undefined, b: KnowledgeScope | undefined): boolean {
@@ -148,23 +161,25 @@ export function cardSummary(card: Pick<KnowledgeInboxCard, 'items'>): string {
 /** A change that is already live (or already forgotten) and can still be undone, with where it came from. */
 export interface KnowledgeNotice {
   item: KnowledgeItemInfo;
+  /** The machine that holds it. */
+  machineId: string;
   sessionId?: string;
   agent?: AgentKind;
 }
 
 /**
- * The inbox holds two different things: suggestions waiting for a decision, and changes agents
+ * What waits on you about knowledge is two different things: suggestions waiting for a decision, and changes agents
  * already made (because you asked or your policy allows it) that you can dismiss or undo.
  */
-export function splitInbox(cards: readonly KnowledgeInboxCard[]): { suggestions: KnowledgeInboxCard[]; notices: KnowledgeNotice[] } {
-  const suggestions: KnowledgeInboxCard[] = [];
+export function splitInbox(cards: readonly MachineInboxCard[]): { suggestions: MachineInboxCard[]; notices: KnowledgeNotice[] } {
+  const suggestions: MachineInboxCard[] = [];
   const notices: KnowledgeNotice[] = [];
   for (const c of cards) {
     const pending = c.items.filter((i) => i.status === 'suggested');
     if (pending.length > 0) suggestions.push({ ...c, items: pending });
     for (const item of c.items) {
       if (item.status === 'suggested') continue;
-      notices.push({ item, ...(c.sessionId !== undefined ? { sessionId: c.sessionId } : {}), ...(c.agent !== undefined ? { agent: c.agent } : {}) });
+      notices.push({ item, machineId: c.machineId, ...(c.sessionId !== undefined ? { sessionId: c.sessionId } : {}), ...(c.agent !== undefined ? { agent: c.agent } : {}) });
     }
   }
   notices.sort((a, b) => (a.item.updatedAt < b.item.updatedAt ? 1 : a.item.updatedAt > b.item.updatedAt ? -1 : 0));

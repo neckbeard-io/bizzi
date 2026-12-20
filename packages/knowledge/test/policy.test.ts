@@ -27,7 +27,7 @@ test('balanced preset is the §3.1 table', () => {
   assert.deepEqual(table(DEFAULT_SETTINGS), {
     //                  session   workspace project   machine   global
     user: ['live', 'live', 'live', 'live', 'live'],
-    agentRuleRequested: ['notice', 'notice', 'notice', 'notice', 'suggest'],
+    agentRuleRequested: ['notice', 'notice', 'notice', 'notice', 'notice'],
     agentRule: ['suggest', 'suggest', 'suggest', 'suggest', 'suggest'],
     agentMemory: ['live', 'live', 'live', 'live', 'suggest'],
     extracted: ['suggest', 'suggest', 'suggest', 'suggest', 'suggest'],
@@ -88,7 +88,8 @@ test('agent writes through the pipeline honor the stored policy', () => {
   assert.equal(asked.item.noticePending, true);
   assert.equal(asked.item.source.userRequested, true);
   const askedGlobal = addKnowledge(store, { type: 'rule', title: 'r3', body: '', scope: 'global' }, { ...origin, userRequested: true });
-  assert.equal(askedGlobal.item.status, 'suggested');
+  assert.equal(askedGlobal.item.status, 'active', 'what the user asked for never waits for approval');
+  assert.equal(askedGlobal.item.noticePending, true);
   const user = addKnowledge(store, { type: 'rule', title: 'r4', body: '', scope: 'global' }, { via: 'ui', machineId: M1 });
   assert.equal(user.item.status, 'active');
   assert.equal(user.item.noticePending, undefined);
@@ -108,7 +109,7 @@ test('default scope for agent writes: setting, default workspace, fallback when 
   assert.equal(defaultScopeLevel(DEFAULT_SETTINGS, { machineId: M1, workspaceId: 'w' }), 'workspace');
   assert.equal(defaultScopeLevel(DEFAULT_SETTINGS, { machineId: M1 }), 'machine');
   assert.equal(defaultScopeLevel({ defaultAgentScope: 'session' }, { machineId: M1, projectId: P1 }), 'machine');
-  assert.equal(defaultScopeLevel({ defaultAgentScope: 'global' }, CTX), 'global');
+  assert.equal(defaultScopeLevel({ defaultAgentScope: 'global' }, CTX), 'machine', 'an older global default stops at the machine');
 
   saveSettings(store, { defaultAgentScope: 'project' });
   const w = addKnowledge(store, { type: 'memory', kind: 'fact', title: 'proj', body: 'b' }, originFromContext(CTX));

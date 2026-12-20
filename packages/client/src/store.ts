@@ -108,8 +108,8 @@ export interface BizziState {
   jobs: Readonly<Record<string, InstallJob>>;
   /** Hub only; null until loaded (or on a node). */
   devices: Readonly<Record<string, DeviceInfo>> | null;
-  /** Knowledge suggestions for the selected machine; null until loaded. */
-  knowledgeInbox: readonly KnowledgeInboxCard[] | null;
+  /** Knowledge waiting for a decision (or an undo) on every online machine; null until loaded. */
+  knowledgeInbox: readonly MachineInboxCard[] | null;
   knowledgeSettings: KnowledgeSettings | null;
   /** Bumped on every `knowledge.changed`; knowledge views refetch when it changes. */
   knowledgeRev: number;
@@ -606,8 +606,8 @@ export class BizziStore {
   selectMachine(machineId: string): void {
     this.preferredMachineId = machineId;
     if (this.state.selectedMachineId === machineId) return;
-    this.patch({ selectedMachineId: machineId, knowledgeInbox: null, knowledgeSettings: null });
-    if (this.client.isOpen()) void this.loadKnowledgeMeta();
+    this.patch({ selectedMachineId: machineId, knowledgeSettings: null });
+    if (this.client.isOpen()) this.loadKnowledgeSettings().catch((e) => this.logger.log('debug', 'knowledge settings load failed', { error: String(e) }));
   }
 
   /** Machines whose data this connection can load: every node behind a hub, or just the node itself. */
@@ -734,6 +734,8 @@ export class BizziStore {
           if (!this.state.selectedMachineId) this.patch({ selectedMachineId: this.pickSelection() });
           // A machine that came (back) online: refresh what we know about it.
           if (m.online && prev?.online !== true && this.client.isOpen()) void this.loadMachine(m.id);
+          // Its suggestions can be answered again, or no longer.
+          if (m.online !== (prev?.online === true)) this.scheduleKnowledgeReload();
         }
         return;
       }
@@ -1163,9 +1165,26 @@ export class BizziStore {
     await Promise.allSettled([this.loadKnowledgeInbox(), this.loadKnowledgeSettings()]);
   }
 
+  /** What each machine last said is waiting, by machine id; `knowledgeInbox` is these put together. */
+  private inboxByMachine: Readonly<Record<string, readonly KnowledgeInboxCard[]>> = {};
+
+  /** Every online machine's suggestions and undoable changes. One that fails keeps what it said last. */
   async loadKnowledgeInbox(): Promise<void> {
-    const { cards } = await this.client.request('knowledge.inbox', this.knowledgeTarget());
-    this.patch({ knowledgeInbox: cards });
+    const online = this.isHub() ? this.reachableMachines().filter((id) => this.state.machines[id]?.online) : this.reachableMachines();
+    const answers = await Promise.all(
+      online.map(async (machineId) => {
+        try {
+          return [machineId, (await this.client.request('knowledge.inbox', { machineId })).cards] as const;
+        } catch (e) {
+          this.logger.log('debug', 'knowledge inbox load failed', { machineId, error: String(e) });
+          return [machineId, this.inboxByMachine[machineId]] as const;
+        }
+      }),
+    );
+    const next: Record<string, readonly KnowledgeInboxCard[]> = {};
+    for (const [machineId, cards] of answers) if (cards) next[machineId] = cards;
+    this.inboxByMachine = next;
+    this.patch({ knowledgeInbox: mergeInboxes(next) });
   }
 
   async loadKnowledgeSettings(): Promise<void> {
@@ -1701,23 +1720,38 @@ export class BizziStore {
     this.patch({ knowledgeRev: this.state.knowledgeRev + 1 });
   }
 
-  /** Accept suggestions (optionally moving them all to `scope`). Updates the inbox optimistically. */
+  /** Accept suggestions (optionally moving them all to `scope`), each on the machine it waits on. Updates the lists at once. */
   async acceptKnowledge(ids: string[], scope?: KnowledgeScope): Promise<void> {
-    await this.client.request('knowledge.accept', scope ? { ...this.knowledgeTarget(), ids, scope } : { ...this.knowledgeTarget(), ids });
-    this.removeFromInbox(ids);
+    await this.answerKnowledge(ids, (target, some) => this.client.request('knowledge.accept', scope ? { ...target, ids: some, scope } : { ...target, ids: some }));
   }
 
   async rejectKnowledge(ids: string[]): Promise<void> {
-    await this.client.request('knowledge.reject', { ...this.knowledgeTarget(), ids });
-    this.removeFromInbox(ids);
+    await this.answerKnowledge(ids, (target, some) => this.client.request('knowledge.reject', { ...target, ids: some }));
+  }
+
+  private async answerKnowledge(ids: string[], send: (target: MachineTarget, ids: string[]) => Promise<unknown>): Promise<void> {
+    const homes = new Map<string, string>();
+    for (const c of this.state.knowledgeInbox ?? []) for (const i of c.items) homes.set(i.id, c.machineId);
+    const groups = new Map<string | undefined, string[]>();
+    for (const id of ids) groups.set(homes.get(id), [...(groups.get(homes.get(id)) ?? []), id]);
+    const results = await Promise.allSettled(
+      [...groups].map(async ([machineId, some]) => {
+        await send(machineId === undefined ? this.knowledgeTarget() : { machineId }, some);
+        this.removeFromInbox(some);
+      }),
+    );
+    for (const r of results) if (r.status === 'rejected') throw r.reason;
   }
 
   private removeFromInbox(ids: string[]): void {
-    const inbox = this.state.knowledgeInbox;
-    if (!inbox) return;
     const drop = new Set(ids);
-    const next = inbox.map((c) => ({ ...c, items: c.items.filter((i) => !drop.has(i.id)) })).filter((c) => c.items.length > 0);
-    this.patch({ knowledgeInbox: next, knowledgeRev: this.state.knowledgeRev + 1 });
+    this.inboxByMachine = Object.fromEntries(
+      Object.entries(this.inboxByMachine).map(([machineId, cards]) => [
+        machineId,
+        cards.map((c) => ({ ...c, items: c.items.filter((i) => !drop.has(i.id)) })).filter((c) => c.items.length > 0),
+      ]),
+    );
+    this.patch({ ...(this.state.knowledgeInbox ? { knowledgeInbox: mergeInboxes(this.inboxByMachine) } : {}), knowledgeRev: this.state.knowledgeRev + 1 });
   }
 
   async setKnowledgeSettings(settings: Partial<KnowledgeSettings>): Promise<KnowledgeSettings> {
@@ -1812,6 +1846,33 @@ export function inboxEqual(a: InboxEntry[], b: InboxEntry[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i]?.item !== b[i]?.item) return false;
   return true;
+}
+
+/** A `KnowledgeInboxCard` and the machine it waits on. */
+export interface MachineInboxCard extends KnowledgeInboxCard {
+  machineId: string;
+}
+
+/**
+ * Every machine's cards as one list, newest first, each item once. Machines that share knowledge hold copies
+ * of each other's items: the machine that wrote one has the say (an item it no longer lists was answered there).
+ */
+export function mergeInboxes(byMachine: Readonly<Record<string, readonly KnowledgeInboxCard[]>>): MachineInboxCard[] {
+  const seen = new Set<string>();
+  const out: MachineInboxCard[] = [];
+  for (const [machineId, cards] of Object.entries(byMachine)) {
+    for (const c of cards) {
+      const items = c.items.filter((i) => {
+        const home = i.source.machineId;
+        if (seen.has(i.id) || (home && home !== machineId && byMachine[home])) return false;
+        seen.add(i.id);
+        return true;
+      });
+      if (items.length > 0) out.push({ ...c, machineId, items });
+    }
+  }
+  const newest = (c: KnowledgeInboxCard): string => c.items.reduce((m, i) => (i.createdAt > m ? i.createdAt : m), '');
+  return out.sort((a, b) => (newest(a) < newest(b) ? 1 : newest(a) > newest(b) ? -1 : 0));
 }
 
 /** Number of suggested knowledge items waiting for a decision (live changes with an undo don't count). */

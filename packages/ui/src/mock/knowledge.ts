@@ -5,6 +5,7 @@ import type { MockHost, MockModule } from './host.ts';
 
 const LAPTOP = 'm_laptop';
 const SERVER = 'm_server';
+const MINI = 'm_mini';
 
 let counter = 0;
 
@@ -215,7 +216,7 @@ const SEED: Seed[] = [
     title: 'Never use sleep() to wait for async work in tests',
     body: 'Await the promise or an explicit signal (mock.settled(), waitFor()) instead.',
     tags: ['tests'],
-    source: { machineId: LAPTOP, via: 'tool', agent: 'claude', sessionId: 's_demo', userRequested: true },
+    source: { machineId: LAPTOP, via: 'tool', agent: 'claude', sessionId: 's_demo' },
     ageMin: 2,
   },
   {
@@ -227,7 +228,7 @@ const SEED: Seed[] = [
     title: 'Integration tests need the payments-sandbox container',
     body: 'Start it with `docker compose up -d payments-sandbox` from the acme-shop root before `pnpm test:integration`.',
     tags: ['tests', 'docker'],
-    source: { machineId: LAPTOP, via: 'tool', agent: 'codex', sessionId: 's_review' },
+    source: { machineId: MINI, via: 'tool', agent: 'codex', sessionId: 's_ext' },
     ageMin: 5,
   },
 ];
@@ -312,7 +313,7 @@ export class MockKnowledge implements MockModule {
         return {};
       }
       case 'knowledge.inbox':
-        return { cards: this.inbox() };
+        return { cards: this.inbox(typeof params.machineId === 'string' ? params.machineId : undefined) };
       case 'knowledge.accept': {
         const ids = stringList(params.ids);
         const scope = scopeParam(params.scope);
@@ -433,11 +434,12 @@ export class MockKnowledge implements MockModule {
       .map((i) => ({ ...i }));
   }
 
-  /** One card per source session, newest first. */
-  private inbox(): KnowledgeInboxCard[] {
+  /** One card per source session, newest first: what `machineId` wrote (everything without one). */
+  private inbox(machineId?: string): KnowledgeInboxCard[] {
     const cards = new Map<string, KnowledgeInboxCard>();
     for (const i of this.items.values()) {
       if (i.status !== 'suggested' && !this.notices.has(i.id)) continue;
+      if (machineId && i.source.machineId !== machineId) continue;
       const key = i.source.sessionId ?? '';
       let card = cards.get(key);
       if (!card) {

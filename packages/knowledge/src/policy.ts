@@ -1,6 +1,6 @@
 // Acceptance policy (docs/knowledge.md §3.1) and default scope for agent writes (§3.3).
 // Decides, per write source × target scope, whether an item goes live, goes live with an
-// inbox notice (undo), or becomes a suggestion waiting in the inbox.
+// notice (undo), or becomes a suggestion waiting for the user.
 
 import type { KnowledgeStore } from './store.ts';
 import type { KnowledgeSource, KnowledgeType, ScopeLevel, SessionScopeLevel } from './types.ts';
@@ -61,10 +61,11 @@ export const PRESETS: Readonly<Record<PolicyPreset, PolicyTable>> = {
     agentMemory: all('live'),
     extracted: all('live'),
   },
-  // The table in knowledge.md §3.1: the broader the blast radius, the stricter.
+  // The table in knowledge.md §3.1: what the user asked for goes live (with an undo); what an agent
+  // thought of itself waits. An agent moving something to global always waits (planScopeMove).
   balanced: {
     user: all('live'),
-    agentRuleRequested: row('notice', 'notice', 'notice', 'notice', 'suggest'),
+    agentRuleRequested: all('notice'),
     agentRule: all('suggest'),
     agentMemory: row('live', 'live', 'live', 'live', 'suggest'),
     extracted: all('suggest'),

@@ -12,9 +12,12 @@ export const KNOWLEDGE_TYPES: readonly KnowledgeType[] = ['rule', 'memory'];
  */
 export type ScopeLevel = 'global' | 'tag' | 'machine' | 'project' | 'workspace' | 'session' | 'team';
 export const SCOPE_LEVELS: readonly ScopeLevel[] = ['global', 'tag', 'machine', 'project', 'workspace', 'session', 'team'];
-/** Scope levels an agent session can write (and the rows of the acceptance policy). */
+/** Scope levels a session reads by, and the rows of the acceptance policy. */
 export type SessionScopeLevel = Exclude<ScopeLevel, 'team' | 'tag'>;
 export const SESSION_SCOPE_LEVELS: readonly SessionScopeLevel[] = ['global', 'machine', 'project', 'workspace', 'session'];
+/** Scope levels an agent can save at: its own machine is the widest, anything wider is the user's to decide (§3.3). */
+export type AgentWriteLevel = Exclude<SessionScopeLevel, 'global'>;
+export const AGENT_WRITE_LEVELS: readonly AgentWriteLevel[] = ['machine', 'project', 'workspace', 'session'];
 
 /**
  * Specificity used for rule ordering and memory ranking. Higher = more specific.

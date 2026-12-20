@@ -3,7 +3,7 @@ import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { BizziError, GLOBAL_CHANNEL, NO_CAPABILITIES, sessionChannel } from '@bizzi/protocol';
 import type { MachineInfo, SessionInfo } from '@bizzi/protocol';
-import { BizziClient, BizziStore, createManualScheduler, selectAgentJob, selectMachineOnline, stringToBase64 } from '../src/index.ts';
+import { BizziClient, BizziStore, createManualScheduler, selectAgentJob, selectKnowledgeSuggestionCount, selectMachineOnline, selectWaitingCount, stringToBase64 } from '../src/index.ts';
 import type { StoreSnapshot } from '../src/index.ts';
 import { FakeServer, MACHINE, waitFor } from './fake-server.ts';
 
@@ -317,4 +317,54 @@ test('question.respond, with a text fallback for agents without it', async (t) =
   await store.respondQuestion('s_q', 'q_2', { answers: { a: 'yes', b: ['x', 'y'] } });
   assert.deepEqual(params(server, 'session.send').at(-1), { sessionId: 's_q', input: [{ type: 'text', text: 'yes\nx, y' }] });
   await assert.rejects(store.respondQuestion('s_q', 'q_2', { cancel: true }), (e: unknown) => e instanceof BizziError && e.code === 'unsupported');
+});
+
+function suggestion(id: string, machineId: string, createdAt: string) {
+  return { id, type: 'rule', scope: { level: 'machine', machineId }, title: id, body: '', tags: [], status: 'suggested', source: { machineId, via: 'tool' }, createdAt, updatedAt: createdAt };
+}
+
+test('hub: suggestions come from every online machine, whichever is selected, and are answered where they wait', async (t) => {
+  const { server, client, store, machines, until } = await hubSetup(t);
+  machines.get('m_server')!.online = true;
+  const laptop = suggestion('k_laptop', 'm_laptop', '2026-01-02T00:00:00.000Z');
+  const remote = suggestion('k_server', 'm_server', '2026-01-03T00:00:00.000Z');
+  const answered = suggestion('k_answered', 'm_laptop', '2026-01-01T00:00:00.000Z');
+  // The server also holds copies of the laptop's items, one of them already answered on the laptop.
+  const waiting: Record<string, ReturnType<typeof suggestion>[]> = { m_laptop: [laptop], m_server: [laptop, answered, remote] };
+  server.handlers.set('knowledge.inbox', (p) => ({ cards: [{ items: waiting[String(p.machineId)] ?? [] }] }));
+  const answer = (p: Record<string, unknown>): Record<string, never> => {
+    const mid = String(p.machineId);
+    waiting[mid] = (waiting[mid] ?? []).filter((i) => !(p.ids as string[]).includes(i.id));
+    return {};
+  };
+  server.handlers.set('knowledge.accept', answer);
+  server.handlers.set('knowledge.reject', answer);
+  await client.connect(server.url, 'secret');
+  await until(() => store.getState().sessionsLoaded && store.getState().knowledgeInbox !== null);
+
+  const listed = (): string[] => (store.getState().knowledgeInbox ?? []).flatMap((c) => c.items.map((i) => `${c.machineId}:${i.id}`));
+  assert.equal(store.getState().selectedMachineId, 'm_laptop');
+  assert.deepEqual(listed(), ['m_server:k_server', 'm_laptop:k_laptop'], 'newest first, each once, the writer has the say');
+  const count = selectWaitingCount(store.getState());
+  assert.equal(selectKnowledgeSuggestionCount(store.getState()), 2);
+
+  store.selectMachine('m_server');
+  assert.equal(listed().length, 2, 'selecting a machine changes nothing here');
+
+  await store.acceptKnowledge(['k_laptop', 'k_server']);
+  assert.deepEqual(params(server, 'knowledge.accept').map((p) => [p.machineId, p.ids]).sort(), [['m_laptop', ['k_laptop']], ['m_server', ['k_server']]]);
+  assert.deepEqual(listed(), []);
+  assert.equal(selectWaitingCount(store.getState()), count - 2, 'the Now badge counts them');
+});
+
+test('hub: a machine that goes offline takes its suggestions off the list; they return with it', async (t) => {
+  const { server, client, store, machines, until } = await hubSetup(t);
+  machines.get('m_server')!.online = true;
+  server.handlers.set('knowledge.inbox', (p) => ({ cards: p.machineId === 'm_server' ? [{ items: [suggestion('k_server', 'm_server', '2026-01-03T00:00:00.000Z')] }] : [] }));
+  await client.connect(server.url, 'secret');
+  await until(() => store.getState().sessionsLoaded && (store.getState().knowledgeInbox ?? []).length === 1);
+  server.push(GLOBAL_CHANNEL, { type: 'machine.updated', data: { machine: { ...machines.get('m_server')!, online: false } } });
+  await until(() => (store.getState().knowledgeInbox ?? []).length === 0);
+  server.push(GLOBAL_CHANNEL, { type: 'machine.updated', data: { machine: { ...machines.get('m_server')!, online: true } } });
+  await until(() => (store.getState().knowledgeInbox ?? []).length === 1);
 });

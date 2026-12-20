@@ -18,22 +18,23 @@ import type { SimilarItem } from './similar.ts';
 import { contextHasLevel, scopeLabel } from './scope.ts';
 import { contentHash } from './store.ts';
 import type { KnowledgeStore } from './store.ts';
-import type { KnowledgeContext, KnowledgeItem, SessionScopeLevel } from './types.ts';
-import { MEMORY_KINDS, SESSION_SCOPE_LEVELS } from './types.ts';
+import type { AgentWriteLevel, KnowledgeContext, KnowledgeItem, SessionScopeLevel } from './types.ts';
+import { AGENT_WRITE_LEVELS, MEMORY_KINDS, SESSION_SCOPE_LEVELS } from './types.ts';
 
 export const MCP_SERVER_VERSION = '0.0.1';
 
 const SCOPE_GUIDE =
-  'Scopes: "workspace" = only this directory on this machine; "project" = this project on every machine and ' +
-  'workspace; "machine" = this machine, every project: facts about this computer itself (local paths, installed ' +
-  'tools), not notes about a server you reach from it, which belong in the workspace you work on them from; "global" = you, ' +
-  'in every project (personal style and preferences); "session" = this session only (scratch notes). "tag" items apply ' +
-  'on every machine with that tag; the user sets them, so you see them but cannot write at that scope. Unless the ' +
-  'user shares it, knowledge stays on the machine it was written on (and the machines the user grouped with it), so ' +
-  'even "global" doesn\'t reach the user\'s other machines. Prefer the narrowest scope that holds, usually "workspace".';
+  'Scopes: "workspace" = only this directory on this machine; "project" = this project, in every workspace it is ' +
+  'checked out in; "machine" = this machine, every project: how the user likes things done (style, preferences), and ' +
+  'facts about this computer itself (local paths, installed tools), not notes about a server you reach from it, which ' +
+  'belong in the workspace you work on them from; "session" = this session only (scratch notes). Prefer the narrowest ' +
+  'scope that holds, usually "workspace". "machine" is the widest you can save at: the user keeps machines apart on ' +
+  'purpose (work and personal, say), so reaching further is theirs to decide. "global" and "tag" items can reach ' +
+  'their other machines; you see them but cannot save at those scopes. When the user asks for something everywhere, ' +
+  'save it at "machine" and tell them they can widen it in bizzi under Knowledge.';
 
 export function serverInstructions(ctx: KnowledgeContext): string {
-  const available = SESSION_SCOPE_LEVELS.filter((l) => contextHasLevel(l, ctx));
+  const available = AGENT_WRITE_LEVELS.filter((l) => contextHasLevel(l, ctx));
   return [
     'bizzi-memory is a knowledge store shared by every coding agent (Claude, Codex, OpenCode, agy) on this machine ' +
       '(and, if the user chose, their other machines). Rules (prescriptive: "always use pnpm") are injected into every matching session; memories ' +
@@ -43,7 +44,8 @@ export function serverInstructions(ctx: KnowledgeContext): string {
     '- Save (memory_add) durable, non-obvious knowledge a future session would want: setup steps, gotchas and their ' +
       'causes, decisions and why, where things live. Not transient progress, not things obvious from the code, never secrets.',
     '- When the user tells you to always / never do something, record it with rule_add and userRequested: true. ' +
-      'Only propose rules on your own initiative (userRequested: false) when clearly useful; they go to the user for review.',
+      'It goes live at once and the user can undo it, so don\'t ask them to approve it. ' +
+      'Only propose rules on your own initiative (userRequested: false) when clearly useful; they wait for the user\'s OK.',
     '- If something you find is wrong or outdated, fix it with knowledge_update or retire it with knowledge_forget.',
     '- To see what applies to you: rules_in_effect lists the rules in force with their ids (to cite or fix them); ' +
       'knowledge_list browses rules and memories by scope, kind, tags and status, including suggestions you proposed ' +
@@ -54,10 +56,10 @@ export function serverInstructions(ctx: KnowledgeContext): string {
     '- For what earlier sessions in this project did (any agent, including ended sessions): history_search finds ' +
       'where something was asked or answered, and handoff_brief summarises one session (what it was asked, files ' +
       'changed, PRs, where it ended, open questions) so you can pick up or check its work.',
-    'Approving or rejecting suggestions is the user\'s, in their inbox; no tool does it.',
+    'Approving or rejecting suggestions is the user\'s, on bizzi\'s Now and Knowledge pages; no tool does it.',
     SCOPE_GUIDE,
-    `Scopes available in this session: ${available.join(', ')}. When you omit scope, the user's default applies.`,
-    'Depending on the user\'s settings a write may go live immediately or wait in their inbox as a suggestion; the tool result says which.',
+    `Scopes you can save at in this session: ${available.join(', ')}. When you omit scope, the user's default applies.`,
+    'Depending on the user\'s settings a write may go live immediately or wait for their OK as a suggestion; the tool result says which.',
   ].join('\n');
 }
 
@@ -92,9 +94,9 @@ function describeWrite(verb: string, r: WriteResult): CallToolResult {
   if (r.duplicate) {
     msg = `Already known (${i.status}) at ${i.scope.level} scope: [${i.id}] ${i.title}. Nothing new was saved.`;
   } else if (r.decision === 'suggest') {
-    msg = `${verb} as a suggestion [${i.id}] at ${i.scope.level} scope. The user's policy requires review, so it is in their inbox and not live yet.`;
+    msg = `${verb} as a suggestion [${i.id}] at ${i.scope.level} scope. It is not live yet: it waits for the user's OK on bizzi's Now page.`;
   } else if (r.decision === 'notice') {
-    msg = `${verb} and live now [${i.id}] at ${i.scope.level} scope; the user gets an inbox notice and can undo it.`;
+    msg = `${verb} and live now [${i.id}] at ${i.scope.level} scope; the user sees it and can undo it.`;
   } else {
     msg = `${verb} and live now [${i.id}] at ${i.scope.level} scope.`;
   }
@@ -156,7 +158,9 @@ const distinctSchema = z
   .optional()
   .describe('Save even though a similar item exists. Only after checking that the existing one says something different.');
 
-const scopeSchema = z.enum(SESSION_SCOPE_LEVELS as [SessionScopeLevel, ...SessionScopeLevel[]]);
+/** Scopes to search by, and the narrower set to save at. */
+const readScopeSchema = z.enum(SESSION_SCOPE_LEVELS as [SessionScopeLevel, ...SessionScopeLevel[]]);
+const scopeSchema = z.enum(AGENT_WRITE_LEVELS as [AgentWriteLevel, ...AgentWriteLevel[]]);
 const agentsSchema = z.array(z.enum(AGENT_KINDS as [AgentKind, ...AgentKind[]]));
 const kindSchema = z.enum(MEMORY_KINDS as [(typeof MEMORY_KINDS)[number], ...(typeof MEMORY_KINDS)[number][]]);
 
@@ -173,9 +177,9 @@ export function createKnowledgeMcpServer(store: KnowledgeStore, ctx: KnowledgeCo
     { name: 'bizzi-memory', version: MCP_SERVER_VERSION },
     { instructions: serverInstructions(ctx), capabilities: { tools: {} } },
   );
-  const available = SESSION_SCOPE_LEVELS.filter((l) => contextHasLevel(l, ctx));
+  const available = AGENT_WRITE_LEVELS.filter((l) => contextHasLevel(l, ctx));
   const defaultLevel = defaultScopeLevel(loadSettings(store), ctx);
-  const scopeDesc = `${SCOPE_GUIDE} Available here: ${available.join(', ')}.`;
+  const scopeDesc = `${SCOPE_GUIDE} You can save here at: ${available.join(', ')}.`;
 
   server.registerTool(
     'memory_search',
@@ -187,7 +191,7 @@ export function createKnowledgeMcpServer(store: KnowledgeStore, ctx: KnowledgeCo
         're-investigating something; results are ranked by relevance, scope specificity and recency.',
       inputSchema: {
         query: z.string().min(1).describe('Keywords or a short natural-language question.'),
-        scope: scopeSchema.optional().describe('Only return items stored at this scope level.'),
+        scope: readScopeSchema.optional().describe('Only return items stored at this scope level.'),
         type: z.enum(['memory', 'rule']).optional().describe('Default "memory". Rules are already in your instructions.'),
         limit: z.number().int().min(1).max(50).optional().describe('Max results (default 10).'),
       },
@@ -356,7 +360,7 @@ export function createKnowledgeMcpServer(store: KnowledgeStore, ctx: KnowledgeCo
       title: 'Retire a rule or memory',
       description:
         'Retire a rule or memory that is wrong or no longer true, by id. It is tombstoned (kept for audit, hidden ' +
-        'from every session) or, when the user\'s policy requires review, a forget request goes to their inbox. ' +
+        'from every session) or, when the user\'s policy requires review, a forget request waits for their OK. ' +
         'Prefer knowledge_update when the item just needs correcting. On a pending suggestion this session made, it ' +
         'withdraws the suggestion at once; other sessions\' suggestions are the user\'s to reject.',
       inputSchema: {
@@ -372,13 +376,13 @@ export function createKnowledgeMcpServer(store: KnowledgeStore, ctx: KnowledgeCo
           ...(args.reason !== undefined ? { reason: args.reason } : {}),
         });
         if (r.decision === 'suggest') {
-          return text(`Forget request [${r.item.id}] sent to the user's inbox for review; [${args.id}] stays live until accepted.`, {
+          return text(`Forget request [${r.item.id}] waits for the user's OK; [${args.id}] stays live until accepted.`, {
             id: r.item.id,
             decision: r.decision,
             status: r.item.status,
           });
         }
-        return text(`Forgot [${args.id}].${r.decision === 'notice' ? ' The user gets an inbox notice and can undo it.' : ''}`, {
+        return text(`Forgot [${args.id}].${r.decision === 'notice' ? ' The user sees it and can undo it.' : ''}`, {
           id: args.id,
           decision: r.decision,
           status: r.item.status,
