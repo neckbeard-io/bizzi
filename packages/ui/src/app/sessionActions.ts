@@ -1,7 +1,8 @@
-// Ending, reopening and deleting a session, and setting aside or clearing what it needs, shared by the session's "⋯" / right-click menu, its page, the
-// sidebar and ⌘W (Settings › Hotkeys).
+// Ending, reopening and deleting a session, and setting aside or clearing what it needs, shared by the session's
+// "⋯" / right-click menu, its page, the lists and ⌘W (Settings › Hotkeys).
 import { nextSessionAfterClose } from '@bizzi/client';
 import type { BizziStore } from '@bizzi/client';
+import { BizziError } from '@bizzi/protocol';
 import type { SessionInfo } from '@bizzi/protocol';
 import { isBusy } from '../lib/format.ts';
 import { liveChildHelpers, pushClosed, takeClosed } from '../lib/hive.ts';
@@ -136,7 +137,8 @@ export async function setAsideFlow(store: BizziStore, sessionId: string, on: boo
   try {
     await store.setAside(sessionId, on);
   } catch (err) {
-    failed(on ? 'set the session aside' : 'bring the session back', err);
+    const old = err instanceof BizziError && err.code === 'unsupported';
+    failed(on ? 'set the session aside' : 'bring the session back', old ? new Error('its machine runs an older bizzi; update it first') : err);
   }
 }
 

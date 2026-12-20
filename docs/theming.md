@@ -63,7 +63,7 @@ bizzi's state colors are vivid and picked to stay apart under color blindness. A
 | failed | `#ff3333` hot red | `#ee1144` |
 | idle | `#6c7488` slate | `#868c9c` |
 
-Text on a solid waiting fill (the "Needs you" pill, the `!` in the waiting triangle) is `--state-waiting-foreground`: black or white, whichever reads better on the resolved waiting color.
+Text on a solid waiting fill (the Approve, Log in, Budget and Decision pills, the `!` in the waiting triangle) is `--state-waiting-foreground`: black or white, whichever reads better on the resolved waiting color.
 
 **Agent colors** (the glyph tile of a session mark) work like identity colors: not theme tokens, one set per polarity in `DEFAULT_AGENT_COLORS`, nudged to 3:1 on `sidebar`, `card` and `background`, written as `--agent-<kind>`. The glyph carries the agent too, so no one has to rely on the hue.
 

@@ -5,11 +5,11 @@ import { cardNeeds } from '@bizzi/protocol';
 import type { ReplyCard } from '@bizzi/protocol';
 import { selectMachineOnline } from '@bizzi/client';
 import { useBizzi, useStore } from '../../app/context.tsx';
-import { useAction } from '../../app/hooks.ts';
+import { clearNeedsFlow, setAsideFlow } from '../../app/sessionActions.ts';
 import { useThemeState } from '../../app/theme.ts';
 import { Icon } from '../../components/icons.tsx';
 import { KIND_LOOK, NeedPill } from '../../components/needKinds.tsx';
-import { ErrorText, cx } from '../../components/ui.tsx';
+import { cx } from '../../components/ui.tsx';
 import { CARD_ATTR, cardsItemId, composeAnswer, placeAnswer, replyCards } from '../../lib/cards.ts';
 import { useHasKeyboard } from '../../app/device.ts';
 import { editDraft, useDraft } from '../../lib/drafts.ts';
@@ -86,8 +86,6 @@ function LiveCards(props: { sessionId: string; itemId: string; cards: readonly R
   const canSetAside = useBizzi((s) => s.sessions[sessionId]?.needs !== undefined);
   const aside = useBizzi((s) => s.sessions[sessionId]?.setAside !== undefined);
   const online = useBizzi((s) => selectMachineOnline(s, s.sessions[sessionId]?.machineId));
-  const putOff = useAction((on: boolean) => store.setAside(sessionId, on));
-  const clear = useAction(() => store.dismissAsks(sessionId));
   const button = 'rounded-md px-2 py-1 hover:bg-panel-2 hover:text-fg disabled:opacity-50';
   const offline = online ? undefined : 'The machine is offline';
   return (
@@ -96,15 +94,14 @@ function LiveCards(props: { sessionId: string; itemId: string; cards: readonly R
       <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-muted" data-reply-cards="">
         {aside ? <span className="px-2">Set aside, not counted as waiting</span> : null}
         {canSetAside ? (
-          <button type="button" className={button} disabled={!online || putOff.busy} title={offline ?? (aside ? 'Make the session wait on you again' : 'Not now: the session stops counting as waiting, and stays under Set aside')} onClick={() => void putOff.run(!aside)}>
+          <button type="button" className={button} disabled={!online} title={offline ?? (aside ? 'Make the session wait on you again' : 'Not now: the session stops counting as waiting, and stays under Set aside')} onClick={() => void setAsideFlow(store, sessionId, !aside)}>
             {aside ? 'Bring back' : 'Set aside'}
           </button>
         ) : null}
-        <button type="button" className={button} disabled={!online || clear.busy} title={offline ?? "You won't act on this: the session goes idle"} onClick={() => void clear.run()}>
+        <button type="button" className={button} disabled={!online} title={offline ?? "You won't act on this: the session goes idle"} onClick={() => void clearNeedsFlow(store, sessionId)}>
           Clear
         </button>
       </div>
-      <ErrorText error={putOff.error ?? clear.error} />
     </>
   );
 }

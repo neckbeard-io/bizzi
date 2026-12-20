@@ -105,7 +105,7 @@ export class MockCore implements MockHost {
   private readonly workspaceMap = new Map<string, WorkspaceInfo>();
   private readonly sessionMap = new Map<string, SessionInfo>();
   /** What `session.dismissAsks` cleared last, per session, for its undo. */
-  private readonly dismissed = new Map<string, Pick<SessionInfo, 'asks' | 'needs'>>();
+  private readonly dismissed = new Map<string, Pick<SessionInfo, 'asks' | 'needs' | 'setAside'>>();
   /** Each seeded session's MCP servers, so `session.mcp` can change them. */
   private readonly mcpBySession = new Map<string, McpServerState[]>();
   /** The fleet in the demo (`updates.*`): the Mac mini, set to "Ask first", waits for a go-ahead. */
@@ -812,7 +812,7 @@ export class MockCore implements MockHost {
         if (p.undo ? was : s.asks !== undefined) {
           if (p.undo) Object.assign(s, was);
           else {
-            this.dismissed.set(s.id, { ...(s.asks ? { asks: s.asks } : {}), ...(s.needs ? { needs: s.needs } : {}) });
+            this.dismissed.set(s.id, { ...(s.asks ? { asks: s.asks } : {}), ...(s.needs ? { needs: s.needs } : {}), ...(s.setAside ? { setAside: s.setAside } : {}) });
             delete s.asks;
             delete s.needs;
             delete s.setAside;
