@@ -82,27 +82,33 @@ The agent never decides what's shared. Every write goes through the same bizzi p
 
 ### 3.1 Acceptance policy (a user setting)
 
-What goes live immediately vs. becomes a suggestion in the inbox is configurable per source and target scope. Proposed defaults: the broader the blast radius, the stricter.
+What goes live immediately vs. becomes a suggestion waiting for your OK is configurable per source and target scope. The default asks one thing: was it your idea? What you asked for goes live with an undo; a rule an agent came up with waits.
 
 | Source → target scope | session / workspace | project | machine | global |
 |---|---|---|---|---|
 | You (UI/CLI) | live | live | live | live |
-| Agent rule, `userRequested` ("you told me to always…") | live + inbox notice (undo) | live + inbox notice | live + inbox notice | suggested |
+| Agent rule, `userRequested` ("you told me to always…") | live + notice (undo) | live + notice | live + notice | live + notice |
 | Agent rule, unprompted | suggested | suggested | suggested | suggested |
 | Agent memory, explicit save (`memory_add` or native) | live | live | live | suggested |
 | Extracted from transcripts | suggested | suggested | suggested | suggested |
+
+The global column is for changes to items that are already global. An agent can't save a new one there, and moving one there (`knowledge_promote`) is always a suggestion, whatever the preset (§3.3).
 
 Presets for quick switching: **trusting** (everything live, prune later), **balanced** (the table above), **strict** (only you write live). Overridable per project.
 
 ### 3.2 Review UX
 
-Batched inbox cards, one per finished session ("3 suggested memories, 1 rule"); accept / edit scope / reject, in bulk; no push notifications for knowledge. "Live + inbox notice" items are listed apart, under "Recent knowledge changes": they are already in effect, so they get Dismiss (keep) and Undo instead of Accept / Reject, and they don't count toward the Knowledge badge. An edit's notice stands for the versions it replaced: only the newest version is listed, Undo steps back one version, and Dismiss clears the whole chain.
+**Where:** on the Now page and pinned at the top of the Knowledge page, the same cards with the same buttons; answering in one clears both. They come from every online machine, whichever is selected, and each card names its machine when there are several (`state.knowledgeInbox`, `mergeInboxes`). An answer goes to the machine the item waits on. Machines that share knowledge hold copies of each other's items, so the machine that wrote one has the say: if it no longer lists the item, it was answered. Suggestions count in the Now badge with everything else that waits on you. The Knowledge list itself shows one machine's live items; its machine picker says which.
 
-### 3.3 Default scope for agent writes (a user setting)
+Batched cards, one per finished session ("3 suggested memories, 1 rule"); accept / edit scope / reject, in bulk; no push notifications for knowledge. "Live + notice" items are listed apart, under "Recent knowledge changes": they are already in effect, so they get Dismiss (keep) and Undo instead of Accept / Reject, and they don't count toward the Now or Knowledge badge. An edit's notice stands for the versions it replaced: only the newest version is listed, Undo steps back one version, and Dismiss clears the whole chain.
 
-- The MCP tools take an explicit `scope` with guidance in the tool description ("workspace = only this directory on this machine; project = this project everywhere; …").
+### 3.3 Scope of agent writes (the default is a user setting)
+
+- **Who decides:** the agent picks the scope on each save, from the guidance in the tool description (`SCOPE_GUIDE`: "workspace = only this directory on this machine; …; prefer the narrowest scope that holds"). Nothing else classifies it.
+- **The machine is the boundary** (2026-12-20): the write tools offer machine, project, workspace and session, never global (`AGENT_WRITE_LEVELS`). Global used to be offered for "you, in every project", so agents sent personal preferences and work-machine rules there alike. Preferences now go to machine scope. Only you widen something, in the knowledge editor or by accepting an agent's `knowledge_promote`. Agents still see and search global and tag items, and can correct them in place. Existing global items stay as they are.
 - When the agent omits it: the user setting decides, default **workspace** (the narrowest scope that outlives the session; it was `project` until 2026-12-11, and nothing sets project ids yet).
-- Optional: a cheap model reclassifies (e.g. absolute paths → machine/workspace; personal style → global) and flags its change in the inbox card.
+- An older default of `global` counts as `machine`.
+- Optional: a cheap model reclassifies (e.g. absolute paths → workspace; personal style → machine) and flags its change on the card.
 
 ### 3.3a On/off (user settings: every machine, and per machine)
 
@@ -119,7 +125,7 @@ Native stores are per agent and per machine, so sharing between Claude and Codex
 
 - **Mirror (default):** native memory stays on; the harvester imports what each agent saves natively (one-way, deduped by content hash + provenance) and pushes it through the policy engine. The other agents receive it via injection/MCP.
   - Claude auto-memory is per repo per machine → imported at **project** scope by default, or **workspace** scope if it references local paths. Never wider than the repo it came from (earlier versions widened memories mentioning paths outside the repo to machine scope, so one repo's notes reached every project on the machine; harvest moves those back). Sharing across projects is an explicit promotion.
-  - Codex memories are user-wide → imported as **suggested** at global scope, or at project scope when they clearly reference the project.
+  - Codex memories are user-wide → imported as **suggested** at machine scope, or at project scope when they clearly reference the project.
 - **bizzi-only:** sessions bizzi launches get native memory disabled where possible; the bizzi store is the single source.
 - **Ignore:** native memory on, not imported.
 
@@ -305,7 +311,7 @@ One person's machines aren't one pool: a work laptop and personal machines on th
 - **Home:** the machine a `machine` item names, else the one that wrote the version (`source.machineId`). `knowledgeBelongsOn` in `@bizzi/protocol` is the one rule both sides use.
 - **Hub:** keeps every item; pushes each node only what belongs on it. The prefs live with the hub's prefs and go to each node on link (before knowledge sync starts) and on change, like `sessionExtras`; a change to isolation or groups resends from the start of the hub's log, filtered by the new reach.
 - **Node:** on start and whenever the prefs change, drops what doesn't belong on it from its own store (a hard delete without a tombstone or a clock tick, so nothing replicates and the hub keeps its copy). It also refuses incoming items that don't belong, so an older hub that sends everything doesn't undo it. It never drops what it wrote.
-- **Agents:** the default write scope is `workspace`, and the bizzi-memory instructions say that even `global` stays on this machine and its group unless the user shares it.
+- **Agents:** the default write scope is `workspace` and the widest is `machine` (§3.3), so nothing an agent saves applies on another machine, except `project` items where the project is shared (a group, or isolation off).
 - **Older nodes** ignore the prefs; the hub still filters what it pushes them, and they drop other machines' items once they update.
 
 ### 9.5 Delivery

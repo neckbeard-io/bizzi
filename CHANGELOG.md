@@ -35,6 +35,9 @@ Entries are added with the change, not reconstructed at release time; the rules 
 
 ### Changed
 - Every pasted image has its own labelled thumbnail above the message box: click it to see it full size. Images are always numbered 1, 2, 3 in the order they stand in your message, also after you remove or move one, and Backspace takes out a whole `[Image 1]` at once. If an image can't be read back after a restart, a red **missing** tile says which one, and the message waits until you paste it again or remove it.
+- **Rules you ask for apply right away**, with an **Undo**, instead of waiting for your approval. Only rules an agent comes up with itself wait for your OK.
+- **What agents save stays on their machine**: an agent can no longer make a rule or memory global, so work and personal machines stop mixing. Preferences you tell it are saved for that machine. To use one elsewhere, widen it yourself on the Knowledge page. New rules and memories you write there start at this machine too.
+- Suggested rules and memories are at the top of the **Knowledge** page as well as on **Now**, with the same buttons; answering in one place clears both. Knowledge also has a machine picker, so you can see whose rules it lists.
 - When an agent hands work off to a new session, that session now appears in the workspace it runs in, like one you started yourself, instead of being tucked under the session that started it. Its header links back to where it came from. Helpers that work for a session still sit under it.
 - Agents now save memories to the current workspace when they don't name a scope.
 - A running session's status badge is now green and a little larger, so it's easier to spot.
@@ -51,6 +54,8 @@ Entries are added with the change, not reconstructed at release time; the rules 
 
 ### Fixed
 - Images and long text you've pasted into a message you haven't sent no longer disappear when you open another session or page, reload, or restart bizzi. Before, only the text was kept, so `[Image 1]` went to the agent as words without its picture.
+- Suggested rules and memories show up from all your machines, each naming its machine, instead of only from the machine selected in the sidebar.
+- The number on **Now** counts everything waiting on you, including suggested rules and memories and restart offers.
 - A right-click menu no longer closes by itself when the conversation scrolls while an agent is replying.
 - The desktop window no longer goes blank when its page process dies or is killed: it reloads on its own (if the page keeps dying, it stops after three tries in a minute).
 - bizzi's window uses less CPU while agents stream their replies: about a quarter less with the streaming session open, and a third less with it in the background, by updating the screen at most ten times a second during a stream instead of every frame.

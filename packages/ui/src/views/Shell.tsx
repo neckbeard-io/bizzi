@@ -215,8 +215,8 @@ function RouteView(props: { route: Route }): ReactNode {
   }
 }
 
-/** Now badge: sessions waiting on you across every machine (spec §11.1). */
-function useInboxCount(): number {
+/** Now badge: everything waiting on you, on every machine (spec §11.1). */
+function useWaitingCount(): number {
   return useBizzi(selectWaitingCount);
 }
 
@@ -478,7 +478,7 @@ const HEADER_NAV: { route: Route; label: string; icon: IconName; match: Route['n
 
 /** Now, Knowledge and Settings as compact icon buttons; the tree below is the navigation. */
 function HeaderNav(props: { route: Route }): ReactNode {
-  const inbox = useInboxCount();
+  const waiting = useWaitingCount();
   const suggestions = useBizzi(selectKnowledgeSuggestionCount);
   return (
     <nav className="flex shrink-0 items-center gap-0.5" aria-label="Main">
@@ -493,8 +493,8 @@ function HeaderNav(props: { route: Route }): ReactNode {
       </button>
       {HEADER_NAV.map((n) => {
         const active = n.match.includes(props.route.name);
-        const badge = n.label === 'Now' ? inbox : n.label === 'Knowledge' ? suggestions : 0;
-        const title = n.label === 'Now' && inbox > 0 ? `Now: ${inbox} need${inbox === 1 ? 's' : ''} you` : n.label === 'Knowledge' && suggestions > 0 ? `Knowledge: ${suggestions} suggestions to review` : n.label;
+        const badge = n.label === 'Now' ? waiting : n.label === 'Knowledge' ? suggestions : 0;
+        const title = n.label === 'Now' && waiting > 0 ? `Now: ${waiting} need${waiting === 1 ? 's' : ''} you` : n.label === 'Knowledge' && suggestions > 0 ? `Knowledge: ${suggestions} suggestion${suggestions === 1 ? '' : 's'} waiting for your OK` : n.label;
         return (
           <a
             key={n.label}
@@ -679,13 +679,13 @@ const PHONE_NAV: { route: Route; label: string; icon: IconName; match: Route['na
 ]
 
 function BottomNav(props: { route: Route }): ReactNode {
-  const inbox = useInboxCount();
+  const waiting = useWaitingCount();
   const suggestions = useBizzi(selectKnowledgeSuggestionCount);
   return (
     <nav className="pb-safe flex shrink-0 border-t border-border bg-panel">
       {PHONE_NAV.map((n) => {
         const active = n.match.includes(props.route.name);
-        const badge = n.label === 'Now' ? inbox : n.label === 'More' ? suggestions : 0;
+        const badge = n.label === 'Now' ? waiting : n.label === 'More' ? suggestions : 0;
         return (
           <button
             key={n.label}

@@ -78,9 +78,13 @@ export interface WriteResult {
   duplicate?: boolean;
 }
 
-/** Default scope level for writes that omit it (§3.3), falling back when the context lacks the id. */
+/**
+ * Default scope level for writes that omit it (§3.3), falling back when the context lacks the id. Never
+ * wider than the machine: an older `global` setting counts as `machine`.
+ */
 export function defaultScopeLevel(settings: Pick<KnowledgeSettings, 'defaultAgentScope'>, ctx: Partial<KnowledgeContext>): SessionScopeLevel {
-  const chain: SessionScopeLevel[] = [settings.defaultAgentScope, 'workspace', 'machine', 'global'];
+  const preferred = settings.defaultAgentScope === 'global' ? 'machine' : settings.defaultAgentScope;
+  const chain: SessionScopeLevel[] = [preferred, 'workspace', 'machine', 'global'];
   for (const level of chain) if (contextHasLevel(level, ctx)) return level;
   return 'global';
 }
@@ -238,7 +242,7 @@ export function updateKnowledge(
     origin,
     { ...opts, settings },
   );
-  // Revising your own pending suggestion replaces it in the inbox right away.
+  // Revising your own pending suggestion replaces it right away.
   if (ownPending && store.require(id).status === 'suggested') store.setStatus(id, 'superseded');
   return res;
 }

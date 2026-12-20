@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { selectKnowledgeNoticeCount, selectKnowledgeSuggestionCount } from '@bizzi/client';
+import { selectMachineList, shallowEqual } from '@bizzi/client';
 import type { ReactNode } from 'react';
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { KNOWLEDGE_ALL_MACHINES_TAG, type AgentKind, type KnowledgeItemInfo, type KnowledgeScopeLevel } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { navigate, useAction } from '../../app/hooks.ts';
@@ -15,6 +15,7 @@ import { KNOWLEDGE_AGENTS, SCOPE_LEVELS, filterByAgent, scopeLabel } from '../..
 import type { ScopeContext } from '../../lib/knowledge.ts';
 import { KnowledgeEditor, useScopeContext } from './KnowledgeEditor.tsx';
 import type { EditorTarget } from './KnowledgeEditor.tsx';
+import { KnowledgeInbox } from './KnowledgeInbox.tsx';
 import { PromoteDialog } from './PromoteDialog.tsx';
 
 type LevelFilter = 'all' | KnowledgeScopeLevel;
@@ -29,14 +30,17 @@ function useDebounced<T>(value: T, ms: number): T {
   return v;
 }
 
-/** Rules and memories, filtered by scope, type, agent and a search; create, edit, forget. */
+/**
+ * What waits for an OK on any machine, pinned on top, then one machine's rules and memories, filtered by
+ * scope, type, agent and a search; create, edit, forget.
+ */
 export function KnowledgeView(): ReactNode {
   const store = useStore();
   const rev = useBizzi((s) => s.knowledgeRev);
   const open = useBizzi((s) => s.connection.state === 'open');
   const machineId = useTargetMachineId();
-  const suggestions = useBizzi(selectKnowledgeSuggestionCount);
-  const notices = useBizzi(selectKnowledgeNoticeCount);
+  const waiting = useBizzi((s) => (s.knowledgeInbox?.length ?? 0) > 0);
+  const machines = useBizzi((s) => (s.role === 'hub' ? selectMachineList(s) : []), shallowEqual);
   const switchedOff = useBizzi((s) =>
     s.prefs?.sessionExtras === false ? 'everywhere' : s.knowledgeSettings?.enabled === false ? 'machine' : null,
   );
@@ -54,7 +58,7 @@ export function KnowledgeView(): ReactNode {
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    const params: Parameters<typeof store.listKnowledge>[0] = { limit: 500 };
+    const params: Parameters<typeof store.listKnowledge>[0] = { limit: 500, status: 'active' }; // suggestions are pinned above
     if (level !== 'all') params.scopeLevel = level;
     if (type !== 'all') params.type = type;
     if (debounced) params.query = debounced;
@@ -116,6 +120,15 @@ export function KnowledgeView(): ReactNode {
             <Icon name="search" size={15} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted" />
             <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search titles, details, tags" className="pl-8" aria-label="Search knowledge" type="search" />
           </div>
+          {machines.length > 1 && machineId ? (
+            <Select className="h-8 w-auto py-0 text-xs" value={machineId} onChange={(e) => store.selectMachine(e.target.value)} aria-label="Machine" title="Whose rules and memories to list">
+              {machines.map((m) => (
+                <option key={m.id} value={m.id} disabled={!m.online}>
+                  {m.online ? `On ${m.name}` : `${m.name} (offline)`}
+                </option>
+              ))}
+            </Select>
+          ) : null}
           <Segmented<TypeFilter>
             size="sm"
             value={type}
@@ -143,33 +156,24 @@ export function KnowledgeView(): ReactNode {
             ))}
           </Select>
         </div>
-        {suggestions > 0 || notices > 0 ? (
-          <div className="mx-auto flex w-full max-w-4xl flex-wrap gap-x-4 gap-y-1 px-3 pb-2 md:px-5">
-            {suggestions > 0 ? (
-              <a href="#/inbox" className="inline-flex items-center gap-1.5 text-xs text-accent-text hover:underline">
-                <Icon name="sparkle" size={13} />
-                {suggestions} suggestion{suggestions === 1 ? '' : 's'} to review in the inbox
-              </a>
-            ) : null}
-            {notices > 0 ? (
-              <a href="#/inbox" className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-fg hover:underline">
-                <Icon name="check" size={13} />
-                {notices} recent change{notices === 1 ? '' : 's'} by agents, already live (dismiss or undo)
-              </a>
-            ) : null}
-          </div>
-        ) : null}
       </div>
       <ErrorText error={error} className="mx-3 mt-2 md:mx-5" />
       <div className="min-h-0 flex-1">
-        {items === null ? (
+        {items === null && !waiting ? (
           <div className="flex h-full items-center justify-center text-muted">{error ? null : <Spinner />}</div>
         ) : visible.length === 0 ? (
-          <Empty icon="book" title={filtered ? 'Nothing matches' : 'No knowledge yet'}>
-            {filtered ? 'Try another scope, agent or search.' : 'Add a rule (“always use pnpm”) or a memory, or let agents suggest them while they work.'}
-          </Empty>
+          <div className="scrollbar-thin h-full overflow-y-auto">
+            {waiting ? <Waiting /> : null}
+            {items === null ? (
+              <div className="flex justify-center py-8 text-muted">{error ? null : <Spinner />}</div>
+            ) : (
+              <Empty icon="book" title={filtered ? 'Nothing matches' : 'No knowledge yet'}>
+                {filtered ? 'Try another scope, agent or search.' : 'Add a rule (“always use pnpm”) or a memory, or let agents suggest them while they work.'}
+              </Empty>
+            )}
+          </div>
         ) : (
-          <KnowledgeList items={visible} ctx={ctx} onEdit={(item) => setEditor({ mode: 'edit', item })} />
+          <KnowledgeList items={visible} waiting={waiting} ctx={ctx} onEdit={(item) => setEditor({ mode: 'edit', item })} />
         )}
       </div>
       {editor ? <KnowledgeEditor target={editor} onClose={() => setEditor(null)} /> : null}
@@ -178,16 +182,30 @@ export function KnowledgeView(): ReactNode {
   );
 }
 
-/** Virtualized list: only visible rows are mounted; rows measure themselves (expandable bodies). */
-function KnowledgeList(props: { items: KnowledgeItemInfo[]; ctx: ScopeContext; onEdit: (item: KnowledgeItemInfo) => void }): ReactNode {
+/** What waits for your OK on any machine, with its answers: the same cards as on the Now page. */
+function Waiting(): ReactNode {
+  return (
+    <div className="mx-auto max-w-4xl border-b border-border px-3 pt-4 pb-5 md:px-5">
+      <KnowledgeInbox />
+    </div>
+  );
+}
+
+/**
+ * Virtualized list: only visible rows are mounted; rows measure themselves (expandable bodies). What waits
+ * for an OK is row 0, so it scrolls with the rest; it stays mounted to keep what's ticked in it.
+ */
+function KnowledgeList(props: { items: KnowledgeItemInfo[]; waiting: boolean; ctx: ScopeContext; onEdit: (item: KnowledgeItemInfo) => void }): ReactNode {
   const { items } = props;
+  const lead = props.waiting ? 1 : 0;
   const parentRef = useRef<HTMLDivElement>(null);
   const v = useVirtualizer({
-    count: items.length,
+    count: items.length + lead,
     getScrollElement: () => parentRef.current,
     estimateSize: () => 132,
     overscan: 6,
-    getItemKey: (i) => items[i]?.id ?? i,
+    getItemKey: (i) => (i < lead ? 'waiting' : (items[i - lead]?.id ?? i)),
+    rangeExtractor: (r) => (lead ? [...new Set([0, ...defaultRangeExtractor(r)])] : defaultRangeExtractor(r)),
     paddingStart: 12,
     paddingEnd: 24,
   });
@@ -195,13 +213,17 @@ function KnowledgeList(props: { items: KnowledgeItemInfo[]; ctx: ScopeContext; o
     <div ref={parentRef} className="scrollbar-thin h-full overflow-y-auto">
       <div style={{ height: v.getTotalSize(), position: 'relative' }}>
         {v.getVirtualItems().map((vi) => {
-          const item = items[vi.index];
-          if (!item) return null;
+          const item = items[vi.index - lead];
+          if (!item && vi.index >= lead) return null;
           return (
             <div key={vi.key} data-index={vi.index} ref={v.measureElement} style={{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${vi.start}px)` }}>
-              <div className="mx-auto max-w-4xl px-3 py-1.5 md:px-5">
-                <KnowledgeRow item={item} scope={scopeLabel(item.scope, props.ctx)} onEdit={props.onEdit} />
-              </div>
+              {item ? (
+                <div className="mx-auto max-w-4xl px-3 py-1.5 md:px-5">
+                  <KnowledgeRow item={item} scope={scopeLabel(item.scope, props.ctx)} onEdit={props.onEdit} />
+                </div>
+              ) : (
+                <Waiting />
+              )}
             </div>
           );
         })}

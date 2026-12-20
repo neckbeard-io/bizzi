@@ -25,7 +25,7 @@ export function KnowledgeEditor(props: { target: EditorTarget; onClose: () => vo
   const [type, setType] = useState<'rule' | 'memory'>(editing?.type ?? (props.target.mode === 'new' ? props.target.type : 'rule'));
   const [title, setTitle] = useState(editing?.title ?? '');
   const [body, setBody] = useState(editing?.body ?? '');
-  const [level, setLevel] = useState<KnowledgeScopeLevel>(editing?.scope.level ?? 'global');
+  const [level, setLevel] = useState<KnowledgeScopeLevel>(editing?.scope.level ?? (machineId ? 'machine' : 'global'));
   const [scopeMachine, setScopeMachine] = useState(editing?.scope.machineId ?? machineId ?? '');
   const tagOptions = useMemo(() => knownTags(ctx, [editing?.scope.tag]), [ctx, editing]);
   const [scopeTag, setScopeTag] = useState(editing?.scope.tag ?? tagOptions[0] ?? '');

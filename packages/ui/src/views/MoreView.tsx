@@ -20,7 +20,7 @@ export function MoreView(): ReactNode {
   return (
     <Page header={<PageHeader title="More" />}>
       <Card className="flex flex-col divide-y divide-border">
-        <Row route={{ name: 'knowledge' }} icon="book" label="Knowledge" detail="Rules and memories every agent shares" badge={suggestions > 0 ? `${suggestions} to review` : null} />
+        <Row route={{ name: 'knowledge' }} icon="book" label="Knowledge" detail="Rules and memories every agent shares" badge={suggestions > 0 ? `${suggestions} waiting` : null} />
         <Row route={{ name: 'settings', section: 'general' }} icon="settings" label="Settings" detail="Appearance, permissions, devices, updates" />
         <Row route={{ name: 'settings', section: 'connection' }} icon="link" label="Connection" detail={`${role === 'hub' ? 'Hub' : 'Node'} ${machine?.name ?? ''}${version ? ` · ${version}` : ''}`} />
       </Card>

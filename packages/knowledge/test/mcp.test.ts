@@ -67,7 +67,7 @@ test('bizzi-memory MCP server over stdio, end to end', async () => {
     ]);
     const instructions = client.getInstructions() ?? '';
     assert.match(instructions, /workspace" = only this directory on this machine/);
-    assert.match(instructions, /available in this session: global, machine, project, workspace, session/);
+    assert.match(instructions, /can save at in this session: machine, project, workspace, session/);
     const memAdd = (await client.listTools()).tools.find((t) => t.name === 'memory_add')!;
     assert.match(memAdd.description ?? '', /If you omit scope, "workspace" is used/);
 
@@ -88,10 +88,15 @@ test('bizzi-memory MCP server over stdio, end to end', async () => {
     const again = await call(client, 'memory_add', { title: 'Staging DB port', body: 'Staging Postgres listens on 5433, not 5432.', kind: 'gotcha' });
     assert.equal((again.structuredContent as { duplicate: boolean }).duplicate, true);
 
-    // Global memory → suggested.
+    // The machine is the widest an agent can save at: global is refused, machine goes live.
     const global = await call(client, 'memory_add', { title: 'User likes tabs', body: '', kind: 'preference', scope: 'global' });
-    assert.equal((global.structuredContent as { status: string }).status, 'suggested');
-    assert.match(textOf(global), /inbox/);
+    assert.equal(global.isError, true);
+    const wide = await call(client, 'rule_add', { title: 'Use tabs', body: '', scope: 'global', userRequested: true });
+    assert.equal(wide.isError, true);
+    const machine = await call(client, 'memory_add', { title: 'User likes tabs', body: '', kind: 'preference', scope: 'machine' });
+    assert.equal((machine.structuredContent as { status: string }).status, 'active');
+    // Searching by global still works: the user's own items live there.
+    assert.equal((await call(client, 'memory_search', { query: 'anything', scope: 'global' })).isError, undefined);
 
     // memory_search finds it; rules are searchable too.
     const found = await call(client, 'memory_search', { query: 'postgres port' });
@@ -162,9 +167,9 @@ test('bizzi-memory MCP server over stdio, end to end', async () => {
     assert.equal(inbox.length, 1);
     assert.equal(inbox[0]!.agent, 'codex');
     // Rules: the unprompted suggestion, the asked rule and the distinct one (forgotten again: one forget notice).
-    assert.deepEqual(inbox[0]!.counts, { memories: 1, rules: 3, forgets: 1 });
+    assert.deepEqual(inbox[0]!.counts, { memories: 0, rules: 3, forgets: 1 });
     const live = store.visible(CTX, 'memory');
-    assert.deepEqual(live, [], 'the updated memory was forgotten, the original superseded');
+    assert.deepEqual(live.map((i) => [i.title, i.scope.level]), [['User likes tabs', 'machine']], 'the updated memory was forgotten, the original superseded');
   } finally {
     store.close();
     tmp.cleanup();

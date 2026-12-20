@@ -175,7 +175,7 @@ export interface ScopeMovePlan {
   item: KnowledgeItem;
   from: KnowledgeItem['scope'];
   to: KnowledgeItem['scope'];
-  /** What the user's policy does with the move: live, live with an inbox notice, or a suggestion. */
+  /** What the user's policy does with the move: live, live with a notice, or a suggestion. */
   decision: PolicyDecision;
   /** An identical item already exists (live or pending) at the target scope. */
   duplicateOf?: KnowledgeItem;
@@ -205,17 +205,19 @@ export function planScopeMove(
     .findByContentHash(item.contentHash, ['active', 'suggested'])
     .find((i) => i.id !== item.id && i.type === item.type && scopeEquals(i.scope, to) && canRead(i, ctx));
   const projectId = to.projectId ?? origin.projectId;
-  const { decision } = decide(loadSettings(store), {
+  const policy = decide(loadSettings(store), {
     source: policySourceOf(item.type, origin),
     scope: level,
     ...(projectId !== undefined ? { projectId } : {}),
   });
+  // Reaching past this machine is the user's call, whatever the policy says about agent writes.
+  const decision = level === 'global' && origin.via !== 'ui' ? 'suggest' : policy.decision;
   return { item, from: item.scope, to, decision, ...(duplicateOf ? { duplicateOf } : {}) };
 }
 
 /**
  * Move an item to a wider scope through the write pipeline: a new version at the target scope that
- * supersedes the old one once live. When the policy wants review it waits in the inbox and the old
+ * supersedes the old one once live. When the policy wants review it waits for the user and the old
  * item stays live. An identical item already at the target is reported, not duplicated.
  */
 export function moveToScope(
@@ -227,6 +229,6 @@ export function moveToScope(
 ): { plan: ScopeMovePlan; result?: WriteResult } {
   const plan = planScopeMove(store, id, level, ctx, origin);
   if (plan.duplicateOf) return { plan };
-  const result = updateKnowledge(store, id, { scope: plan.to }, origin, { context: ctx });
+  const result = updateKnowledge(store, id, { scope: plan.to }, origin, { context: ctx, forceSuggested: plan.decision === 'suggest' });
   return { plan, result };
 }

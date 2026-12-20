@@ -19,6 +19,7 @@ import {
   sameScope,
   scopeComplete,
   scopeLabel,
+  globalReach,
   splitInbox,
 } from '../src/lib/knowledge.ts';
 import type { ScopeContext } from '../src/lib/knowledge.ts';
@@ -267,20 +268,28 @@ test('mock knowledge: Add to AGENTS.md preview and write', async (t) => {
   await assert.rejects(store.previewPromotion({ workspaceId: 'w_acme', ids }), /none of the picked/);
 });
 
+test('global reach is spelled out: this machine, its group, or every machine', () => {
+  const name = CTX.machines.m_a!.name;
+  assert.equal(globalReach('m_a', CTX.machines, null), `every project, on ${name} only`);
+  const machineGroups = [{ id: 'g', name: 'Home', machineIds: ['m_a', 'm_b'] }];
+  assert.equal(globalReach('m_a', CTX.machines, { machineGroups }), `every project, on ${name} and the rest of “Home”`);
+  assert.equal(globalReach('m_a', CTX.machines, { machineGroups, knowledgeIsolation: false }), 'every project, on every machine');
+});
+
 test('inbox split: live changes are notices, not suggestions', () => {
   const pending = item({ id: 'k_s' });
   const added = item({ id: 'k_a', type: 'rule', status: 'active', updatedAt: '2026-01-01' });
   const updated = item({ id: 'k_u', type: 'rule', status: 'active', supersedes: ['k_old'], updatedAt: '2026-01-03' });
   const forgot = item({ id: 'k_f', status: 'deleted', updatedAt: '2026-01-02' });
   const { suggestions, notices } = splitInbox([
-    { sessionId: 's_1', agent: 'claude', items: [pending, added] },
-    { sessionId: 's_2', agent: 'codex', items: [updated, forgot] },
+    { machineId: 'm_a', sessionId: 's_1', agent: 'claude', items: [pending, added] },
+    { machineId: 'm_b', sessionId: 's_2', agent: 'codex', items: [updated, forgot] },
   ]);
-  assert.deepEqual(suggestions, [{ sessionId: 's_1', agent: 'claude', items: [pending] }], 'a card with only live changes is not a suggestion card');
-  assert.deepEqual(notices.map((n) => [n.item.id, n.sessionId, n.agent]), [
-    ['k_u', 's_2', 'codex'],
-    ['k_f', 's_2', 'codex'],
-    ['k_a', 's_1', 'claude'],
+  assert.deepEqual(suggestions, [{ machineId: 'm_a', sessionId: 's_1', agent: 'claude', items: [pending] }], 'a card with only live changes is not a suggestion card');
+  assert.deepEqual(notices.map((n) => [n.item.id, n.machineId, n.sessionId, n.agent]), [
+    ['k_u', 'm_b', 's_2', 'codex'],
+    ['k_f', 'm_b', 's_2', 'codex'],
+    ['k_a', 'm_a', 's_1', 'claude'],
   ]);
   assert.deepEqual(notices.map((n) => noticeAction(n.item)), ['updated', 'forgot', 'added']);
 });

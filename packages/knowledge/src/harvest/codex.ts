@@ -5,7 +5,7 @@
 // The intended behavior, once the format is verified per Codex version:
 //
 //  - One-way, like the Claude importer: never write into ~/.codex (that would loop).
-//  - Codex memories are user-wide, so import them as *suggested* at global scope
+//  - Codex memories are user-wide, so import them as *suggested* at machine scope
 //    (`forceSuggested: true`), or at project scope when a memory clearly references the project
 //    (repo name, remote URL, or a path under the workspace).
 //  - Dedupe by content hash + provenance (`codex:<path>[#entry]`) with the same harvest records

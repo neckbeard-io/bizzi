@@ -20,7 +20,7 @@ import { MEMORY_KINDS, SESSION_SCOPE_LEVELS } from './types.ts';
 /** Max characters of a body in knowledge_list (knowledge_get returns it in full). */
 export const LIST_BODY_CHARS = 280;
 
-const APPROVAL_NOTE = 'Approving or rejecting suggestions is the user\'s, in their inbox; no tool does it.';
+const APPROVAL_NOTE = 'Approving or rejecting suggestions is the user\'s, on bizzi\'s Now and Knowledge pages; no tool does it.';
 
 function text(t: string, structured?: Record<string, unknown>): CallToolResult {
   return { content: [{ type: 'text', text: t }], ...(structured ? { structuredContent: structured } : {}) };
@@ -201,9 +201,10 @@ export function registerBrowseTools(server: McpServer, store: KnowledgeStore, ct
       title: 'Move an item to a wider scope',
       description:
         'Propose moving a rule or memory to a wider scope, e.g. a workspace memory that turns out to hold for the ' +
-        `whole project, or a project rule the user wants everywhere. Wider scopes available here: ${wider.join(', ') || 'none'}. ` +
+        `whole project, or a workspace rule the user wants on the whole machine. Wider scopes available here: ${wider.join(', ') || 'none'}. ` +
         'The move is a new version at the target scope that replaces the old one once live; the user\'s review ' +
-        'policy decides whether it goes live now or waits in their inbox (the old item stays live meanwhile). ' +
+        'policy decides whether it goes live now or waits for their OK (the old item stays live meanwhile). A move to ' +
+        '"global" always waits for their OK: only propose it when the user asked for it on their other machines too. ' +
         `Pass dryRun: true to see what would happen first. To narrow an item, use knowledge_update. ${APPROVAL_NOTE}`,
       inputSchema: {
         id: z.string().min(1),
@@ -216,7 +217,7 @@ export function registerBrowseTools(server: McpServer, store: KnowledgeStore, ct
       try {
         const origin = originFromContext(ctx, 'tool', args.userRequested ? { userRequested: true } : {});
         const route = (d: string) =>
-          d === 'suggest' ? 'go to the user\'s inbox for review' : d === 'notice' ? 'go live now with an inbox notice the user can undo' : 'go live now';
+          d === 'suggest' ? 'wait for the user\'s OK' : d === 'notice' ? 'go live now, and the user can undo it' : 'go live now';
         if (args.dryRun) {
           const plan = planScopeMove(store, args.id, args.scope, ctx, origin);
           const msg = plan.duplicateOf
@@ -241,8 +242,8 @@ export function registerBrowseTools(server: McpServer, store: KnowledgeStore, ct
         const i = result.item;
         const msg =
           result.decision === 'suggest'
-            ? `Move proposed as [${i.id}] at ${args.scope} scope. The user's policy requires review, so it is in their inbox; [${args.id}] stays live at ${scopeLabel(plan.from)} scope until they accept.`
-            : `Moved: [${i.id}] is live at ${args.scope} scope and replaces [${args.id}].${result.decision === 'notice' ? ' The user gets an inbox notice and can undo it.' : ''}`;
+            ? `Move proposed as [${i.id}] at ${args.scope} scope. It waits for the user's OK on bizzi's Now page; [${args.id}] stays live at ${scopeLabel(plan.from)} scope until they accept.`
+            : `Moved: [${i.id}] is live at ${args.scope} scope and replaces [${args.id}].${result.decision === 'notice' ? ' The user sees it and can undo it.' : ''}`;
         return text(msg, { id: i.id, replaces: args.id, status: i.status, decision: result.decision, from: plan.from.level, to: args.scope, moved: true });
       } catch (err) {
         return errorResult(err);
