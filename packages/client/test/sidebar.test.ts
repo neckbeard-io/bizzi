@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import type { AgentListing, SessionEvent, SessionEventBody, SessionInfo, WorkspaceInfo } from '@bizzi/protocol';
 import {
   breakdownEqual,
+  canClearNeeds,
   collapsedCounts,
   emptyTimeline,
   isDoneUnseen,
@@ -12,9 +13,11 @@ import {
   selectEndedSessions,
   selectHelperTreeModel,
   selectMachineSummary,
+  selectInbox,
   selectMachineWorkspaces,
   selectNestedSessions,
   nowFeed,
+  selectSessionNeeds,
   selectSessionsByState,
   selectWaitingCount,
   selectWorkspaceBreakdown,
@@ -534,4 +537,114 @@ test('the hive comes first in its workspace, sidebar and page, with its helpers 
     selectNestedSessions(s, 'w1').map((r) => r.session.id),
     ['hive', 'h1', 'new', 'old'],
   );
+});
+
+// ---- what a session needs, set aside and clear (spec §11.4)
+
+/** The session's needs as `kind×count: text`, with `bodies` as its open timeline when given. */
+function needsOf(over: Partial<SessionInfo>, bodies?: SessionEventBody[]): string[] {
+  const s = state([sess('a', over)], bodies ? { timelines: { a: tl('a', bodies) } } : {});
+  return selectSessionNeeds(s, s.sessions.a!).map((n) => `${n.kind}×${n.count}: ${n.text}`);
+}
+
+const approval = (approvalId: string, command: string): SessionEventBody => ({ type: 'approval.requested', data: { approvalId, kind: 'shell', title: `Run ${command}`, input: { command } } }) as SessionEventBody;
+const status = (st: SessionInfo['status'], prompt?: string, reason?: string): SessionEventBody =>
+  ({ type: 'session.status', data: { status: st, ...(prompt ? { prompt } : {}), ...(reason ? { reason } : {}) } }) as SessionEventBody;
+
+test('needs: each kind of an open session, with its count and the first item', () => {
+  assert.deepEqual(needsOf({ status: 'waiting_approval' }, [approval('1', 'bun test'), approval('2', 'bun lint')]), ['approve×2: bun test']);
+  assert.deepEqual(needsOf({ status: 'waiting_input' }, [status('waiting_input', 'login')]), ['login×1: sign in to continue']);
+  assert.deepEqual(needsOf({ status: 'waiting_input' }, [status('waiting_input', 'budget', '$2.00 budget reached')]), ['budget×1: $2.00 budget reached']);
+  // The agent's own question tool is a question; one form can ask several things.
+  const form = { type: 'question.asked', data: { questionId: 'q', text: 'Which database?', questions: [{ id: '1', text: 'Which database?' }, { id: '2', text: 'Which region?' }] } } as SessionEventBody;
+  assert.deepEqual(needsOf({ status: 'waiting_input' }, [form, status('waiting_input', 'question')]), ['question×2: Which database?']);
+});
+
+test('needs: reply cards by kind, decisions before questions whatever order they come in', () => {
+  const needs: SessionInfo['needs'] = [
+    { kind: 'question', title: 'Which host?' },
+    { kind: 'decision', title: 'Ship it now?' },
+    { kind: 'question', title: 'Who signs?' },
+  ];
+  assert.deepEqual(needsOf({ asks: 'Which host? (+2 more)', needs }), ['decision×1: Ship it now?', 'question×2: Which host?']);
+  assert.deepEqual(needsOf({ needs }), ['decision×1: Ship it now?', 'question×2: Which host?'], 'needs alone is enough');
+  assert.deepEqual(needsOf({ needs, status: 'running' }), [], 'a new turn is running: the cards are stale');
+  assert.deepEqual(needsOf({ needs, status: 'ended' }), []);
+  // A question of the agent's stands after an approval.
+  const ask = { type: 'question.asked', data: { questionId: 'q', text: 'Which database?' } } as SessionEventBody;
+  assert.deepEqual(needsOf({ status: 'waiting_approval' }, [ask, approval('1', 'ls')]), ['approve×1: ls', 'question×1: Which database?']);
+});
+
+test('needs: older nodes send only `asks`, which is one question', () => {
+  assert.deepEqual(needsOf({ asks: 'Which host? (+2 more)' }), ['question×1: Which host? (+2 more)']);
+});
+
+test('needs: sessions nobody has open are known by their status alone', () => {
+  assert.deepEqual(needsOf({ status: 'waiting_approval' }), ['approve×1: waiting for your approval']);
+  assert.deepEqual(needsOf({ status: 'waiting_input' }), ['question×1: waiting for input']);
+  assert.deepEqual(needsOf({}), []);
+});
+
+test('clear is offered only when everything comes from the last reply', () => {
+  const can = (over: Partial<SessionInfo>, bodies?: SessionEventBody[]): boolean => {
+    const s = state([sess('a', over)], bodies ? { timelines: { a: tl('a', bodies) } } : {});
+    return canClearNeeds(s, s.sessions.a!);
+  };
+  assert.equal(can({ needs: [{ kind: 'decision', title: 'x' }] }), true);
+  assert.equal(can({ asks: 'x?' }), true);
+  assert.equal(can({ asks: 'x?', setAside: { at: T(0) } }), true, 'set aside too');
+  assert.equal(can({ status: 'waiting_approval' }), false);
+  assert.equal(can({ status: 'waiting_input' }), false);
+  assert.equal(can({ asks: 'x?' }, [status('waiting_input', 'login')]), false);
+  assert.equal(can({}), false);
+});
+
+test('set aside: out of the counts, badges, totals, urgent lines and inbox; its own state and section', () => {
+  const aside = { setAside: { at: T(0) } };
+  const waiting = [sess('card', { needs: [{ kind: 'decision', title: 'Ship it?' }] }), sess('ap', { status: 'waiting_approval' })];
+  const opts = { timelines: { ap: tl('ap', [approval('1', 'ls')]) } };
+  const before = state(waiting, opts);
+  assert.equal(selectWaitingCount(before), 2);
+  assert.equal(selectInbox(before).length, 1);
+
+  const s = state([...waiting.map((x) => ({ ...x, ...aside })), sess('idle')], opts);
+  assert.equal(sessionMarkState(s, s.sessions.card!), 'aside');
+  assert.equal(sessionMarkState(s, s.sessions.ap!), 'aside', 'an agent that is stopped can be set aside too');
+  assert.equal(selectWaitingCount(s), 0);
+  assert.equal(machineTotalsLabel(selectMachineSummary(s, 'm1')), '3');
+  assert.deepEqual(selectInbox(s), []);
+  const row = selectWorkspaceRow(s, 'w1');
+  assert.equal(row.urgent, null);
+  assert.equal(row.counts.waiting, 0);
+  assert.equal(row.counts.aside, 2);
+  assert.deepEqual(row.marks.map((m) => m.state), ['aside', 'aside', 'idle'], 'after done, before idle');
+  const sections = selectSessionsByState(s);
+  assert.deepEqual(sections.map((x) => [x.key, x.lines.length]), [['aside', 2], ['idle', 1]]);
+  assert.ok(sections[0]!.lines.every((l) => l.line.needs === undefined), 'no pills');
+  assert.deepEqual(nowFeed(sections, Date.parse(T(1))).aside.map((l) => l.line.sessionId).sort(), ['ap', 'card']);
+  // In the tree it stays where it was.
+  const order = (st: BizziState): string[] => selectWorkspaceBreakdown(st, 'w1').map((l) => l.sessionId);
+  assert.deepEqual(order(s).filter((id) => id !== 'idle'), order(before));
+  // A leftover flag on a session that needs nothing changes nothing.
+  const left = state([sess('x', aside)]);
+  assert.equal(sessionMarkState(left, left.sessions.x!), 'idle');
+});
+
+test('rows carry what a waiting session needs, and re-render when it changes', () => {
+  const a = state([sess('a', { needs: [{ kind: 'decision', title: 'Ship it?' }] })]);
+  const b = state([sess('a', { needs: [{ kind: 'question', title: 'Ship it?' }] })]);
+  const line = selectWorkspaceBreakdown(a, 'w1')[0]!;
+  assert.deepEqual(line.needs, [{ kind: 'decision', count: 1, text: 'Ship it?' }]);
+  assert.equal(line.clearable, true);
+  assert.deepEqual(selectWorkspaceRow(a, 'w1').urgent?.needs, line.needs);
+  assert.equal(breakdownEqual([line], selectWorkspaceBreakdown(b, 'w1')), false);
+  assert.equal(workspaceRowEqual(selectWorkspaceRow(a, 'w1'), selectWorkspaceRow(b, 'w1')), false);
+});
+
+test('a finished session you have not seen shows its answer', () => {
+  const s = state([sess('a', { doneSeq: 9, seenThrough: 5, answer: 'Yes, it fits' }), sess('seen', { answer: 'Old news' })]);
+  const lines = new Map(selectWorkspaceBreakdown(s, 'w1').map((l) => [l.sessionId, l.reason]));
+  assert.equal(lines.get('a'), 'Yes, it fits');
+  assert.equal(lines.get('seen'), undefined);
+  assert.equal(selectWorkspaceRow(s, 'w1').urgent?.text, 'Yes, it fits');
 });

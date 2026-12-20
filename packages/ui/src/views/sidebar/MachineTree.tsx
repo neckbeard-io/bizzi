@@ -27,7 +27,8 @@ import { navigate, useAge, useLongPress, useMediaQuery } from '../../app/hooks.t
 import { Icon } from '../../components/icons.tsx';
 import { WorkspaceTile } from '../../components/labels.tsx';
 import { PresenceDot } from '../../components/MachineSwitcher.tsx';
-import { AgentMark, MarkCount, MarkDot, NeedsYouBadge, StateSymbol, agentMarkWidth } from '../../components/marks.tsx';
+import { AgentMark, MarkCount, MarkDot, StateSymbol, stateSymbolOffset } from '../../components/marks.tsx';
+import { NeedActions, NeedLine, NeedMenuButton } from '../../components/needs.tsx';
 import { Modal, cx } from '../../components/ui.tsx';
 import { formatAgeShort, formatRelative, keepAwakeSummary, machineKind } from '../../lib/format.ts';
 import { HOTKEYS, hotkeyLabel } from '../../lib/hotkeys.ts';
@@ -468,9 +469,13 @@ function WorkspaceNode(props: {
           title={`${AGENT_LABEL[row.urgent.agent]}: ${row.urgent.text}`}
         >
           <StateSymbol state={row.urgent.state} size={12} />
-          <span className="min-w-0 truncate">
-            {AGENT_LABEL[row.urgent.agent]}: {row.urgent.text}
-          </span>
+          {row.urgent.needs?.length ? (
+            <NeedLine needs={row.urgent.needs} />
+          ) : (
+            <span className="min-w-0 truncate">
+              {AGENT_LABEL[row.urgent.agent]}: {row.urgent.text}
+            </span>
+          )}
         </a>
       ) : null}
       {open ? (
@@ -556,8 +561,9 @@ interface HelperFolds {
 
 /**
  * One live session: a caret when it has live helpers (they fold away under it, and their count shows), its
- * state, name, branch chip (a helper working in another worktree) and context bar; why it waits or failed, or
- * what runs in the background, on a second line. Shared with the "By state" list (StateList.tsx), which puts
+ * state, name, branch chip (a helper working in another worktree) and context bar; what it needs from you, why
+ * it failed, what runs in the background or its answer on a second line, which starts under the state symbol.
+ * Waiting and set-aside rows have Set aside / Bring back and Clear (spec §11.4). Shared with the "By state" list (StateList.tsx), which puts
  * where the session lives in `lead`, before its name.
  */
 export function SessionLeaf(props: { line: SessionBreakdownLine; /** Nesting level for the tree's keyboard navigation; unset outside the tree. */ level?: number; indent: number; expandable: boolean; folded: boolean; onFold: (id: string) => void; phone: boolean; online: boolean; active: boolean; lead?: ReactNode; below?: ReactNode }): ReactNode {
@@ -574,10 +580,11 @@ export function SessionLeaf(props: { line: SessionBreakdownLine; /** Nesting lev
     return () => clearInterval(t);
   }, [store, props.online, elsewhere?.workspaceId]);
   const ctx = contextView(l.contextUsage);
-  const reason = l.reason && (l.state === 'waiting' || l.state === 'failed' || l.state === 'background') ? l.reason : null;
+  // A set-aside row stays quiet: what it was set aside with is in its tooltip.
+  const second = l.reason && (l.state === 'failed' || l.state === 'background' || l.state === 'done') ? l.reason : null;
   const helpers = l.helpers ?? 0;
   const helpersLabel = `${helpers} live helper${helpers === 1 ? '' : 's'}${l.endedHelpers ? `, ${l.endedHelpers} ended` : ''}`;
-  const title = `${AGENT_LABEL[l.agent]} · ${l.title} · ${MARK_LABEL[l.state]}${elsewhere ? ` · worktree ${elsewhere.label}` : ''}${ctx.known ? ` · context ${ctx.label}` : ''}${helpers ? ` · ${helpersLabel}` : ''}${reason ? `\n${reason}` : ''}`;
+  const title = `${AGENT_LABEL[l.agent]} · ${l.title} · ${MARK_LABEL[l.state]}${elsewhere ? ` · worktree ${elsewhere.label}` : ''}${ctx.known ? ` · context ${ctx.label}` : ''}${helpers ? ` · ${helpersLabel}` : ''}${l.reason ? `\n${l.reason}` : ''}`;
   return (
     <div
       data-tree-row
@@ -586,7 +593,7 @@ export function SessionLeaf(props: { line: SessionBreakdownLine; /** Nesting lev
         return s ? sessionMenu(store, s, props.online) : [];
       }, l.title)}
       className={cx(
-        'flex items-start rounded-md',
+        'group relative flex items-start rounded-md',
         props.active ? (phone ? 'bg-panel-2 font-medium text-fg' : `${ROW_SELECTED} font-medium`) : phone ? 'text-fg/85 active:bg-panel-2' : `text-fg/85 ${ROW_HOVER}`,
       )}
       style={{ paddingLeft: nestPadding(props.indent) }}
@@ -634,14 +641,16 @@ export function SessionLeaf(props: { line: SessionBreakdownLine; /** Nesting lev
           <ActivityAge updatedAt={l.updatedAt} working={l.state === 'working'} />
           {ctx.known ? <ContextBar view={ctx} /> : null}
         </span>
-        {reason || l.state === 'waiting' || props.below ? (
-          <span className={cx('-mt-1 flex min-w-0 items-center gap-1.5 pb-1 text-[11px]', l.state === 'background' ? 'text-muted' : MARK_TEXT[l.state])} style={{ paddingLeft: agentMarkWidth(phone ? 18 : 14) + 6 }}>
+        {second || l.needs?.length || props.below ? (
+          <span className="-mt-1 flex min-w-0 items-center gap-1.5 overflow-hidden pb-1 text-[11px]" style={{ paddingLeft: stateSymbolOffset(phone ? 18 : 14) }}>
             {props.below}
-            {l.state === 'waiting' ? <NeedsYouBadge /> : null}
-            {reason ? <span className="min-w-0 truncate">{reason}</span> : null}
+            {l.needs ? <NeedLine needs={l.needs} /> : null}
+            {second ? <span className={cx('min-w-0 truncate', l.state === 'failed' ? MARK_TEXT.failed : l.state === 'done' ? 'font-normal text-fg' : 'text-muted')}>{second}</span> : null}
           </span>
         ) : null}
       </a>
+      <NeedActions sessionId={l.sessionId} title={l.title} state={l.state} clearable={l.clearable === true} online={props.online} className={cx(phone ? 'top-2.5' : 'top-0.5', props.active ? (phone ? 'bg-panel-2' : 'bg-row-selected') : phone ? 'bg-panel' : 'bg-row-hover')} />
+      <NeedMenuButton sessionId={l.sessionId} title={l.title} state={l.state} online={props.online} />
     </div>
   );
 }

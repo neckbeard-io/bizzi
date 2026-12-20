@@ -1,3 +1,4 @@
+import { splitCards } from '@bizzi/protocol';
 import type {
   AgentKind,
   ApprovalResolution,
@@ -7,6 +8,7 @@ import type {
   PlanItem,
   QuestionAnswers,
   QuestionItem as QuestionSpec,
+  ReplyCard,
   SessionEvent,
   SessionEventMap,
   SessionStatus,
@@ -98,6 +100,8 @@ export interface MessageItem extends ItemBase {
   streaming: boolean;
   /** Set when a subagent started by that tool call sent or received this message (a `user` one is its prompt). */
   parentToolId?: string;
+  /** The cards the agent marked in this reply (spec §11.4). */
+  cards?: ReplyCard[];
 }
 
 export interface ReasoningItem extends ItemBase {
@@ -512,6 +516,7 @@ function applyEvent(d: Draft, ev: SessionEvent): void {
           ? { ...prev, role: ev.data.role, text: ev.data.text, streaming: false }
           : { ...base(d, id, ev), kind: 'message', messageId: ev.data.messageId, role: ev.data.role, text: ev.data.text, streaming: false };
       if (ev.data.parentToolId !== undefined) item.parentToolId = ev.data.parentToolId;
+      if (ev.data.cards) item.cards = ev.data.cards;
       d.put(item);
       return;
     }
@@ -739,7 +744,7 @@ function applyEvent(d: Draft, ev: SessionEvent): void {
         const id = `hist:${ev.seq}:${i}`;
         const b = { id, seq: ev.seq, ts: at(h), turnId: null };
         if (h.kind === 'user') d.put({ ...b, kind: 'turn', input: [{ type: 'text', text: h.text }] });
-        else if (h.kind === 'assistant') d.put({ ...b, kind: 'message', messageId: id, role: 'assistant', text: h.text, streaming: false });
+        else if (h.kind === 'assistant') d.put({ ...b, kind: 'message', messageId: id, role: 'assistant', text: splitCards(h.text).text, streaming: false });
         else d.put({ ...b, kind: 'tool', toolId: id, toolKind: h.toolKind ?? 'other', name: h.name ?? 'tool', title: h.text, output: '', status: 'ok' });
       });
       d.put({ ...base(d, `hist:${ev.seq}:end`, ev), turnId: null, kind: 'imported', edge: 'end', agent });

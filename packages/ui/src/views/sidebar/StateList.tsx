@@ -20,11 +20,11 @@ const noFold = (): void => {};
 
 /**
  * The sidebar's "By state" view (spec §11.1): every live session on every machine in one list, under counted
- * headers in urgency order (Needs you, Failed, Working, Done, Idle), empty ones left out. Rows are the tree's
+ * headers in urgency order (Needs you, Failed, Working, Done, Set aside, Idle), empty ones left out. Rows are the tree's
  * session rows with where the session lives in front of its name: the workspace tile and name (and the machine,
  * with more than one), or, for a helper, the session that started it. Helpers are rows under their own state
- * (a helper waiting on you is in Needs you), not nested. Each header folds, remembered per device; a long
- * Idle starts folded, and a section holding the open session stays open. Rows count toward the sidebar's
+ * (a helper waiting on you is in Needs you), not nested. Each header folds, remembered per device; Set
+ * aside and a long Idle start folded, and a section holding the open session stays open. Rows count toward the sidebar's
  * auto width here (they're what the view is for), so it opens up to its auto maximum.
  */
 export function StateList(props: { activeSessionId: string | null }): ReactNode {

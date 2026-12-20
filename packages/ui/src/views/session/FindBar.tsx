@@ -220,7 +220,8 @@ function registry(): {
 function rangesIn(el: Element, needle: string): Range[] {
   const nodes: { node: Text; start: number }[] = [];
   let text = '';
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  // Find counts the reply's own text; its cards repeat it.
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (n) => (n.parentElement?.closest('[data-reply-cards]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const t = node as Text;
     if (!t.data) continue;

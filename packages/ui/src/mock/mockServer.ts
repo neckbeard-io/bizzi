@@ -104,6 +104,8 @@ export class MockCore implements MockHost {
   private readonly machineMap = new Map<string, MachineInfo>();
   private readonly workspaceMap = new Map<string, WorkspaceInfo>();
   private readonly sessionMap = new Map<string, SessionInfo>();
+  /** What `session.dismissAsks` cleared last, per session, for its undo. */
+  private readonly dismissed = new Map<string, Pick<SessionInfo, 'asks' | 'needs' | 'setAside'>>();
   /** Each seeded session's MCP servers, so `session.mcp` can change them. */
   private readonly mcpBySession = new Map<string, McpServerState[]>();
   /** The fleet in the demo (`updates.*`): the Mac mini, set to "Ask first", waits for a go-ahead. */
@@ -498,6 +500,11 @@ export class MockCore implements MockHost {
           messageId: 'msg_cart1',
           role: 'assistant',
           text: 'The drawer now slides in from the right and the checkout button stays pinned to the bottom.\n\nTwo things before I go further:\n\n1. Should the drawer also open when an item is added from a **product card**?\n2. Do you want the old mini-cart in the header kept for now?\n\n## What changed\n\n- `CartDrawer.tsx`: new slide-in panel with focus trap and Esc to close.\n- `CartButton.tsx`: opens the drawer instead of navigating to `/cart`.\n- Checkout button is sticky; line items scroll under it.\n\nTypecheck and the cart tests pass.',
+          cards: [
+            { kind: 'question', title: 'Should adding an item from a product card open the cart drawer?', quote: 'Should the drawer also open when an item is added from a product card?', options: ['Open it', 'Leave it closed'] },
+            { kind: 'decision', title: 'Keep the old mini-cart in the header, or remove it now?', detail: 'It still works, but shows the same items as the new drawer.', quote: 'Do you want the old mini-cart in the header kept for now?', options: ['Keep it', 'Remove it'] },
+            { kind: 'answer', title: 'The cart drawer is redesigned and the checkout button stays in view', quote: 'The drawer now slides in from the right and the checkout button stays pinned to the bottom.' },
+          ],
         },
       },
       at(),
@@ -801,10 +808,24 @@ export class MockCore implements MockHost {
       }
       case 'session.dismissAsks': {
         const s = this.session(p.sessionId);
-        if (s.asks !== undefined) {
-          delete s.asks;
+        const was = this.dismissed.get(s.id);
+        if (p.undo ? was : s.asks !== undefined) {
+          if (p.undo) Object.assign(s, was);
+          else {
+            this.dismissed.set(s.id, { ...(s.asks ? { asks: s.asks } : {}), ...(s.needs ? { needs: s.needs } : {}), ...(s.setAside ? { setAside: s.setAside } : {}) });
+            delete s.asks;
+            delete s.needs;
+            delete s.setAside;
+          }
           this.emit(GLOBAL_CHANNEL, { type: 'session.updated', data: { session: { ...s } } });
         }
+        return {};
+      }
+      case 'session.setAside': {
+        const s = this.session(p.sessionId);
+        if (p.on) s.setAside = { at: new Date().toISOString() };
+        else delete s.setAside;
+        this.emit(GLOBAL_CHANNEL, { type: 'session.updated', data: { session: { ...s } } });
         return {};
       }
       case 'session.restart': {

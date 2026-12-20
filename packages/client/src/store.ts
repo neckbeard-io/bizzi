@@ -516,7 +516,7 @@ export class BizziStore {
   private maybeWatch(s: SessionInfo): void {
     // Waiting sessions (inbox details) and finished-but-unseen ones (the sidebar shows their final message).
     const unseen = s.status === 'idle' && s.seenThrough !== undefined && (s.doneSeq ?? s.lastSeq) > s.seenThrough;
-    const asks = s.status === 'idle' && s.asks !== undefined;
+    const asks = s.status === 'idle' && (s.asks !== undefined || !!s.needs?.length) && !s.setAside;
     if (this.watchAttention && (ATTENTION.has(s.status) || unseen || asks) && !this.opened.has(s.id)) {
       this.openSession(s.id).catch((e) => this.logger.log('warn', 'watch session failed', { sessionId: s.id, error: String(e) }));
     }
@@ -1378,14 +1378,38 @@ export class BizziStore {
     this.sendSeen(sessionId);
   }
 
+  /** Put off what a session waits on, or bring it back (spec §11.4). Applied locally at once. */
+  async setAside(sessionId: string, on: boolean): Promise<void> {
+    const s = this.state.sessions[sessionId];
+    if (!s || on === (s.setAside !== undefined)) return;
+    const { setAside: _was, ...rest } = s;
+    this.patch({ sessions: { ...this.state.sessions, [sessionId]: on ? { ...rest, setAside: { at: new Date().toISOString() } } : rest } });
+    try {
+      await this.client.request('session.setAside', { sessionId, on });
+    } catch (e) {
+      const now = this.state.sessions[sessionId];
+      // The server's own update may have come first; only take back what was set here.
+      if (now) {
+        const { setAside: _set, ...other } = now;
+        this.patch({ sessions: { ...this.state.sessions, [sessionId]: s.setAside ? { ...other, setAside: s.setAside } : other } });
+      }
+      throw e;
+    }
+  }
+
+  /** Bring back what `dismissAsks` cleared last (until the session's next turn). */
+  async undoDismissAsks(sessionId: string): Promise<void> {
+    await this.client.request('session.dismissAsks', { sessionId, undo: true });
+  }
+
   /**
-   * The user has dealt with the question a session's last reply ended on (`SessionInfo.asks`): it no longer
-   * waits on them. Applied locally at once; servers without `session.dismissAsks` keep the local value only.
+   * Clear what a session's last reply needs (`SessionInfo.asks`, `.needs`): it no longer waits on the user.
+   * Applied locally at once; servers without `session.dismissAsks` keep the local value only.
    */
   async dismissAsks(sessionId: string): Promise<void> {
     const s = this.state.sessions[sessionId];
-    if (!s?.asks) return;
-    const { asks: _dismissed, ...rest } = s;
+    if (!s?.asks && !s?.needs) return;
+    const { asks: _dismissed, needs: _needs, setAside: _aside, ...rest } = s;
     this.patch({ sessions: { ...this.state.sessions, [sessionId]: rest } });
     try {
       await this.client.request('session.dismissAsks', { sessionId });
@@ -1766,10 +1790,11 @@ export interface InboxEntry {
   item: ApprovalItem | QuestionItem;
 }
 
-/** Pending approvals and questions across every watched session, oldest first. */
+/** Pending approvals and questions across every watched session, oldest first; not those of sessions set aside (spec §11.4). */
 export function selectInbox(s: BizziState): InboxEntry[] {
   const out: InboxEntry[] = [];
   for (const [sessionId, tl] of Object.entries(s.timelines)) {
+    if (s.sessions[sessionId]?.setAside) continue;
     for (const id of tl.pendingApprovals) {
       const item = tl.items[`ap:${id}`];
       if (item && item.kind === 'approval') out.push({ sessionId, item });

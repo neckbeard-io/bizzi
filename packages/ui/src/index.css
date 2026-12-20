@@ -54,6 +54,8 @@
   --state-failed: #ee1144;
   --state-idle: #868c9c;
   --state-waiting-foreground: #000000;
+  --state-working-foreground: #ffffff;
+  --state-done-foreground: #ffffff;
   --radius: 0.5rem;
   /* Identity colors (spec §11.1), DEFAULT_LABELS in defaults.ts; resolveTheme derives them per theme. */
   --label-red: #ff1f3d;
@@ -119,6 +121,8 @@
   --state-failed: #ff3333;
   --state-idle: #6c7488;
   --state-waiting-foreground: #000000;
+  --state-working-foreground: #000000;
+  --state-done-foreground: #000000;
   --radius: 0.5rem;
   --label-red: #ff2c4f;
   --label-orange: #ff8b00;
@@ -226,6 +230,8 @@
   --color-state-failed: var(--state-failed);
   --color-state-idle: var(--state-idle);
   --color-state-waiting-foreground: var(--state-waiting-foreground);
+  --color-state-working-foreground: var(--state-working-foreground);
+  --color-state-done-foreground: var(--state-done-foreground);
   --color-agent-claude: var(--agent-claude);
   --color-agent-codex: var(--agent-codex);
   --color-agent-opencode: var(--agent-opencode);
@@ -425,28 +431,193 @@
   padding-left: 0.8em;
   color: var(--muted-foreground);
 }
-/* A question the reply asks you (SessionInfo.asks): tinted and underlined in the waiting color. */
-.md mark.ask {
+/* Reply cards (spec §11.4). Each kind has one color, always next to its icon and word; `--kt` is that color
+   darkened toward the text, for small text. Three styles: rc-quiet, rc-ranked, rc-loud. */
+[data-kind='decision'] {
+  --k: var(--state-waiting);
+  --k-on: var(--state-waiting-foreground);
+}
+[data-kind='question'] {
+  --k: var(--state-working);
+  --k-on: var(--state-working-foreground);
+}
+[data-kind='answer'] {
+  --k: var(--state-done);
+  --k-on: var(--state-done-foreground);
+}
+.rc-set {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.75rem 0 0.25rem;
+}
+[data-card-slot] .rc-set {
+  margin: 0.25rem 0 0.75rem;
+}
+.rc {
+  --kt: color-mix(in oklab, var(--k) 68%, var(--foreground));
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: var(--card);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+.rc-label {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: fit-content;
+  margin: 0.55rem 0.8rem 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--kt);
+}
+.rc-body {
+  padding: 0.1rem 0.8rem 0.65rem;
+}
+.rc-title {
+  display: block;
+  text-align: left;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.rc-detail {
+  font-size: 0.8125rem;
+  color: var(--muted-foreground);
+}
+.rc-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  background: var(--background);
+  padding: 0.2rem 0.65rem;
+  font-size: 0.8125rem;
+  color: var(--foreground);
+}
+.rc-option:hover {
+  background: var(--accent);
+}
+.rc-option[aria-pressed='true'] {
+  border-color: var(--kt);
+  box-shadow: inset 0 0 0 1px var(--kt);
+  font-weight: 600;
+}
+@media (pointer: coarse) {
+  .rc-option {
+    min-height: 2.5rem;
+    padding-inline: 0.9rem;
+  }
+}
+
+[data-theme='dark'] .rc {
+  --kt: var(--k);
+}
+
+/* Quiet: one plain card, with lines between the items. */
+.rc-quiet.rc-set {
+  gap: 0;
+}
+.rc-quiet .rc:not(:first-child) {
+  border-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.rc-quiet .rc:not(:last-child) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+/* Ranked: a decision is filled and large, a question tinted, an answer plain. */
+.rc-ranked .rc[data-kind='decision'] {
+  border: 2px solid var(--k);
+  background: color-mix(in srgb, var(--k) 9%, var(--background));
+}
+.rc-ranked .rc[data-kind='decision'] .rc-label {
+  width: auto;
+  margin: 0 0 0.45rem;
+  padding: 0.2rem 0.8rem;
+  background: var(--k);
+  color: var(--k-on);
+}
+.rc-ranked .rc[data-kind='decision'] .rc-title {
+  font-size: 1rem;
+  font-weight: 700;
+}
+.rc-ranked .rc[data-kind='question'] {
+  border-color: color-mix(in srgb, var(--k) 65%, var(--border));
+  background: color-mix(in srgb, var(--k) 10%, var(--background));
+}
+
+/* Loud: every kind in full color. */
+.rc-loud .rc {
+  border-color: color-mix(in srgb, var(--k) 60%, var(--background));
+  background: color-mix(in srgb, var(--k) 20%, var(--background));
+}
+.rc-loud .rc-label {
+  margin-bottom: 0.35rem;
+  padding: 0.05rem 0.55rem 0.05rem 0.4rem;
+  border-radius: 0.3rem;
+  background: var(--k);
+  color: var(--k-on);
+}
+.rc-loud .rc-title {
+  font-size: 1rem;
+  font-weight: 700;
+}
+.rc-loud .rc-detail {
+  color: color-mix(in srgb, var(--foreground) 85%, var(--k));
+}
+
+/* Answered, cleared or from an earlier reply: still there to read, without the color. */
+.rc-set .rc[data-muted] {
+  border: 1px solid var(--border);
+  background: none;
+}
+.rc-set .rc[data-muted] .rc-label {
+  width: fit-content;
+  margin: 0.55rem 0.8rem 0;
+  padding: 0;
+  background: none;
+  color: var(--muted-foreground);
+}
+.rc-set .rc[data-muted] .rc-title {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+/* The sentence a card comes from, in the reply. */
+.md mark.card-mark {
   color: inherit;
-  background: color-mix(in srgb, var(--state-waiting) 22%, transparent);
-  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--state-waiting) 80%, transparent);
+  background: none;
   border-radius: 3px;
-  padding: 0 0.1em;
-  margin: 0 -0.1em;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
-.md mark.ask.ask-flash {
-  animation: ask-flash 1.4s ease-out;
+.rc-live.rc-ranked mark.card-mark {
+  background: color-mix(in srgb, var(--k) 22%, transparent);
 }
-@keyframes ask-flash {
+.rc-live.rc-quiet mark.card-mark {
+  text-decoration: underline 2px var(--k);
+  text-underline-offset: 4px;
+}
+.rc-live.rc-loud mark.card-mark {
+  background: color-mix(in srgb, var(--k) 36%, transparent);
+  font-weight: 600;
+}
+.card-flash.card-flash {
+  animation: card-flash 1.4s ease-out;
+}
+@keyframes card-flash {
   0%,
   35% {
-    background: color-mix(in srgb, var(--state-waiting) 60%, transparent);
+    background: color-mix(in srgb, var(--k) 55%, transparent);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .md mark.ask.ask-flash {
+  .card-flash.card-flash {
     animation: none;
   }
 }

@@ -30,7 +30,7 @@ test('question.asked keeps the full form; question.resolved records answers and 
   assert.deepEqual(questionSpecs(q).map((x) => x.id), ['provider', 'flows', 'notes']);
   assert.deepEqual(tl.pendingQuestions, ['q_1']);
   assert.equal(tl.prompt, 'input');
-  assert.equal(selectInbox({ timelines: { s_1: tl } } as unknown as BizziState).length, 1);
+  assert.equal(selectInbox({ sessions: {}, timelines: { s_1: tl } } as unknown as BizziState).length, 1);
 
   tl = reduceTimeline(
     tl,
@@ -48,7 +48,7 @@ test('question.asked keeps the full form; question.resolved records answers and 
   assert.deepEqual(done.answers, { provider: 'Auth0', flows: ['Web', 'API'] });
   assert.deepEqual(tl.pendingQuestions, []);
   assert.equal(tl.prompt, null);
-  assert.equal(selectInbox({ timelines: { s_1: tl } } as unknown as BizziState).length, 0);
+  assert.equal(selectInbox({ sessions: {}, timelines: { s_1: tl } } as unknown as BizziState).length, 0);
 });
 
 test('a cancelled question is marked declined; a summary-only question gets a synthesized form', () => {

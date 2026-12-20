@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   inboxEqual,
@@ -12,35 +12,44 @@ import {
   selectKnowledgeSuggestionCount,
   selectPipelineGates,
   selectRestartPrompts,
-  selectSessionPrompt,
+  canClearNeeds,
+  selectSessionNeeds,
   selectUnsupportedAgents,
   sessionMarkState,
   shallowEqual,
-  waitingText,
   type RestartPrompt,
   type StateSessionLine,
 } from '@bizzi/client';
 import type { SessionInfo } from '@bizzi/protocol';
+import { contextMenuHandler } from '../app/contextMenu.ts';
 import { useBizzi, useStore } from '../app/context.tsx';
 import { useAction, useIsWide, useNow } from '../app/hooks.ts';
 import { useMachineOnline } from '../app/machine.ts';
 import { MachineChip, WorkspaceTile } from '../components/labels.tsx';
 import { Icon } from '../components/icons.tsx';
 import { Page, PageHeader, SectionTitle } from '../components/layout.tsx';
-import { Badge, Button, Card, Empty, ErrorText, StatusBadge } from '../components/ui.tsx';
+import { StateSymbol } from '../components/marks.tsx';
+import { NeedActions, NeedLine, NeedMenuButton } from '../components/needs.tsx';
+import { Button, Card, Empty, ErrorText } from '../components/ui.tsx';
 import { formatRelative } from '../lib/format.ts';
 import { routeHref } from '../lib/router.ts';
+import { readSectionFolds, sectionFolded } from '../lib/sidebarTree.ts';
 import { AGENT_LABEL } from '../lib/states.ts';
+import { loadJson, saveJson } from '../lib/storage.ts';
+import { sessionMenu } from './menus.ts';
 import { UsageChip } from './usage/Usage.tsx';
 import { KnowledgeInbox } from './knowledge/KnowledgeInbox.tsx';
 import { ApprovalCard, QuestionCard } from './session/items.tsx';
 import { PipelineGateCard } from './pipelines/PipelineGateCard.tsx';
 import { StateRow } from './sidebar/StateList.tsx';
 
+const FOLDS_KEY = 'bizzi.now.folded';
+
 /**
  * Now (spec §11.1): everything on every machine in order of what it asks of you. First what needs you, answered
  * right here (approvals, questions, plan gates, restart offers, machine problems, waiting sessions, knowledge
- * suggestions); then what's working; then what finished or failed recently. The phone starts here.
+ * suggestions); then what's working; then what finished or failed recently; last, folded, what you set aside.
+ * The phone starts here.
  */
 export function NowView(): ReactNode {
   const entries = useBizzi(selectInbox, inboxEqual);
@@ -109,12 +118,15 @@ export function NowView(): ReactNode {
           const s = sessions[sessionId];
           return (
             <div key={`${sessionId}:${item.id}`}>
-              <a href={routeHref({ name: 'session', sessionId, tab: 'chat' })} className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted hover:text-fg">
-                <span className="min-w-0 basis-full truncate font-medium text-fg sm:basis-auto">{s?.title ?? sessionId}</span>
-                {s ? <Where session={s} /> : null}
-                {s ? <span className="shrink-0">· {AGENT_LABEL[s.agent]}</span> : null}
-                <span className="ml-auto shrink-0">{formatRelative(item.ts)}</span>
-              </a>
+              <div className="group relative mb-1.5 flex items-center">
+                <a href={routeHref({ name: 'session', sessionId, tab: 'chat' })} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted hover:text-fg">
+                  <span className="min-w-0 basis-full truncate font-medium text-fg sm:basis-auto">{s?.title ?? sessionId}</span>
+                  {s ? <Where session={s} /> : null}
+                  {s ? <span className="shrink-0">· {AGENT_LABEL[s.agent]}</span> : null}
+                  <span className="ml-auto shrink-0">{formatRelative(item.ts)}</span>
+                </a>
+                {s ? <WaitingActions session={s} className="top-1/2 -translate-y-1/2 bg-bg" /> : null}
+              </div>
               {item.kind === 'approval' ? <ApprovalCard sessionId={sessionId} item={item} compact /> : <QuestionCard sessionId={sessionId} item={item} />}
             </div>
           );
@@ -122,13 +134,11 @@ export function NowView(): ReactNode {
       </div>
       {waiting.filter((w) => !covered.has(w.id)).length > 0 ? (
         <>
-          <div className="mt-4 grid gap-2">
+          <div className="mt-4 grid grid-cols-1 gap-2">
             {waiting
               .filter((w) => !covered.has(w.id))
               .map((s) => (
-                <a key={s.id} href={routeHref({ name: 'session', sessionId: s.id, tab: 'chat' })}>
-                  <WaitingRow session={s} />
-                </a>
+                <WaitingRow key={s.id} session={s} />
               ))}
           </div>
         </>
@@ -136,6 +146,7 @@ export function NowView(): ReactNode {
       <KnowledgeInbox />
       <FeedSection title="Working" lines={feed.working} wide={wide} multiMachine={manyMachines} />
       <FeedSection title="Recent" lines={feed.recent} wide={wide} multiMachine={manyMachines} />
+      <AsideSection lines={feed.aside} wide={wide} multiMachine={manyMachines} />
     </Page>
   );
 }
@@ -148,11 +159,41 @@ function FeedSection(props: { title: string; lines: readonly StateSessionLine[];
       <SectionTitle>
         {props.title} <span className="font-normal tabular-nums">{props.lines.length}</span>
       </SectionTitle>
-      <Card className="flex flex-col p-1">
-        {props.lines.map((l) => (
-          <StateRow key={l.line.sessionId} item={l} multiMachine={props.multiMachine} active={false} phone={!props.wide} />
-        ))}
-      </Card>
+      <FeedRows {...props} />
+    </>
+  );
+}
+
+function FeedRows(props: { lines: readonly StateSessionLine[]; wide: boolean; multiMachine: boolean }): ReactNode {
+  return (
+    <Card className="flex flex-col p-1">
+      {props.lines.map((l) => (
+        <StateRow key={l.line.sessionId} item={l} multiMachine={props.multiMachine} active={false} phone={!props.wide} />
+      ))}
+    </Card>
+  );
+}
+
+/** What you put off (spec §11.4): folded until you open it, remembered on this device. */
+function AsideSection(props: { lines: readonly StateSessionLine[]; wide: boolean; multiMachine: boolean }): ReactNode {
+  const [folds, setFolds] = useState(() => readSectionFolds(loadJson(FOLDS_KEY)));
+  if (props.lines.length === 0) return null;
+  const folded = sectionFolded('aside', props.lines.length, folds, false);
+  const toggle = (): void => {
+    const next = { ...folds, aside: !folded };
+    setFolds(next);
+    saveJson(FOLDS_KEY, next);
+  };
+  return (
+    <>
+      <SectionTitle>
+        <button type="button" onClick={toggle} aria-expanded={!folded} className="flex items-center gap-1.5 tracking-wide uppercase hover:text-fg pointer-coarse:min-h-11">
+          <Icon name={folded ? 'chevronRight' : 'chevronDown'} size={12} />
+          <StateSymbol state="aside" size={12} />
+          Set aside <span className="font-normal tabular-nums">{props.lines.length}</span>
+        </button>
+      </SectionTitle>
+      {folded ? null : <FeedRows {...props} />}
     </>
   );
 }
@@ -187,21 +228,44 @@ function RestartPromptCard(props: { prompt: RestartPrompt; machineName?: string 
   );
 }
 
+/** Set aside and Clear for a waiting session, over the right end of its `group relative` row (a ⋯ on touch). */
+function WaitingActions(props: { session: SessionInfo; className: string }): ReactNode {
+  const s = props.session;
+  const online = useMachineOnline(s.machineId);
+  const clearable = useBizzi((st) => canClearNeeds(st, s));
+  const common = { sessionId: s.id, title: s.title || 'Untitled session', state: 'waiting', online } as const;
+  return (
+    <>
+      <NeedActions {...common} clearable={clearable} className={props.className} />
+      <NeedMenuButton {...common} />
+    </>
+  );
+}
+
 function WaitingRow(props: { session: SessionInfo }): ReactNode {
   const s = props.session;
-  const prompt = useBizzi((st) => selectSessionPrompt(st, s.id));
-  const reason = useBizzi((st) => waitingText(st, s.id));
+  const store = useStore();
+  const online = useMachineOnline(s.machineId);
+  // Re-read when the session or its timeline changes; both are replaced, never mutated.
+  const timeline = useBizzi((st) => st.timelines[s.id]);
+  const needs = useMemo(() => selectSessionNeeds(store.getState(), s), [store, s, timeline]);
+  const title = s.title || 'Untitled session';
   return (
-    <Card className="flex items-center gap-2 p-3 hover:bg-panel-2">
-      <span className="min-w-0 flex-1">
-        <span className="block truncate">{s.title ?? s.id}</span>
-        <span className="flex min-w-0 items-center gap-1 text-xs text-muted">
-          <Where session={s} />
-          <span className="truncate">· {AGENT_LABEL[s.agent]}: {reason}</span>
-        </span>
-      </span>
-      {s.status === 'idle' && s.asks ? <Badge tone="warn">asks you</Badge> : <StatusBadge status={s.status} prompt={prompt} />}
-    </Card>
+    <div className="group relative min-w-0" onContextMenu={contextMenuHandler(() => sessionMenu(store, s, online), title)}>
+      <Card className="flex items-center hover:bg-panel-2">
+        <a href={routeHref({ name: 'session', sessionId: s.id, tab: 'chat' })} className="min-w-0 flex-1 p-3">
+          <span className="block truncate">{title}</span>
+          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden text-xs">
+            <NeedLine needs={needs} />
+          </span>
+          <span className="mt-1 flex min-w-0 items-center gap-1 text-xs text-muted">
+            <Where session={s} />
+            <span className="shrink-0">· {AGENT_LABEL[s.agent]}</span>
+          </span>
+        </a>
+        <WaitingActions session={s} className="top-2 right-2 bg-panel-2" />
+      </Card>
+    </div>
   );
 }
 

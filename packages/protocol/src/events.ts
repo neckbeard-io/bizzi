@@ -17,6 +17,8 @@ import type {
   WidgetValue,
   SessionStatus,
   Usage,
+  ReplyCard,
+  SessionNeed,
   UserPrefs,
   WorkspaceInfo,
 } from './model.ts';
@@ -96,9 +98,10 @@ export interface SessionEventMap {
   'turn.steer.delivered': { steerId: string };
   /**
    * Emitted by the adapter when the turn finishes, with the same turnId. `asks` is set by the core, never by
-   * adapters: the question the turn's final reply ends on (a heuristic), so the session waits on the user.
+   * adapters: what the turn's final reply asks, so the session waits on the user. So are `needs` and `answer`
+   * (`SessionInfo.needs`, `.answer`), which come from the reply's cards.
    */
-  'turn.completed': { turnId: string; stopReason: StopReason; usage?: Usage; error?: string; asks?: string };
+  'turn.completed': { turnId: string; stopReason: StopReason; usage?: Usage; error?: string; asks?: string; needs?: SessionNeed[]; answer?: string };
   /** `parentToolId` set when the text comes from a subagent started by that tool call. */
   'message.delta': { messageId: string; role: 'assistant'; text: string; parentToolId?: string };
   'message.completed': {
@@ -106,6 +109,8 @@ export interface SessionEventMap {
     role: 'assistant' | 'user' | 'system';
     text: string;
     parentToolId?: string;
+    /** Set by the core, never by adapters: the cards the agent marked in this reply, already taken out of `text`. */
+    cards?: ReplyCard[];
   };
   'reasoning.delta': { messageId: string; text: string; parentToolId?: string };
   'reasoning.completed': { messageId: string; text: string; summary?: boolean; parentToolId?: string };

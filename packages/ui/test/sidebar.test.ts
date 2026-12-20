@@ -163,6 +163,8 @@ test('by state: the grouping pref reads back safely; a long Idle starts folded, 
   assert.equal(sectionFolded('idle', IDLE_FOLD_AT, {}, false), false);
   assert.equal(sectionFolded('idle', IDLE_FOLD_AT + 1, {}, false), true);
   assert.equal(sectionFolded('working', 40, {}, false), false);
+  assert.equal(sectionFolded('aside', 1, {}, false), true, 'set aside starts folded');
+  assert.equal(sectionFolded('aside', 1, { aside: false }, false), false);
   assert.equal(sectionFolded('idle', 40, { idle: false }, false), false, 'opened by hand');
   assert.equal(sectionFolded('waiting', 1, { waiting: true }, false), true, 'folded by hand');
   assert.equal(sectionFolded('waiting', 1, { waiting: true }, true), false, 'holds the open session');

@@ -164,7 +164,7 @@ export class Pusher {
       this.#turnStarts.delete(key);
       if (fresh && typeof ev.data.asks === 'string' && ev.data.asks) {
         // The reply ends by asking the user something: it waits on them however short the turn was.
-        note = { rank: 2, title: `Question: ${label().session}`, body: ev.data.asks, tags: 'question' };
+        note = { rank: 2, title: `${ev.data.needs?.[0]?.kind === 'decision' ? 'Decision' : 'Question'}: ${label().session}`, body: ev.data.asks, tags: 'question' };
       } else if (fresh && started !== undefined && ts - started >= (this.#o.minTurnMs ?? 20_000)) {
         const secs = Math.round((ts - started) / 1000);
         const how = ev.data.stopReason === 'end_turn' ? 'finished' : ev.data.stopReason === 'error' ? 'failed' : `ended (${ev.data.stopReason})`;

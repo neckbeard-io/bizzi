@@ -10,6 +10,8 @@ import type { DensityPref } from '../../app/theme.ts';
 import { Icon } from '../../components/icons.tsx';
 import { SectionTitle } from '../../components/layout.tsx';
 import { Badge, Button, Card, CopyButton, ErrorText, Field, Input, Modal, Segmented, cx } from '../../components/ui.tsx';
+import type { CardPlacement, CardStyle } from '@bizzi/protocol';
+import { CardPreview } from '../session/ReplyCards.tsx';
 import { CODE_FONT_SUGGESTIONS, DEFAULT_CODE_FONT, DEFAULT_UI_FONT, JETBRAINS_MONO, SYSTEM_FONT, UI_FONT_SUGGESTIONS, cleanFontName, codeFontStack, uiFontStack } from '../../lib/fonts.ts';
 import { BUILTIN_CATALOG, DEVICE_THEME_ID, deviceTheme } from '../../lib/theme/builtins/index.ts';
 import type { ThemeGroup } from '../../lib/theme/builtins/index.ts';
@@ -28,6 +30,12 @@ const GROUP_LABEL: Record<ThemeGroup, string> = {
 };
 
 type Entry = { id: string; theme: Theme | null; name: string; group: ThemeGroup; failures?: string[] };
+
+const CARD_STYLE_HINT: Record<CardStyle, string> = {
+  quiet: 'Colored labels on a plain card',
+  ranked: 'Decisions stand out most, then questions, then answers',
+  loud: 'Full color and large text for all three',
+};
 
 /**
  * Appearance settings (docs/theming.md §5, §7a): the theme, density and fonts are one choice for every device
@@ -98,6 +106,37 @@ export function AppearanceSettings(): ReactNode {
         </div>
         <FontRow kind="ui" value={s.uiFont} />
         <FontRow kind="code" value={s.codeFont} />
+        <div className="grid gap-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="flex-1 text-sm">
+              Reply cards <span className="text-xs text-muted">· every device</span>
+              <span className="block text-xs text-muted">{CARD_STYLE_HINT[s.cardStyle]}</span>
+            </span>
+            <Segmented<CardStyle>
+              value={s.cardStyle}
+              onChange={(cardStyle) => themeStore.setCards({ cardStyle })}
+              items={[
+                { value: 'quiet', label: 'Quiet' },
+                { value: 'ranked', label: 'Ranked' },
+                { value: 'loud', label: 'Loud' },
+              ]}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-3 pl-4">
+            <span className="flex-1 text-sm">Where cards go</span>
+            <Segmented<CardPlacement>
+              value={s.cardPlacement}
+              onChange={(cardPlacement) => themeStore.setCards({ cardPlacement })}
+              items={[
+                { value: 'end', label: 'Together at the end' },
+                { value: 'inline', label: 'Where they come up' },
+              ]}
+            />
+          </div>
+          <div className="pl-4" aria-hidden="true">
+            <CardPreview />
+          </div>
+        </div>
         <div className="flex flex-wrap items-center gap-3">
           <span className="flex-1 text-sm">
             Long lines in code blocks <span className="text-xs text-muted">· this device</span>

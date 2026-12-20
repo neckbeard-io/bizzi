@@ -4,8 +4,8 @@
 // never change a session. Also the node side of bizzi-memory's `history_search` (full-text search over
 // the Store's history index) and `handoff_brief` (`history.search`, `history.brief`).
 
-import { BizziError, asksSummary, replyQuestions, sessionChannel } from '@bizzi/protocol';
-import type { AgentKind, HistoryHit, HistorySearchResult, InputBlock, MachineInfo, SessionBrief, SessionInfo, SessionStatus, WorkspaceInfo } from '@bizzi/protocol';
+import { BizziError, asksSummary, cardNeeds, fallbackCards, sessionChannel } from '@bizzi/protocol';
+import type { AgentKind, HistoryHit, HistorySearchResult, InputBlock, MachineInfo, ReplyCard, SessionBrief, SessionInfo, SessionStatus, WorkspaceInfo } from '@bizzi/protocol';
 import type { HubPort } from './hub-port.ts';
 import type { Orchestrator, ReadOptions, ReadResult } from './orchestration.ts';
 import type { Sessions } from './sessions.ts';
@@ -114,7 +114,7 @@ export interface HistoryDeps {
 /** The last user prompt and assistant reply of a session, from the newest events back. */
 export interface Exchange {
   lastPrompt?: OverviewText & { seq: number };
-  lastReply?: OverviewText & { seq: number };
+  lastReply?: OverviewText & { seq: number; cards?: ReplyCard[] };
   /** seq of the last turn.completed. */
   lastTurnEnd?: number;
 }
@@ -135,8 +135,8 @@ export class History {
       if (ev.type === 'turn.completed') {
         out.lastTurnEnd ??= ev.seq;
       } else if (ev.type === 'message.completed') {
-        if (!out.lastReply && ev.data.role === 'assistant' && !ev.data.parentToolId && ev.data.text.trim()) {
-          out.lastReply = { text: ev.data.text.trim(), at: ev.ts, seq: ev.seq };
+        if (!out.lastReply && ev.data.role === 'assistant' && !ev.data.parentToolId && (ev.data.text.trim() || ev.data.cards)) {
+          out.lastReply = { text: ev.data.text.trim(), at: ev.ts, seq: ev.seq, ...(ev.data.cards ? { cards: ev.data.cards } : {}) };
         }
       } else if (!out.lastPrompt && (ev.type === 'turn.started' || ev.type === 'turn.steered')) {
         if (ev.type === 'turn.started' && (ev.data.auto || ev.data.agent)) continue;
@@ -158,7 +158,8 @@ export class History {
     const quiet = info.status === 'idle' && !this.#d.sessions.isBusy(info.id);
     // The reply came after the last prompt: nothing was asked since.
     if (quiet && ex.lastReply && (ex.lastPrompt === undefined || ex.lastReply.seq > ex.lastPrompt.seq)) {
-      const q = asksSummary(replyQuestions(ex.lastReply.text));
+      const cards = ex.lastReply.cards ?? fallbackCards(ex.lastReply.text);
+      const q = asksSummary(cardNeeds(cards).map((n) => n.title));
       if (q) w.asks = { heuristic: true, question: q };
     }
     return Object.keys(w).length ? w : undefined;

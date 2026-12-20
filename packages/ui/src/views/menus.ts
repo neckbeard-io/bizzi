@@ -1,4 +1,5 @@
 // What the right-click menus (and the "⋯" header menus) offer for a machine, a workspace and a session.
+import { canClearNeeds, sessionMarkState } from '@bizzi/client';
 import type { BizziStore } from '@bizzi/client';
 import type { MachineInfo, SessionInfo, WorkspaceInfo } from '@bizzi/protocol';
 import { openAddWorkspace } from '../app/addWorkspace.ts';
@@ -6,11 +7,11 @@ import { copyText, openDialog, showToast } from '../app/contextMenu.ts';
 import type { MenuItem } from '../app/contextMenu.ts';
 import { navigate } from '../app/hooks.ts';
 import { newPaneItems } from '../app/panes.ts';
-import { deleteSessionFlow, endSessionFlow, reopenSessionFlow } from '../app/sessionActions.ts';
+import { clearNeedsFlow, deleteSessionFlow, endSessionFlow, reopenSessionFlow, setAsideFlow } from '../app/sessionActions.ts';
 import { requestNewSession } from '../app/workspaceIntents.ts';
 import { removeWorkspaceFlow } from './workspaces/WorkspaceDialogs.tsx';
 
-const OFFLINE = 'The machine is offline';
+export const OFFLINE = 'The machine is offline';
 
 export function machineMenu(store: BizziStore, m: MachineInfo, opts: { collapsed?: boolean; onToggle?: () => void } = {}): MenuItem[] {
   const online = m.online !== false;
@@ -125,8 +126,15 @@ export function sessionMenu(store: BizziStore, s: SessionInfo, online: boolean):
     });
   }
   if (unread) items.push({ label: 'Mark as read', icon: 'check', onSelect: () => store.markSeen(s.id, s.lastSeq) });
-  if (s.asks && s.status === 'idle') {
-    items.push({ label: 'Dismiss question', icon: 'check', disabled: !online, hint: online ? s.asks : OFFLINE, onSelect: () => store.dismissAsks(s.id) });
+  // What it needs from you (spec §11.4): put it off, bring it back, or be done with it.
+  const mark = sessionMarkState(st, s);
+  if (mark === 'waiting') {
+    items.push({ label: 'Set aside', icon: 'aside', disabled: !online, hint: online ? 'Not now: it stops counting as waiting until it needs something new' : OFFLINE, onSelect: () => setAsideFlow(store, s.id, true) });
+  } else if (mark === 'aside') {
+    items.push({ label: 'Bring back', icon: 'undo', disabled: !online, hint: online ? 'It waits on you again' : OFFLINE, onSelect: () => setAsideFlow(store, s.id, false) });
+  }
+  if ((mark === 'waiting' || mark === 'aside') && canClearNeeds(st, s)) {
+    items.push({ label: 'Clear', icon: 'check', disabled: !online, hint: online ? "You won't act on what its last reply needs" : OFFLINE, onSelect: () => clearNeedsFlow(store, s.id) });
   }
   items.push('separator', { label: 'Copy session ID', icon: 'copy', onSelect: () => copyText(s.id, 'session ID') });
   const resume = resumeCommand(s);

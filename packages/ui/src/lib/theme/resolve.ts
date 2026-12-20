@@ -269,6 +269,9 @@ export function themeCssVars(r: ResolvedTheme): Record<string, string> {
   for (const [name, v] of Object.entries(r.agents)) out[`--agent-${name}`] = v;
   // Text on a solid waiting fill (the "Needs you" badge, the ! in the waiting symbol).
   out['--state-waiting-foreground'] = textOn(r.colors.stateWaiting, '#000000', '#ffffff');
+  // Likewise on solid question and answer labels (spec §11.4).
+  out['--state-working-foreground'] = textOn(r.colors.stateWorking, '#000000', '#ffffff');
+  out['--state-done-foreground'] = textOn(r.colors.stateDone, '#000000', '#ffffff');
   const l = r.layout;
   if (l.fontHeading) out['--font-heading'] = l.fontHeading;
   if (l.composerRadius) out['--composer-radius'] = l.composerRadius;

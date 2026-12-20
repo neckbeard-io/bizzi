@@ -14,6 +14,8 @@ import {
   type MachineGroup,
   type SessionMode,
   type ThemeFile,
+  type CardPlacement,
+  type CardStyle,
   type UserPrefs,
 } from '@bizzi/protocol';
 import type { NodeExtension } from './node.ts';
@@ -39,6 +41,8 @@ CREATE TABLE IF NOT EXISTS user_prefs (
 );
 `;
 
+const CARD_STYLES: readonly CardStyle[] = ['quiet', 'ranked', 'loud'];
+const CARD_PLACEMENTS: readonly CardPlacement[] = ['end', 'inline'];
 const DENSITIES: readonly DensityPref[] = ['theme', 'compact', 'comfortable', 'spacious'];
 
 /**
@@ -58,6 +62,14 @@ export function parseUserPrefsPatch(params: unknown): Partial<UserPrefs> {
   if (r.density !== undefined) {
     if (!DENSITIES.includes(r.density as DensityPref)) throw new BizziError('bad_request', `prefs.density must be one of ${DENSITIES.join(', ')}`);
     out.density = r.density as DensityPref;
+  }
+  if (r.cardStyle !== undefined) {
+    if (!CARD_STYLES.includes(r.cardStyle as CardStyle)) throw new BizziError('bad_request', `prefs.cardStyle must be one of ${CARD_STYLES.join(', ')}`);
+    out.cardStyle = r.cardStyle as CardStyle;
+  }
+  if (r.cardPlacement !== undefined) {
+    if (!CARD_PLACEMENTS.includes(r.cardPlacement as CardPlacement)) throw new BizziError('bad_request', `prefs.cardPlacement must be one of ${CARD_PLACEMENTS.join(', ')}`);
+    out.cardPlacement = r.cardPlacement as CardPlacement;
   }
   for (const key of ['uiFont', 'codeFont'] as const) {
     const v = r[key];
@@ -170,6 +182,8 @@ export function mergeUserPrefs(current: UserPrefs, patch: Partial<UserPrefs>): U
   const next: UserPrefs = { ...current };
   if (patch.themeId !== undefined) next.themeId = patch.themeId;
   if (patch.density !== undefined) next.density = patch.density;
+  if (patch.cardStyle !== undefined) next.cardStyle = patch.cardStyle;
+  if (patch.cardPlacement !== undefined) next.cardPlacement = patch.cardPlacement;
   if (patch.uiFont !== undefined) next.uiFont = patch.uiFont;
   if (patch.codeFont !== undefined) next.codeFont = patch.codeFont;
   if (patch.agentProfiles !== undefined) next.agentProfiles = patch.agentProfiles.map((p) => ({ ...p }));
