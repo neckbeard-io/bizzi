@@ -159,7 +159,7 @@ function RouteComposer(props: { sessionId?: string; onMakeRule: (workspaceId: st
   const busy = continuing && (activeTurn !== null || isBusy(session?.status));
   const canSteer = busy && (caps?.steer ?? false);
   const images = continuing ? (caps?.images ?? true) : true;
-  const draft = useDraftAttachments({ text, onChange: (v, pos) => onEdit(v, pos), textarea: ref, images });
+  const draft = useDraftAttachments({ id: sessionId ?? 'ask', text, onChange: (v, pos) => onEdit(v, pos), textarea: ref, images });
   // Continuing a session, `/` at the start also offers its slash commands (before the agents).
   const commandItems: Completion[] = useMemo(() => {
     if (!continuing || menuClosed || token?.sigil !== '/' || token.start !== 0) return [];
@@ -205,6 +205,7 @@ function RouteComposer(props: { sessionId?: string; onMakeRule: (workspaceId: st
 
   const start = useAction(async (t: RouteCandidate, sug: RouteSuggestion, typed: string) => {
     if (draft.pending > 0) throw new Error('Wait for the images to finish reading.');
+    if (draft.blocked) return;
     const input = draft.build(sug.text);
     if (input.length === 0) throw new Error('Say what you want done, not only where.');
     if (store.getState().agents[t.machineId] === undefined) await store.loadAgents(t.machineId).catch(() => {});
@@ -237,6 +238,7 @@ function RouteComposer(props: { sessionId?: string; onMakeRule: (workspaceId: st
       draft.clear();
       return;
     }
+    if (draft.blocked) return;
     const input = draft.build(text);
     if (input.length === 0) return;
     if (busy) await store.steer(sessionId, input);
@@ -318,6 +320,7 @@ function RouteComposer(props: { sessionId?: string; onMakeRule: (workspaceId: st
         return;
       }
     }
+    if (draft.onKeyDown(e)) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && keyboard) {
       e.preventDefault();
       submit();
@@ -339,7 +342,7 @@ function RouteComposer(props: { sessionId?: string; onMakeRule: (workspaceId: st
   return (
     <div className="pb-safe shrink-0 border-t border-border bg-panel">
       <div className="mx-auto max-w-3xl px-3 pt-2 pb-3 md:px-5">
-        <ErrorText error={error ?? draft.error} className="mb-2" />
+        <ErrorText error={error ?? draft.error ?? draft.blocked} className="mb-2" />
         {override ? <OverrideHint decision={override} onMakeRule={() => props.onMakeRule(override.chosen.workspaceId)} onClose={() => setOverride(null)} /> : null}
         <div className="relative">
           {menu.length > 0 ? <CompletionMenu title={menuTitle} items={menu} index={Math.min(menuIndex, menu.length - 1)} onPick={pick} onHover={setMenuIndex} /> : null}
@@ -362,7 +365,7 @@ function RouteComposer(props: { sessionId?: string; onMakeRule: (workspaceId: st
                 aria-autocomplete="list"
                 aria-expanded={menu.length > 0}
               />
-              <Button variant="primary" icon="send" busy={sending} disabled={!draft.hasContent(text) || draft.pending > 0 || (continuing && busy && !canSteer)} onClick={submit} title={continuing ? (busy ? 'Steer' : 'Send') : 'Route and send'}>
+              <Button variant="primary" icon="send" busy={sending} disabled={!draft.hasContent(text) || draft.pending > 0 || draft.blocked !== null || (continuing && busy && !canSteer)} onClick={submit} title={draft.blocked ?? (continuing ? (busy ? 'Steer' : 'Send') : 'Route and send')}>
                 <span className="hidden sm:inline">{continuing && busy ? 'Steer' : 'Send'}</span>
               </Button>
             </div>
