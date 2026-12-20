@@ -164,10 +164,10 @@ export function readSectionFolds(raw: unknown): Record<string, boolean> {
 }
 
 /**
- * Whether a "By state" section is folded: what you chose last, else only a long Idle starts folded. A section
+ * Whether a "By state" section is folded: what you chose last, else Set aside and a long Idle start folded. A section
  * holding the open session stays open, so its row is visible.
  */
 export function sectionFolded(key: string, count: number, folds: Readonly<Record<string, boolean>>, holdsActive: boolean): boolean {
   if (holdsActive) return false;
-  return folds[key] ?? (key === 'idle' && count > IDLE_FOLD_AT);
+  return folds[key] ?? (key === 'aside' || (key === 'idle' && count > IDLE_FOLD_AT));
 }

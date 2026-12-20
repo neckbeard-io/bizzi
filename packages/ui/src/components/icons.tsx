@@ -59,6 +59,9 @@ const PATHS = {
   condense: 'M4 12h16M8 4l4 4 4-4M8 20l4-4 4 4',
   // One path splitting in two: a choice to make.
   decision: 'M12 21v-8M12 13 5 6M12 13l7-7M5 11V6h5M14 6h5v5',
+  // The set-aside state's dashed triangle (StateSymbol), and back again.
+  aside: 'M10.2 7.2 12 4l1.8 3.2M16.2 11.4l1.8 3.2M19.4 17 21 20h-3.6M13.8 20h-3.6M6.6 20H3l1.6-3M6 14.6l1.8-3.2',
+  undo: 'M9 7l-5 5 5 5M4 12h11a5 5 0 0 1 0 10h-2',
   more: 'M4 12a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0M10.5 12a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0M17 12a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0',
 } as const;
 

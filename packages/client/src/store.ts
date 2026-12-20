@@ -516,7 +516,7 @@ export class BizziStore {
   private maybeWatch(s: SessionInfo): void {
     // Waiting sessions (inbox details) and finished-but-unseen ones (the sidebar shows their final message).
     const unseen = s.status === 'idle' && s.seenThrough !== undefined && (s.doneSeq ?? s.lastSeq) > s.seenThrough;
-    const asks = s.status === 'idle' && s.asks !== undefined;
+    const asks = s.status === 'idle' && (s.asks !== undefined || !!s.needs?.length) && !s.setAside;
     if (this.watchAttention && (ATTENTION.has(s.status) || unseen || asks) && !this.opened.has(s.id)) {
       this.openSession(s.id).catch((e) => this.logger.log('warn', 'watch session failed', { sessionId: s.id, error: String(e) }));
     }
@@ -1790,10 +1790,11 @@ export interface InboxEntry {
   item: ApprovalItem | QuestionItem;
 }
 
-/** Pending approvals and questions across every watched session, oldest first. */
+/** Pending approvals and questions across every watched session, oldest first; not those of sessions set aside (spec §11.4). */
 export function selectInbox(s: BizziState): InboxEntry[] {
   const out: InboxEntry[] = [];
   for (const [sessionId, tl] of Object.entries(s.timelines)) {
+    if (s.sessions[sessionId]?.setAside) continue;
     for (const id of tl.pendingApprovals) {
       const item = tl.items[`ap:${id}`];
       if (item && item.kind === 'approval') out.push({ sessionId, item });

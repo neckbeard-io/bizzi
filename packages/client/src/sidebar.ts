@@ -1,21 +1,22 @@
 // Pure selectors for the sidebar (spec §11.1), session lists with helpers nested under their parent
 // (spec §12.1) and the helper tree (usage.md §2). Everything here derives from BizziState only.
 import { contextFraction } from '@bizzi/protocol';
-import type { AgentKind, AgentListing, SessionContext, SessionInfo, SessionMode, WorkspaceInfo } from '@bizzi/protocol';
+import type { AgentKind, AgentListing, SessionContext, SessionInfo, SessionMode, SessionNeed, WorkspaceInfo } from '@bizzi/protocol';
 import type { BizziState } from './store.ts';
 import { selectSessionPrompt, selectSessionStatus } from './store.ts';
 import type { SessionPrompt } from './timeline.ts';
 
 /**
  * Sidebar state of one live session: ⚠ waiting · ✗ failed · ◐ working · ∿ background (between turns, with
- * background work still running) · ✓ done, not yet seen · ● idle.
+ * background work still running) · ✓ done, not yet seen · △ set aside (waits on you, but you put it off,
+ * spec §11.4) · ● idle.
  */
-export type MarkState = 'waiting' | 'failed' | 'working' | 'background' | 'done' | 'idle';
+export type MarkState = 'waiting' | 'failed' | 'working' | 'background' | 'done' | 'aside' | 'idle';
 
 /** Display order of marks and urgency (lower first). */
-export const MARK_ORDER: Readonly<Record<MarkState, number>> = { waiting: 0, failed: 1, working: 2, background: 3, done: 4, idle: 5 };
+export const MARK_ORDER: Readonly<Record<MarkState, number>> = { waiting: 0, failed: 1, working: 2, background: 3, done: 4, aside: 5, idle: 6 };
 
-export const MARK_STATES: readonly MarkState[] = ['waiting', 'failed', 'working', 'background', 'done', 'idle'];
+export const MARK_STATES: readonly MarkState[] = ['waiting', 'failed', 'working', 'background', 'done', 'aside', 'idle'];
 
 // ---------------------------------------------------------------- indexes (memoized per sessions identity)
 
@@ -143,17 +144,82 @@ function liveHelperTree(s: BizziState, rootId: string): { session: SessionInfo; 
 export function sessionMarkState(s: BizziState, session: SessionInfo): MarkState | null {
   const st = selectSessionStatus(s, session.id) ?? session.status;
   if (st === 'ended') return null;
-  const tl = s.timelines[session.id];
-  if (st === 'waiting_approval' || st === 'waiting_input') return 'waiting';
-  if (tl && (tl.pendingApprovals.length > 0 || tl.pendingQuestions.length > 0 || (tl.prompt !== null && st !== 'idle'))) return 'waiting';
+  // Waiting until the user answers, sets it aside or clears it, whether or not they have looked at it.
+  if (agentWaits(s, session, st) || (st === 'idle' && replyNeeds(session).length > 0)) return session.setAside ? 'aside' : 'waiting';
   if (st === 'failed') return 'failed';
   if (st === 'running' || st === 'starting') return 'working';
-  // The last reply ended by asking the user something: waiting on them until they answer or dismiss it,
-  // whether or not they have looked at it.
-  if (st === 'idle' && session.asks) return 'waiting';
   // The turn is over but the agent left work running (a shell command, a subagent): still active.
   if (session.background?.length) return 'background';
   return isDoneUnseen(s, session) ? 'done' : 'idle';
+}
+
+/** The agent itself is stopped until the user acts: an approval, a login, a budget stop or its question tool. */
+function agentWaits(s: BizziState, session: SessionInfo, st: SessionInfo['status']): boolean {
+  if (st === 'waiting_approval' || st === 'waiting_input') return true;
+  const tl = s.timelines[session.id];
+  return tl !== undefined && (tl.pendingApprovals.length > 0 || tl.pendingQuestions.length > 0 || (tl.prompt !== null && st !== 'idle'));
+}
+
+/** What the last reply needs from the user. Older nodes send only the summary (`asks`), which counts as one question. */
+function replyNeeds(session: SessionInfo): readonly SessionNeed[] {
+  if (session.needs?.length) return session.needs;
+  return session.asks ? [{ kind: 'question', title: session.asks }] : [];
+}
+
+/** Kinds of feedback a session waits for (spec §11.4), in display order. */
+export type SessionNeedKind = 'approve' | 'login' | 'budget' | 'decision' | 'question';
+
+export interface SessionNeedGroup {
+  kind: SessionNeedKind;
+  count: number;
+  /** The first one, to show after a pill that names the kind: the command to approve, the card's title, the question. */
+  text: string;
+}
+
+/**
+ * What a session needs from the user, one entry per kind in the order approve, login, budget, decision,
+ * question (spec §11.4); empty when it needs nothing. A set-aside session still lists what it was set aside
+ * with. Sessions nobody has open are known only by their status, so their text is generic.
+ */
+export function selectSessionNeeds(s: BizziState, session: SessionInfo): SessionNeedGroup[] {
+  const st = selectSessionStatus(s, session.id) ?? session.status;
+  if (st === 'ended') return [];
+  const tl = s.timelines[session.id];
+  const out: SessionNeedGroup[] = [];
+  const add = (kind: SessionNeedKind, texts: readonly string[]): void => {
+    if (texts.length > 0) out.push({ kind, count: texts.length, text: texts[0]! });
+  };
+  const prompt = st === 'idle' ? null : selectSessionPrompt(s, session.id);
+  const approvals = (tl?.pendingApprovals ?? []).map((id) => {
+    const it = tl?.items[`ap:${id}`];
+    return it?.kind === 'approval' ? (commandOf(it.request.input) ?? it.request.title) : 'waiting for your approval';
+  });
+  // One form of the question tool can ask several things.
+  const questions = (tl?.pendingQuestions ?? []).flatMap((id) => {
+    const it = tl?.items[`q:${id}`];
+    if (it?.kind !== 'question') return ['waiting for your answer'];
+    return it.questions?.length ? it.questions.map((q, i) => (i === 0 ? it.text : q.text)) : [it.text];
+  });
+  const cards = st === 'idle' ? replyNeeds(session) : [];
+  const titles = (kind: SessionNeed['kind']): string[] => cards.filter((c) => c.kind === kind).map((c) => c.title);
+  if (approvals.length === 0 && (prompt === 'approval' || st === 'waiting_approval')) approvals.push(tl?.statusReason ?? 'waiting for your approval');
+  add('approve', approvals);
+  if (prompt === 'login') add('login', [tl?.statusReason ?? 'sign in to continue']);
+  if (prompt === 'budget') add('budget', [tl?.statusReason ?? 'budget reached']);
+  add('decision', titles('decision'));
+  add('question', [...questions, ...titles('question')]);
+  // Waiting for input, and nothing says what kind.
+  if (out.length === 0 && agentWaits(s, session, st)) add('question', [tl?.statusReason ?? 'waiting for input']);
+  return out;
+}
+
+/**
+ * Whether the user can clear what the session waits on (spec §11.4): only when all of it comes from its last
+ * reply. An approval, login, budget stop or question tool has to be answered, since the agent is still waiting.
+ */
+export function canClearNeeds(s: BizziState, session: SessionInfo): boolean {
+  const st = selectSessionStatus(s, session.id) ?? session.status;
+  return st === 'idle' && !agentWaits(s, session, st) && replyNeeds(session).length > 0;
 }
 
 /** The helpers that end with a session, recursively (helpers of helpers too), depth-first in start order. Detached ones carry on. */
@@ -192,8 +258,10 @@ export interface UrgentItem {
   sessionId: string;
   agent: AgentKind;
   state: 'waiting' | 'failed' | 'done';
-  /** One line: the waiting reason, the failure, or the first line of the final message. */
+  /** One line: the waiting reason, the failure, or the reply's answer or first line. */
   text: string;
+  /** What a waiting session needs, by kind. */
+  needs?: SessionNeedGroup[];
 }
 
 export interface WorkspaceRowModel {
@@ -207,7 +275,7 @@ export interface WorkspaceRowModel {
 }
 
 function emptyCounts(): Record<MarkState, number> {
-  return { waiting: 0, failed: 0, working: 0, background: 0, done: 0, idle: 0 };
+  return { waiting: 0, failed: 0, working: 0, background: 0, done: 0, aside: 0, idle: 0 };
 }
 
 /** Rows 1–2 of a workspace in the sidebar. */
@@ -255,7 +323,9 @@ function pickUrgent(s: BizziState, list: { session: SessionInfo; state: MarkStat
   if (!best) return null;
   const { session, state } = best;
   const text = state === 'waiting' ? waitingText(s, session.id) : state === 'failed' ? failedText(s, session) : doneText(s, session);
-  return { sessionId: session.id, agent: session.agent, state, text };
+  const item: UrgentItem = { sessionId: session.id, agent: session.agent, state, text };
+  if (state === 'waiting') item.needs = selectSessionNeeds(s, session);
+  return item;
 }
 
 /** "Wait for CI" · "Wait for CI · +2 more" for a session's background work. */
@@ -288,7 +358,8 @@ export function waitingText(s: BizziState, sessionId: string): string {
     const q = qId ? tl.items[`q:${qId}`] : undefined;
     if (q && q.kind === 'question') return q.text;
   }
-  const asks = s.sessions[sessionId]?.asks;
+  const session = s.sessions[sessionId];
+  const asks = session?.asks ?? session?.needs?.[0]?.title;
   if (asks && prompt === null) return asks;
   if (prompt === 'login') return 'login needed';
   if (prompt === 'budget') return tl?.statusReason ? `budget: ${tl.statusReason}` : 'budget reached';
@@ -311,6 +382,7 @@ function failedText(s: BizziState, session: SessionInfo): string {
 }
 
 function doneText(s: BizziState, session: SessionInfo): string {
+  if (session.answer) return session.answer;
   const tl = s.timelines[session.id];
   if (tl) {
     for (let i = tl.order.length - 1; i >= 0; i--) {
@@ -335,7 +407,11 @@ export function workspaceRowEqual(a: WorkspaceRowModel, b: WorkspaceRowModel): b
   const u = a.urgent;
   const v = b.urgent;
   if (!u || !v) return u === v;
-  return u.sessionId === v.sessionId && u.state === v.state && u.text === v.text;
+  return u.sessionId === v.sessionId && u.state === v.state && u.text === v.text && needsEqual(u.needs, v.needs);
+}
+
+function needsEqual(a: readonly SessionNeedGroup[] = [], b: readonly SessionNeedGroup[] = []): boolean {
+  return a.length === b.length && a.every((x, i) => x.kind === b[i]!.kind && x.count === b[i]!.count && x.text === b[i]!.text);
 }
 
 // ---------------------------------------------------------------- hover breakdown
@@ -346,8 +422,12 @@ export interface SessionBreakdownLine {
   mode: SessionMode;
   title: string;
   state: MarkState;
-  /** Waiting reason / failure, or what runs in the background, when there is one. */
+  /** Waiting reason (also once set aside) / failure, what runs in the background, or a finished session's answer. */
   reason?: string;
+  /** Waiting sessions: what they need, by kind. */
+  needs?: SessionNeedGroup[];
+  /** Waiting or set aside, and all of it can be cleared (`canClearNeeds`). */
+  clearable?: true;
   updatedAt: string;
   /** Context occupancy 0..1 of `usable` (or `window`), when the session reported it. */
   context?: number;
@@ -416,9 +496,14 @@ function breakdownLine(s: BizziState, session: SessionInfo, depth: number): Sess
   const state = sessionMarkState(s, session)!;
   const line: SessionBreakdownLine = { sessionId: session.id, agent: session.agent, mode: session.mode, title: session.title || 'Untitled session', state, updatedAt: session.updatedAt, depth };
   if (session.role === 'hive') line.hive = true;
-  if (state === 'waiting') line.reason = waitingText(s, session.id);
+  if (state === 'waiting') line.needs = selectSessionNeeds(s, session);
+  if (state === 'waiting' || state === 'aside') {
+    line.reason = waitingText(s, session.id);
+    if (canClearNeeds(s, session)) line.clearable = true;
+  }
   else if (state === 'failed') line.reason = failedText(s, session);
   else if (state === 'background') line.reason = backgroundText(session);
+  else if (state === 'done' && session.answer) line.reason = session.answer;
   const usage = sessionContextUsage(s, session);
   if (usage) {
     line.context = contextFraction(usage);
@@ -466,6 +551,7 @@ export function breakdownEqual(a: readonly SessionBreakdownLine[], b: readonly S
     if (x.sessionId !== y.sessionId || x.state !== y.state || x.title !== y.title || x.reason !== y.reason || x.context !== y.context || x.depth !== y.depth) return false;
     if (x.updatedAt !== y.updatedAt || x.agent !== y.agent || x.mode !== y.mode || x.hive !== y.hive) return false;
     if (x.contextUsage?.window !== y.contextUsage?.window || x.contextUsage?.compactAt !== y.contextUsage?.compactAt) return false;
+    if (x.clearable !== y.clearable || !needsEqual(x.needs, y.needs)) return false;
     if (x.parentId !== y.parentId || x.helpers !== y.helpers || x.endedHelpers !== y.endedHelpers) return false;
     if (x.elsewhere?.workspaceId !== y.elsewhere?.workspaceId || x.elsewhere?.label !== y.elsewhere?.label) return false;
   }
@@ -475,13 +561,14 @@ export function breakdownEqual(a: readonly SessionBreakdownLine[], b: readonly S
 // ---------------------------------------------------------------- grouped by state
 
 /** Sections of the sidebar's "By state" view, in urgency order. */
-export type StateSectionKey = 'waiting' | 'failed' | 'working' | 'done' | 'idle';
+export type StateSectionKey = 'waiting' | 'failed' | 'working' | 'done' | 'aside' | 'idle';
 
 export const STATE_SECTIONS: readonly { key: StateSectionKey; label: string; states: readonly MarkState[] }[] = [
   { key: 'waiting', label: 'Needs you', states: ['waiting'] },
   { key: 'failed', label: 'Failed', states: ['failed'] },
   { key: 'working', label: 'Working', states: ['working', 'background'] },
   { key: 'done', label: 'Done', states: ['done'] },
+  { key: 'aside', label: 'Set aside', states: ['aside'] },
   { key: 'idle', label: 'Idle', states: ['idle'] },
 ];
 
@@ -503,7 +590,7 @@ export interface StateSection {
 
 /**
  * Every live session on every machine, grouped by its own state: Needs you, Failed, Working (working and
- * background), Done (finished, not yet seen), Idle. Empty sections are left out. Helpers are rows of their own
+ * background), Done (finished, not yet seen), Set aside, Idle. Empty sections are left out. Helpers are rows of their own
  * under their own state, so a helper waiting on you is in Needs you even when its parent is idle; their line
  * keeps `parentId` and gets `parentTitle`. Waiting sessions are longest-waiting first; everything else most
  * recent first (working before background in Working).
@@ -545,23 +632,27 @@ export interface NowFeed {
   working: StateSessionLine[];
   /** Failed and finished-but-unseen sessions whatever their age, and seen ones from the last 24 hours; most recent first. */
   recent: StateSessionLine[];
+  /** What needs you but you put off; most recent first. */
+  aside: StateSessionLine[];
 }
 
 /**
  * The Now page's lists below "Needs you" (which the inbox cards cover), from `selectSessionsByState`:
- * what's running, and what finished recently or that you haven't looked at yet.
+ * what's running, what finished recently or that you haven't looked at yet, and what you set aside.
  */
 export function nowFeed(sections: readonly StateSection[], nowMs: number): NowFeed {
   const working: StateSessionLine[] = [];
   const recent: StateSessionLine[] = [];
+  const aside: StateSessionLine[] = [];
   const since = nowMs - NOW_RECENT_MS;
   for (const sec of sections) {
     if (sec.key === 'working') working.push(...sec.lines);
     else if (sec.key === 'failed' || sec.key === 'done') recent.push(...sec.lines);
+    else if (sec.key === 'aside') aside.push(...sec.lines);
     else if (sec.key === 'idle') recent.push(...sec.lines.filter((l) => Date.parse(l.line.updatedAt) >= since));
   }
   recent.sort((a, b) => cmp(b.line.updatedAt, a.line.updatedAt) || cmp(a.line.sessionId, b.line.sessionId));
-  return { working, recent };
+  return { working, recent, aside };
 }
 
 /** Equality for `selectSessionsByState` results, so the view re-renders only when what it shows changes. */

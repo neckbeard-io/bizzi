@@ -17,14 +17,15 @@ export const AGENT_TILE: Record<AgentKind, string> = {
   api: 'text-agent-api bg-agent-api/20 ring-agent-api/60',
 };
 
-export const MARK_LABEL: Record<MarkState, string> = { waiting: 'waiting', failed: 'failed', working: 'working', background: 'running in the background', done: 'done, not yet seen', idle: 'idle' };
+export const MARK_LABEL: Record<MarkState, string> = { waiting: 'waiting', failed: 'failed', working: 'working', background: 'running in the background', done: 'done, not yet seen', aside: 'set aside', idle: 'idle' };
 
 /**
  * Text form of each state's symbol (the drawn ones are StateSymbol in components/marks.tsx): a spinner for
- * working, a dotted ring for background work, a warning for waiting, ✓ done, ✗ failed, a hollow dot for idle.
+ * working, a dotted ring for background work, a warning for waiting, a hollow triangle for set aside, ✓ done,
+ * ✗ failed, a hollow dot for idle.
  * Shapes, not only colors, so states read for colorblind users.
  */
-export const MARK_SYMBOL: Record<MarkState, string> = { waiting: '⚠', failed: '✗', working: '◐', background: '∿', done: '✓', idle: '○' };
+export const MARK_SYMBOL: Record<MarkState, string> = { waiting: '⚠', failed: '✗', working: '◐', background: '∿', done: '✓', aside: '△', idle: '○' };
 
 /**
  * Text color per state (theme state tokens, which themes can't camouflage); the symbol's shape carries the state too.
@@ -36,6 +37,7 @@ export const MARK_TEXT: Record<MarkState, string> = {
   working: 'text-state-working',
   background: 'text-state-working',
   done: 'text-state-done',
+  aside: 'text-muted',
   idle: 'text-state-idle',
 };
 export const TONE_TEXT: Record<MeterTone, string> = { neutral: 'text-fg', warn: 'text-warn', err: 'text-err' };

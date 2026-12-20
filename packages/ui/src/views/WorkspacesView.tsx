@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { shallowEqual } from '@bizzi/client';
+import { sessionMarkState, shallowEqual } from '@bizzi/client';
 import type { WorkspaceInfo } from '@bizzi/protocol';
 import { openAddWorkspace } from '../app/addWorkspace.ts';
 import { useBizzi } from '../app/context.tsx';
@@ -83,7 +83,7 @@ export function WorkspaceRow(props: { workspace: WorkspaceInfo; foreign: boolean
     for (const x of Object.values(s.sessions)) {
       if (x.workspaceId !== w.id) continue;
       total++;
-      if (x.status === 'waiting_approval' || x.status === 'waiting_input' || (x.status === 'idle' && x.asks)) attention++;
+      if (sessionMarkState(s, x) === 'waiting') attention++;
       else if (x.status === 'running' || x.status === 'starting') running++;
     }
     return { total, attention, running };

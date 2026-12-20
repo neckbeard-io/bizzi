@@ -7,7 +7,8 @@ import { cx } from './ui.tsx';
 /**
  * A session's state as a drawn symbol in the state color (spec §11.1). The shape alone tells the states apart,
  * for colorblind users and with reduced motion: working is a spinning arc, background work a slowly turning
- * dotted ring, waiting a pulsing warning triangle, done a check, failed a cross, idle a dim hollow dot.
+ * dotted ring, waiting a pulsing warning triangle, set aside a still, hollow, dashed one, done a check, failed a
+ * cross, idle a dim hollow dot.
  */
 export function StateSymbol(props: { state: MarkState; size?: number; className?: string; title?: string }): ReactNode {
   const { state } = props;
@@ -40,6 +41,10 @@ export function StateSymbol(props: { state: MarkState; size?: number; className?
       break;
     case 'failed':
       body = <path d="M4 4 L12 12 M12 4 L4 12" {...stroke} strokeWidth="2.8" />;
+      break;
+    case 'aside':
+      // Two dashes per side, with the corners drawn, so it still reads as a triangle at 11 px.
+      body = <path d="M8 1.9 L14.8 13.9 H1.2 Z" fill="none" stroke="currentColor" strokeLinejoin="round" strokeWidth="1.8" strokeDasharray="4.4 2.46" strokeDashoffset="2.2" />;
       break;
     case 'idle':
       body = <circle cx="8" cy="8" r="3.6" {...stroke} strokeWidth="1.7" />;
@@ -113,9 +118,9 @@ export function AgentMark(props: { agent: AgentKind; state: MarkState; helpers?:
   );
 }
 
-/** Width of a side-by-side AgentMark of `size`, to line a second row up with the title after it. */
-export function agentMarkWidth(size: number): number {
-  return size * 2 + 3;
+/** Where the state symbol starts in a side-by-side AgentMark of `size`, to line a second row up with it. */
+export function stateSymbolOffset(size: number): number {
+  return size + 3;
 }
 
 /** The narrow-sidebar form of a mark: just the state symbol (its shape and color). */
@@ -131,11 +136,6 @@ export function MarkCount(props: { state: MarkState; n: number }): ReactNode {
       {props.n}
     </span>
   );
-}
-
-/** A solid "Needs you" pill in the waiting color, on rows whose session is waiting for the user. */
-export function NeedsYouBadge(props: { className?: string }): ReactNode {
-  return <span className={cx('shrink-0 rounded-full bg-state-waiting px-1.5 text-[10px] leading-4 font-semibold whitespace-nowrap text-state-waiting-foreground', props.className)}>Needs you</span>;
 }
 
 /** A thin horizontal meter; color only when the tone says so. */

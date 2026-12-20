@@ -1,4 +1,4 @@
-// Ending, reopening and deleting a session, shared by the session's "⋯" / right-click menu, its page, the
+// Ending, reopening and deleting a session, and setting aside or clearing what it needs, shared by the session's "⋯" / right-click menu, its page, the
 // sidebar and ⌘W (Settings › Hotkeys).
 import { nextSessionAfterClose } from '@bizzi/client';
 import type { BizziStore } from '@bizzi/client';
@@ -125,4 +125,37 @@ export async function deleteSessionFlow(store: BizziStore, s: SessionInfo): Prom
   await store.deleteSession(s.id);
   giveWay(s, { name: 'workspace', workspaceId: s.workspaceId });
   return true;
+}
+
+function failed(what: string, err: unknown): void {
+  showToast(`Could not ${what}: ${err instanceof Error ? err.message : String(err)}`, 'err');
+}
+
+/** Put off what a session needs from you, or bring it back (spec §11.4). */
+export async function setAsideFlow(store: BizziStore, sessionId: string, on: boolean): Promise<void> {
+  try {
+    await store.setAside(sessionId, on);
+  } catch (err) {
+    failed(on ? 'set the session aside' : 'bring the session back', err);
+  }
+}
+
+/**
+ * Clear what a session's last reply needs from you (spec §11.4); a toast offers Undo. You've dealt with that
+ * reply, so it counts as seen too, and the session goes idle rather than "done, not yet seen".
+ */
+export async function clearNeedsFlow(store: BizziStore, sessionId: string): Promise<void> {
+  const s = store.getState().sessions[sessionId];
+  if (!s) return;
+  try {
+    await store.dismissAsks(sessionId);
+  } catch (err) {
+    failed('clear it', err);
+    return;
+  }
+  store.markSeen(sessionId);
+  showToast(`Cleared what ${sessionLabel(s)} needed`, 'ok', {
+    label: 'Undo',
+    run: () => void store.undoDismissAsks(sessionId).catch((err: unknown) => failed('bring it back', err)),
+  });
 }
