@@ -229,7 +229,8 @@ test('client connects with a token provider and re-authenticates once when the h
   await new Promise<void>((resolve, reject) => {
     const t0 = Date.now();
     const tick = (): void => {
-      if (ws.helloCount === 2) return resolve();
+      // The server counts the hello when it answers; the client opens once it has read the answer.
+      if (ws.helloCount === 2 && client.getConnection().state === 'open') return resolve();
       if (Date.now() - t0 > 3000) return reject(new Error('no re-auth'));
       setTimeout(tick, 5);
     };
