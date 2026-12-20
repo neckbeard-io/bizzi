@@ -1,5 +1,5 @@
 // Hosts for app/contextMenu.ts: the right-click menu, the dialogs its items open, and the toast.
-// Mounted once by the shell.
+// Mounted once by the shell. The menu and the toast sit above dialogs (z-50), which can open them too.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { closeDialog, closeMenu, dismissToast, showToast, useDialogRequest, useOpenMenu, useToast } from '../app/contextMenu.ts';
@@ -30,18 +30,21 @@ export function ContextMenuHost(): ReactNode {
   useEffect(() => {
     if (!m) return;
     const close = (e: Event): void => {
-      if (e.type === 'mousedown' && ref.current?.contains(e.target as Node)) return;
+      if (e.target instanceof Node && ref.current?.contains(e.target)) return;
       closeMenu();
     };
     window.addEventListener('mousedown', close, true);
     window.addEventListener('blur', close);
     window.addEventListener('resize', close);
-    window.addEventListener('scroll', close, true);
+    // The user's own scrolling, not `scroll`: a conversation also scrolls itself while the agent replies.
+    window.addEventListener('wheel', close, true);
+    window.addEventListener('touchstart', close, true);
     return () => {
       window.removeEventListener('mousedown', close, true);
       window.removeEventListener('blur', close);
       window.removeEventListener('resize', close);
-      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('wheel', close, true);
+      window.removeEventListener('touchstart', close, true);
     };
   }, [m]);
 
@@ -66,7 +69,7 @@ export function ContextMenuHost(): ReactNode {
       role="menu"
       tabIndex={-1}
       aria-label={m.title}
-      className="fixed z-50 min-w-52 rounded-lg border border-border bg-panel py-1 text-sm shadow-lg outline-none"
+      className="fixed z-[60] min-w-52 rounded-lg border border-border bg-panel py-1 text-sm shadow-lg outline-none"
       style={{ left: pos?.left ?? m.x, top: pos?.top ?? m.y, visibility: pos ? 'visible' : 'hidden' }}
       onContextMenu={(e) => e.preventDefault()}
       onKeyDown={(e) => {
@@ -76,6 +79,8 @@ export function ContextMenuHost(): ReactNode {
         else if (e.key === 'Enter' && active >= 0) run(m.items[active]!);
         else return;
         e.preventDefault();
+        // Escape closes the menu only, not the dialog it was opened in.
+        e.stopPropagation();
       }}
     >
       {m.title ? <div className="truncate px-3 pt-1 pb-1.5 text-xs font-semibold text-muted">{m.title}</div> : null}
@@ -197,7 +202,7 @@ export function ToastHost(): ReactNode {
   const t = useToast();
   if (!t) return null;
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-16 z-50 flex justify-center px-4" role="status" aria-live="polite">
+    <div className="pointer-events-none fixed inset-x-0 bottom-16 z-[60] flex justify-center px-4" role="status" aria-live="polite">
       <ToastBody toast={t} />
     </div>
   );

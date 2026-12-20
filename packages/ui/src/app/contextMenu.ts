@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import type { IconName } from '../components/icons.tsx';
+import { pngBlob } from '../lib/images.ts';
 
 export type MenuItem =
   | {
@@ -126,4 +127,10 @@ export function dismissToast(): void {
 export async function copyText(text: string, what: string): Promise<void> {
   await navigator.clipboard.writeText(text);
   showToast(`Copied ${what}`);
+}
+
+/** Copy the image at `src` as a picture (not its address); says so in a toast. */
+export async function copyImage(src: string): Promise<void> {
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob(src) })]);
+  showToast('Copied image');
 }
