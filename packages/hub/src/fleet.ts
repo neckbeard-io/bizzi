@@ -614,7 +614,8 @@ export class Fleet {
     if (!m) return;
     const t = this.#followed(m);
     if (!t || m.build?.version === t.version || modeOf(m) === 'pinned') return;
-    const rec = this.#store.fleet.latestRollout(t.track, t.version);
+    // A Fast machine can follow a dev build through dev-fast's target, but the rollout that brings it is dev's.
+    const rec = this.#store.fleet.latestRollout(t.track, t.version) ?? (t.track === 'dev-fast' ? this.#store.fleet.latestRollout('dev', t.version) : undefined);
     if (!rec || rec.info.state === 'failed') return;
     if (!rec.info.downgrade && m.build?.version && isNewerBuild(m.build.version, t.version)) return;
     let e = rec.info.machines.find((x) => x.machineId === machineId);

@@ -20,6 +20,8 @@ export type UiActivation =
 export interface UiLayerTarget {
   /** Whether `id` (64 hex, the layer's sha256) is staged already. */
   isStaged(id: string): boolean;
+  /** Whether the app serves `id` now (false while it serves its bundled ui). */
+  isActive(id: string): boolean;
   /** Unpack the layer (already checked against `id`) so the app can serve it. */
   stage(id: string, tarFile: string, shellApi: number): Promise<void>;
   /** Ask the app to serve `id` and wait up to `timeoutMs` for the outcome. */
@@ -49,6 +51,10 @@ export class DesktopUiLayers implements UiLayerTarget {
     } catch {
       return false;
     }
+  }
+
+  isActive(id: string): boolean {
+    return this.#state()?.current?.id === id;
   }
 
   async stage(id: string, tarFile: string, shellApi: number): Promise<void> {

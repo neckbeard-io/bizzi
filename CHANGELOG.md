@@ -53,6 +53,8 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - The hub's log now records who asked for each pairing code (device, kind and name, never the code) and, for every newly paired device or machine, whose code it used and where it connected from. So you can trace any machine on your hub back to the device that let it in.
 
 ### Fixed
+- A computer that was asleep or offline when a Dev release came out now gets it when it's back, if it's on the **Dev** track set to **Fast**. Before, it stayed on its old version until the next release that came out while it was awake.
+- The desktop app no longer misses updates that only change what you see. It used to take the new version's name and keep showing the old interface; now it switches to the new one without restarting.
 - After bizzi-updater moves a Docker install to a new release, running `docker compose up -d` yourself no longer puts the hub and node back on the version from before. Run `docker compose up -d` once after updating so the updater itself gets this fix.
 - Images and long text you've pasted into a message you haven't sent no longer disappear when you open another session or page, reload, or restart bizzi. Before, only the text was kept, so `[Image 1]` went to the agent as words without its picture.
 - Suggested rules and memories show up from all your machines, each naming its machine, instead of only from the machine selected in the sidebar.

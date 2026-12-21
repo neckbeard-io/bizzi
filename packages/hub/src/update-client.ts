@@ -224,21 +224,13 @@ export class UpdateClient {
     const coreId = platform ? fleetCoreId(manifest, platform) : undefined;
     if (!platform || !coreId) return this.#answer({ state: this.#state(version, 'failed', `the build has no core for ${platform ?? 'this platform'}`) });
 
-    // The same bits under another name (the CI release of the commit a fast build already brought): no
-    // restart, the running core just takes the release's name, so the hub and the app see that version.
-    if (installer.runningCoreId() === coreId && installer.isStaged(coreId) && build) {
-      const stampFile = join(installer.root, coreId, 'core', BUILD_STAMP_FILE);
-      try {
-        const stamp = JSON.parse(readFileSync(stampFile, 'utf8')) as Record<string, unknown>;
-        writeFileSync(stampFile, JSON.stringify({ ...stamp, version, commit: manifest.commit, source: manifest.provenance.source }, null, 2) + '\n');
-        this.#o.node.setBuild({ ...build, version, commit: manifest.commit, source: manifest.provenance.source });
-        if (this.#onFleetHub) this.#writePolicy();
-        return this.#answer({ state: this.#state(version, 'healthy', 'already runs this core') });
-      } catch (err) {
-        this.#log.log('warn', 'could not rename the running core; switching as usual', { err: errText(err) });
-      }
-    }
     const coreOnly = installer.kind === 'desktop' && (build?.shellApi ?? 0) < manifest.shellApi;
+
+    // The same core under another name (the CI release of the commit a fast build already brought, or a
+    // release that only changes the ui): no restart. With a new ui too, #run brings that first.
+    if (this.#runsCore(installer, coreId) && !this.#newUi(installer, manifest, coreOnly) && this.#renameCore(installer, coreId, manifest)) {
+      return this.#answer({ state: this.#state(version, 'healthy', 'already runs this core') });
+    }
 
     const next: Job = { version, abort: new AbortController(), phase: 'queued' };
     this.#job = next;
@@ -246,6 +238,34 @@ export class UpdateClient {
     this.#set({ state, manifest, coreId, ...(build?.version ? { fromVersion: build.version } : {}), ...(coreOnly ? { coreOnly } : {}) });
     void this.#run(next, installer, manifest, platform, coreId, coreOnly);
     return { state };
+  }
+
+  #runsCore(installer: CoreInstaller, coreId: string): boolean {
+    return installer.runningCoreId() === coreId && installer.isStaged(coreId);
+  }
+
+  /** The app's ui layers, when the build has a ui the app can show and doesn't already. */
+  #newUi(installer: CoreInstaller, m: UpdateManifest, coreOnly: boolean): UiLayerTarget | undefined {
+    const uiLayer = installer.kind === 'desktop' && !coreOnly ? this.#o.uiLayer : undefined;
+    return uiLayer && !uiLayer.isActive(blobHex(m.layers.ui.hash)) ? uiLayer : undefined;
+  }
+
+  /** Give the running core the build's name, so the hub and the app see that version. False when it can't. */
+  #renameCore(installer: CoreInstaller, coreId: string, m: UpdateManifest): boolean {
+    const build = this.#o.node.machine.build;
+    if (!build) return false;
+    const stampFile = join(installer.root, coreId, 'core', BUILD_STAMP_FILE);
+    const name = { version: m.version, commit: m.commit, source: m.provenance.source };
+    try {
+      const stamp = JSON.parse(readFileSync(stampFile, 'utf8')) as Record<string, unknown>;
+      writeFileSync(stampFile, JSON.stringify({ ...stamp, ...name }, null, 2) + '\n');
+      this.#o.node.setBuild({ ...build, ...name });
+      if (this.#onFleetHub) this.#writePolicy();
+      return true;
+    } catch (err) {
+      this.#log.log('warn', 'could not rename the running core; switching as usual', { err: errText(err) });
+      return false;
+    }
   }
 
   async #run(job: Job, installer: CoreInstaller, m: UpdateManifest, platform: PlatformKey, coreId: string, coreOnly: boolean): Promise<void> {
@@ -262,7 +282,9 @@ export class UpdateClient {
       const uiLayer = installer.kind === 'desktop' && !coreOnly ? this.#o.uiLayer : undefined;
       const ui = uiLayer && !uiLayer.isStaged(blobHex(m.layers.ui.hash)) ? m.layers.ui : undefined;
       if (ui) refs.push(ui);
-      this.#prune(new Set(refs.map((r) => blobHex(r.hash))));
+      // Deps and Node stay cached when this build doesn't need them unpacked again: the next one may.
+      const cached = [m.layers.core.deps[platform], m.layers.core.node.dists[platform]].filter((r) => r !== undefined);
+      this.#prune(new Set([...refs, ...cached].map((r) => blobHex(r.hash))));
       const total = refs.reduce((n, r) => n + r.size, 0);
       let done = 0;
       stage('downloading', undefined, { progress: { done, total } });
@@ -297,6 +319,16 @@ export class UpdateClient {
       if (ui && uiLayer) await uiLayer.stage(blobHex(ui.hash), files.get(ui.hash)!, m.shellApi);
       if (!live()) return;
       stage('staged');
+
+      // ---- only the ui is new: show it, no restart
+      if (this.#runsCore(installer, coreId) && this.#renameCore(installer, coreId, m)) {
+        const uiNote = await this.#showUi(installer, m);
+        if (!live()) return;
+        this.#job = undefined;
+        this.#set({ state: this.#state(m.version, 'healthy', uiNote) });
+        this.#log.log('info', 'updated without a restart', { version: m.version });
+        return;
+      }
 
       // ---- restart at a safe point
       const blocked = installer.restartBlocked();
@@ -433,23 +465,27 @@ export class UpdateClient {
     }
     // The core is in; the ui follows. A ui that doesn't load is the app's to fall back from (to its
     // bundled ui), so it doesn't undo the update: it shows in the message.
-    let uiNote: string | undefined;
-    const ui = p.manifest?.layers.ui;
-    const uiLayer = installer?.kind === 'desktop' ? this.#o.uiLayer : undefined;
-    if (ui && uiLayer && uiLayer.isStaged(blobHex(ui.hash))) {
-      try {
-        const r = await uiLayer.activate(blobHex(ui.hash), this.#o.uiActivateMs ?? 30_000);
-        if (this.#closed) return;
-        if (r.outcome === 'failed') uiNote = `the new ui didn't load (${r.reason}); the app shows its own`;
-        else if (r.outcome === 'pending') uiNote = 'the new ui shows when the app next opens';
-        this.#log.log(r.outcome === 'failed' ? 'warn' : 'info', 'ui layer', { version, ...r });
-      } catch (err) {
-        uiNote = `could not switch to the new ui: ${errText(err)}`;
-        this.#log.log('warn', 'could not activate the ui layer', { err: errText(err) });
-      }
-    }
+    const uiNote = installer && p.manifest ? await this.#showUi(installer, p.manifest) : undefined;
+    if (this.#closed) return;
     this.#set({ ...done, state: this.#state(version, 'healthy', uiNote) });
     this.#log.log('info', 'updated', { version, from: p.fromVersion });
+  }
+
+  /** Have the app switch to the build's staged ui. Returns what to say when it didn't. */
+  async #showUi(installer: CoreInstaller, m: UpdateManifest): Promise<string | undefined> {
+    const id = blobHex(m.layers.ui.hash);
+    const uiLayer = installer.kind === 'desktop' ? this.#o.uiLayer : undefined;
+    if (!uiLayer?.isStaged(id)) return undefined;
+    try {
+      const r = await uiLayer.activate(id, this.#o.uiActivateMs ?? 30_000);
+      if (this.#closed) return undefined;
+      this.#log.log(r.outcome === 'failed' ? 'warn' : 'info', 'ui layer', { version: m.version, ...r });
+      if (r.outcome === 'failed') return `the new ui didn't load (${r.reason}); the app shows its own`;
+      return r.outcome === 'pending' ? 'the new ui shows when the app next opens' : undefined;
+    } catch (err) {
+      this.#log.log('warn', 'could not activate the ui layer', { err: errText(err) });
+      return `could not switch to the new ui: ${errText(err)}`;
+    }
   }
 
   // --- state ---------------------------------------------------------------------------------------

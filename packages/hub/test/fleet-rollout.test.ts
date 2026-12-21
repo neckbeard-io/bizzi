@@ -153,6 +153,9 @@ test('fleet rollout: offline machines catch up when they link; pause; rollback; 
   assert.match(rollout(env, r1.id).hub!.message!, /pending/);
   assert.equal(stage(env, r1.id, away!.id), 'queued');
 
+  // The mirror makes a dev build dev-fast's target too, which a dev machine on mode `now` follows.
+  env.hub.relay.store.fleet.setTarget('dev-fast', '0.3.0-dev.1', new Date(Date.now() + 1).toISOString());
+
   // The offline machine links: it gets the update on its own.
   await away!.connect();
   await waitFor(() => away!.applied.length === 1, 3000, 'catch-up');
