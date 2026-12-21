@@ -232,7 +232,8 @@ An older rollout that is still going skips a machine whose track has since moved
 machine that took a rollout's build and later runs something else gets it again when it links. The CI release
 of the commit a fast build already brought has the same core (`fleetCoreId`): the update client renames the
 running core to the release (its `build.json`, then `MachineInfo.build`) and answers `healthy` without a
-restart, so the hub and the desktop app's updater see the release.
+restart, so the hub and the desktop app's updater see the release. When the release also has a ui the
+desktop app doesn't show yet, the client downloads that and has the app switch to it, still without a restart.
 
 Order of a rollout:
 

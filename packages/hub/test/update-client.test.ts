@@ -35,7 +35,7 @@ function layer(entries: TarEntry[]): Layer {
 }
 
 /** A build with real layers: a core that only has to exist (nothing runs it here), Node, a ui. */
-function realBuild(version: string, o: { shellApi?: number; image?: number } = {}): TestBuild {
+function realBuild(version: string, o: { shellApi?: number; image?: number; ui?: string } = {}): TestBuild {
   const src = layer([
     f('package.json', '{"name":"bizzi","private":true}'),
     f('apps/cli/package.json', JSON.stringify({ name: '@bizzi/cli', version: '0.0.0', type: 'module' })),
@@ -45,7 +45,7 @@ function realBuild(version: string, o: { shellApi?: number; image?: number } = {
   ]);
   const deps = layer([f('node_modules/shared/index.js', 'module.exports = 1;\n')]);
   const node = layer([f(`node-v26.0.0-${PLATFORM}/bin/node`, '#!/bin/sh\n', 0o755)]);
-  const ui = layer([f('index.html', '<!doctype html>')]);
+  const ui = layer([f('index.html', o.ui ?? '<!doctype html>')]);
   const manifest: UpdateManifest = {
     format: 1,
     version,
@@ -239,6 +239,23 @@ test('desktop, through a real rollout: download, stage, drain, restart onto the 
   assert.equal(core.node.machine.build?.version, '0.3.0-dev.9');
   assert.equal(core.node.machine.build?.source, 'ci');
   assert.equal(stagedBuild(dir.path, coreId).version, '0.3.0-dev.9', 'and keeps it after a restart');
+  assert.equal(core.restarts.length, 0);
+
+  // A release that only changes the ui: the window gets it, still without a restart.
+  const signer = { keyId: 'd_owner', publicKey: owner.publicKey };
+  const uiOnly = realBuild('0.3.0-dev.10', { ui: '<!doctype html><title>new</title>' });
+  const newUi = uiOnly.manifest.layers.ui;
+  const newUiId = newUi.hash.slice(7);
+  assert.notEqual(newUiId, uiId);
+  const uiLayer = uiOnly.layers[0]!;
+  await env.hub.fleet!.blobs.put(uiLayer.hex, [uiLayer.data], uiLayer.size);
+  const next = signManifest({ ...ci, version: '0.3.0-dev.10', layers: { ...ci.layers, ui: newUi } }, 'd_owner', owner.privateKey);
+  await core.client.apply({ manifest: next, signer });
+  await waitFor(() => core.client.status().state?.stage === 'healthy', 5000, 'ui-only update');
+  assert.equal(core.client.status().state?.version, '0.3.0-dev.10');
+  assert.equal(core.client.status().state?.message, undefined);
+  assert.equal(uiStore.readState().current?.id, newUiId, 'the app serves the new ui');
+  assert.equal(core.node.machine.build?.version, '0.3.0-dev.10');
   assert.equal(core.restarts.length, 0);
 });
 
