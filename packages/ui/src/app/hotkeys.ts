@@ -14,7 +14,7 @@ import { defaultAgent, profileSessionParams } from '../lib/newSession.ts';
 import type { Route } from '../lib/router.ts';
 import { loadJson, saveJson } from '../lib/storage.ts';
 import { openAddWorkspace } from './addWorkspace.ts';
-import { showToast } from './contextMenu.ts';
+import { openDialog, showToast } from './contextMenu.ts';
 import { navigate } from './hooks.ts';
 import { quickSwitchStore, requestFind } from './find.ts';
 import { panesStore } from './panes.ts';
@@ -207,6 +207,18 @@ export function findHere(route: Route): void {
   if (!requestFind({ sessionId: route.sessionId }) && route.tab !== 'chat') navigate({ name: 'session', sessionId: route.sessionId, tab: 'chat' }, { replace: true });
 }
 
+/** ⌘E: the open session's rename dialog (the same one as Rename… in its menu). */
+export function renameHere(store: BizziStore, route: Route): void {
+  if (route.name !== 'session') return;
+  const session = store.getState().sessions[route.sessionId];
+  if (!session) return;
+  if (!selectMachineOnline(store.getState(), session.machineId)) {
+    showToast(`${machineName(store, session.machineId)} is offline`, 'err');
+    return;
+  }
+  openDialog({ kind: 'renameSession', sessionId: session.id });
+}
+
 function run(id: HotkeyId, store: BizziStore, route: Route, arrow?: string): void {
   if (id === 'closePane') panesStore.close();
   else if (id === 'focusPane') {
@@ -216,6 +228,7 @@ function run(id: HotkeyId, store: BizziStore, route: Route, arrow?: string): voi
   else if (id === 'newSession') newSessionHere(store, route);
   else if (id === 'openHive') void openHiveHere(store, route);
   else if (id === 'reopenSession') void reopenLastClosedFlow(store);
+  else if (id === 'renameSession') renameHere(store, route);
   else if (id === 'groupByState') sidebarGroupStore.toggle();
   else if (id === 'findInSession') findHere(route);
   else if (id === 'quickSwitch') quickSwitchStore.toggle();
@@ -240,6 +253,8 @@ export function useGlobalHotkeys(store: BizziStore, route: Route): void {
       if (id === 'closeSession' && routeRef.current.name !== 'session' && !inDesktop()) return;
       // ⌘F off a session page: the browser's own find, where there is one.
       if (id === 'findInSession' && routeRef.current.name !== 'session') return;
+      // ⌘E off a session page: nothing to rename, so the key goes on to the page.
+      if (id === 'renameSession' && routeRef.current.name !== 'session') return;
       // One pane: the pane keys have nothing to do, so the key goes on to the page.
       if ((id === 'closePane' || id === 'focusPane') && panesStore.count() <= 1) return;
       // A dialog is open: leave it alone rather than stack another one on top.
