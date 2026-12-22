@@ -114,6 +114,22 @@ test('the title model replaces the automatic title, unless someone named the ses
   assert.equal(node.sessions.get(session.id).session.title, 'Flaky upload test fix');
 });
 
+test('a helper titled from its prompt gets a summary from the title model; a chosen title does not', async (t) => {
+  const asked: string[] = [];
+  const { node, workspace } = await setup(t, (text) => {
+    asked.push(text);
+    return Promise.resolve('Summarized helper task');
+  });
+  const prompt = 'Read-only diagnosis. Find out why titles fail on this machine and report the log lines.';
+  const auto = await node.sessions.create({ workspaceId: workspace.id, agent: 'claude', title: 'Read-only diagnosis', promptHint: prompt }, undefined, { autoTitle: true });
+  await waitFor(() => node.sessions.get(auto.id).session.title === 'Summarized helper task');
+  assert.deepEqual(asked, [prompt]);
+  const chosen = await node.sessions.create({ workspaceId: workspace.id, agent: 'claude', title: 'Chosen', promptHint: prompt });
+  await waitFor(() => node.sessions.get(chosen.id).session.status === 'idle');
+  assert.equal(asked.length, 1);
+  assert.equal(node.sessions.get(chosen.id).session.title, 'Chosen');
+});
+
 test('a failing title model keeps the title from the message', async (t) => {
   const { title, send } = await setup(t, () => Promise.reject(new Error('no key')));
   await send('Speed up the test suite');

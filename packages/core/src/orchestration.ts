@@ -822,7 +822,7 @@ export class Orchestrator {
       ...(queued ? { queued: true, queuedReason: `queued: ${limit}` } : {}),
       ...(settings.parentAnswersApprovals ? { parentAnswersApprovals: true } : {}),
       ...(parent.remote ? { remoteParent: { machineId: parent.remote.machineId, agent: parent.agent, ...(parent.permissionMode ? { permissionMode: parent.permissionMode } : {}) } } : {}),
-    });
+    }, req.title?.trim() ? undefined : { autoTitle: true });
     if (queued) {
       this.#queue.push({ sessionId: session.id, parentId: parent.id, prompt: req.prompt });
     } else {

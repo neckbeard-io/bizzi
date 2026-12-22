@@ -80,12 +80,16 @@ test('without a utilityModel, titles come from Claude Code; failures rest it for
   const suggest = (await loadTitleSuggester(dir, nullLogger, { claude, claudeBackoffMs: 60_000 }))!;
   assert.equal(await suggest("I'd like shorter titles for auto-named sessions", { agentEnv }), 'Short titles for sessions');
   assert.deepEqual(asked[0], { system: TITLE_SYSTEM_PROMPT, prompt: "I'd like shorter titles for auto-named sessions" });
+  // The secrets stored for agent claude go along (a gateway token, say).
+  const withSecrets = async (agent: string): Promise<Record<string, string>> => (agent === 'claude' ? { ANTHROPIC_AUTH_TOKEN: 't' } : {});
+  await suggest('with secrets', { agentEnv: withSecrets });
+  assert.deepEqual(asked[1], { system: TITLE_SYSTEM_PROMPT, prompt: 'with secrets', env: { ANTHROPIC_AUTH_TOKEN: 't' } });
 
   fail = true;
   assert.equal(await suggest('second', { agentEnv }), undefined);
   // Resting after a failure: not asked again until the backoff passes.
   assert.equal(await suggest('third', { agentEnv }), undefined);
-  assert.equal(asked.length, 2);
+  assert.equal(asked.length, 3);
 });
 
 test('title requests run at most two at a time', async () => {
