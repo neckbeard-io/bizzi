@@ -43,6 +43,7 @@ export const APP_MENU: DesktopMenu = {
     // Ends the open session (reopenable from the sidebar's Ended group); elsewhere it closes the window.
     { label: 'Close Session', command: 'close-session', accelerator: 'CmdOrCtrl+W', registerAccelerator: false },
     // The session last ended with Close Session, like a browser's closed tabs.
+    { label: 'Rename Session…', command: 'rename-session', accelerator: 'CmdOrCtrl+E', registerAccelerator: false },
     { label: 'Reopen Closed Session', command: 'reopen-session', accelerator: 'CmdOrCtrl+Shift+T', registerAccelerator: false },
     // Closes the focused pane only; what it shows keeps running.
     { label: 'Close Pane', command: 'close-pane', accelerator: 'CmdOrCtrl+Alt+W', registerAccelerator: false },

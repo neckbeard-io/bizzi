@@ -7,6 +7,7 @@ export type HotkeyId =
   | 'openHive'
   | 'closeSession'
   | 'reopenSession'
+  | 'renameSession'
   | 'groupByState'
   | 'findInSession'
   | 'quickSwitch'
@@ -42,6 +43,7 @@ export const HOTKEYS: readonly HotkeyDef[] = [
     label: 'Reopen closed session',
     description: 'Reopen the session you last ended with Close session, like a browser’s closed tabs: press again to go further back.',
   },
+  { id: 'renameSession', key: 'e', label: 'Rename session', description: 'Rename the open session. The agent won’t rename it after this.' },
   { id: 'groupByState', key: 'g', label: 'Toggle sidebar by state', description: 'Switch the sidebar between sessions by workspace and sessions by state (Needs you, Failed, Working, Done, Idle).' },
   { id: 'findInSession', key: 'f', label: 'Find in session', description: 'Search the open session’s conversation (or terminal) for text: Enter for the next match, ⇧Enter for the previous one, Esc to close.' },
   { id: 'quickSwitch', key: 'k', label: 'Go to…', description: 'Jump to a session, workspace or machine by name, or find a session by what was said in it, on every machine.' },
@@ -97,7 +99,7 @@ export interface KeyLike {
  * The hotkey a keydown triggers, or null. Exactly the platform modifier (plus ⌥ or ⇧ for the ones that take
  * them) and the key: the rest must be up (⌘⇧N is not ⌘N, ⌥⌘W is not ⌘W, ⇧⌘T is not ⌘T). Matches by physical
  * key too, so non-Latin layouts (and ⌥, which changes the character on a Mac) work. On Windows and Linux,
- * Ctrl+letter inside a terminal belongs to the shell (Ctrl+T, Ctrl+N, Ctrl+W, Ctrl+F, Ctrl+K, Ctrl+J), so it is left alone there.
+ * Ctrl+letter inside a terminal belongs to the shell (Ctrl+T, Ctrl+N, Ctrl+W, Ctrl+E, Ctrl+F, Ctrl+K, Ctrl+J), so it is left alone there.
  */
 export function matchHotkey(e: KeyLike, opts: { mac: boolean; prefs: HotkeyPrefs; inTerminal?: boolean }): HotkeyId | null {
   if (e.repeat) return null;
@@ -134,6 +136,7 @@ export const MENU_COMMANDS: Readonly<Record<string, HotkeyId>> = {
   'close-pane': 'closePane',
   'open-hive': 'openHive',
   'reopen-session': 'reopenSession',
+  'rename-session': 'renameSession',
 };
 
 /** Menu commands that focus the pane in a direction (the Go menu; the keys are `focusPane`). */

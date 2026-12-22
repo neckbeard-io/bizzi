@@ -43,6 +43,17 @@ test('hotkeys: ⌘J opens the hive, ⇧⌘T reopens the last closed session; ⇧
   assert.equal(MENU_COMMANDS['reopen-session'], 'reopenSession');
 });
 
+test('hotkeys: ⌘E renames the open session; Ctrl+E in a terminal stays with the shell', () => {
+  assert.equal(matchHotkey(key('e', { metaKey: true }), { mac: true, prefs: on }), 'renameSession');
+  assert.equal(matchHotkey(key('e', { ctrlKey: true }), { mac: false, prefs: on }), 'renameSession');
+  assert.equal(matchHotkey(key('e', { ctrlKey: true }), { mac: false, prefs: on, inTerminal: true }), null, 'Ctrl+E is end of line in the shell');
+  assert.equal(matchHotkey(key('E', { metaKey: true, shiftKey: true }), { mac: true, prefs: on }), null);
+  const rename = HOTKEYS.find((h) => h.id === 'renameSession')!;
+  assert.equal(hotkeyLabel(rename, true), '⌘E');
+  assert.equal(hotkeyLabel(rename, false), 'Ctrl+E');
+  assert.equal(MENU_COMMANDS['rename-session'], 'renameSession');
+});
+
 test('hotkeys: switched off per device; Ctrl+letter in a terminal stays with the shell (not ⌘)', () => {
   const prefs = readHotkeyPrefs({ newSession: false, junk: 1 });
   assert.deepEqual(prefs, {
@@ -51,6 +62,7 @@ test('hotkeys: switched off per device; Ctrl+letter in a terminal stays with the
     openHive: true,
     closeSession: true,
     reopenSession: true,
+    renameSession: true,
     groupByState: true,
     findInSession: true,
     quickSwitch: true,
