@@ -169,6 +169,11 @@ export interface HelperOptions {
 export interface CreateExtras {
   forkedFrom?: string;
   forkedFromMachineId?: string;
+  /**
+   * `title` was made from `promptHint`, not chosen (a helper started without one): it counts as an
+   * automatic title, so the title model may replace it with a summary of the prompt.
+   */
+  autoTitle?: boolean;
 }
 
 /** Who answers an approval or question: you (approval.respond / question.respond) or the helper's parent. */
@@ -922,6 +927,11 @@ export class Sessions {
     if (helper?.queued) rt.state.queued = true;
     if (p.promptHint?.trim()) rt.promptHint = p.promptHint.trim();
     this.#register(rt);
+    if (extras?.autoTitle && info.title && rt.promptHint) {
+      rt.state.titleAuto = true;
+      rt.state.intent = rt.promptHint.slice(0, INTENT_MAX);
+      this.#suggest(rt, rt.promptHint.slice(0, TITLE_PROMPT_MAX), info.title, true);
+    }
     this.#log.log('info', 'session created', {
       sessionId: info.id,
       workspaceId: info.workspaceId,

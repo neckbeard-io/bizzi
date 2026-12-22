@@ -24,11 +24,11 @@ interface ApiModule {
 
 /** The part of @bizzi/adapter-claude used here. */
 interface ClaudeModule {
-  claudeComplete(req: { system: string; prompt: string; model?: string; timeoutMs?: number }): Promise<string>;
+  claudeComplete(req: { system: string; prompt: string; model?: string; timeoutMs?: number; env?: Record<string, string> }): Promise<string>;
 }
 
-/** One-shot completion through the user's Claude Code login (system, prompt → reply). */
-export type ClaudeCompleter = (req: { system: string; prompt: string }) => Promise<string>;
+/** One-shot completion through the user's Claude Code login (system, prompt, extra env → reply). */
+export type ClaudeCompleter = (req: { system: string; prompt: string; env?: Record<string, string> }) => Promise<string>;
 
 export interface TitleSuggesterOptions {
   /** Replaces the Claude Code fallback (tests); `null` turns it off. */
@@ -42,8 +42,9 @@ const TITLE_CONCURRENCY = 2;
 
 /**
  * Session titles from a model (spec §6.5): `BIZZI_AUTO_TITLE_MODEL`, else `utilityModel` in
- * `<dataDir>/api-providers.json`, else Claude Code's Haiku through the user's own Claude login, so
- * titles are summarized without setting anything up. API keys come from the secrets stored for
+ * `<dataDir>/api-providers.json`, else Claude Code's Haiku through the user's own Claude login (with
+ * the secrets stored for agent `claude` and the login part of the user's Claude settings, so a
+ * gateway such as LiteLLM works too), so titles are summarized without setting anything up. API keys come from the secrets stored for
  * agent `api`, then the environment. `BIZZI_AUTO_TITLE_MODEL=off` turns it off; when no model
  * answers, sessions keep the title taken from their first message.
  */
@@ -56,6 +57,7 @@ export async function loadTitleSuggester(dataDir: string, logger: Logger, opts: 
   if (!api && !claude) return undefined;
   const backoffMs = opts.claudeBackoffMs ?? 10 * 60_000;
   let claudeRestsUntil = 0;
+  let lastClaudeError: string | undefined;
   const limit = gate(TITLE_CONCURRENCY);
   return (text, ctx) =>
     limit(async () => {
@@ -67,10 +69,16 @@ export async function loadTitleSuggester(dataDir: string, logger: Logger, opts: 
       }
       if (!claude || Date.now() < claudeRestsUntil) return undefined;
       try {
-        return await claude({ system: TITLE_SYSTEM_PROMPT, prompt: text });
+        const env = await ctx.agentEnv('claude');
+        const title = await claude({ system: TITLE_SYSTEM_PROMPT, prompt: text, ...(Object.keys(env).length ? { env } : {}) });
+        lastClaudeError = undefined;
+        return title;
       } catch (err) {
         claudeRestsUntil = Date.now() + backoffMs;
-        log.log('info', 'Claude Code could not title a session; trying again later', { err: (err as Error)?.message ?? String(err) });
+        const msg = (err as Error)?.message ?? String(err);
+        // A new kind of failure is worth a warning; the same one again every 10 minutes isn't.
+        log.log(msg === lastClaudeError ? 'info' : 'warn', 'Claude Code could not title a session; trying again later', { err: msg });
+        lastClaudeError = msg;
         return undefined;
       }
     });
