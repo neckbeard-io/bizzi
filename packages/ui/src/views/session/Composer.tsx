@@ -18,6 +18,7 @@ import { applyCommand, builtinCommand, commandDetail, matchCommands, sessionComm
 import type { SlashCommand } from '../../lib/slash.ts';
 import { AttachImageButton, AttachmentTray, useDraftAttachments } from './Attachments.tsx';
 import { McpServersModal } from './McpChip.tsx';
+import { LoginEndsNotice } from './SignIn.tsx';
 
 export function Composer(props: { sessionId: string }): ReactNode {
   const { sessionId } = props;
@@ -201,6 +202,7 @@ export function Composer(props: { sessionId: string }): ReactNode {
     <div className="pb-safe shrink-0 border-t border-border bg-panel">
       {mcpOpen ? <McpServersModal sessionId={sessionId} onClose={() => setMcpOpen(false)} /> : null}
       <div className="mx-auto max-w-3xl px-3 pt-2 pb-2 md:px-5">
+        <LoginEndsNotice sessionId={sessionId} />
         <ErrorText error={send.error ?? interrupt.error ?? draft.error ?? draft.blocked} />
         <div className="relative">
           {menu.length > 0 ? <CompletionMenu title="Commands" items={menu} index={Math.min(menuIndex, menu.length - 1)} onPick={pick} onHover={setMenuIndex} /> : null}

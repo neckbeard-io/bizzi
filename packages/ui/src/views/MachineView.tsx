@@ -446,7 +446,8 @@ function AgentCard(props: { machineId: string; online: boolean; agent: AgentList
       {a.account ? (
         <div className="mt-2 flex items-center gap-1.5 truncate text-xs text-muted">
           <Icon name="user" size={12} />
-          {a.account}
+          <span className="min-w-0 truncate">{a.account}</span>
+          {a.authExpiresAt ? <span className="shrink-0">· login ends {new Date(a.authExpiresAt).toLocaleDateString()}</span> : null}
         </div>
       ) : null}
       {update ? (

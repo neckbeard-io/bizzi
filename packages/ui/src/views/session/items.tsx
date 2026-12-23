@@ -29,6 +29,7 @@ import { DiffBlock } from '../../components/DiffView.tsx';
 import { Icon } from '../../components/icons.tsx';
 import type { IconName } from '../../components/icons.tsx';
 import { Badge, Button, Disclosure, ErrorText, Input, Modal, Spinner, Textarea, cx } from '../../components/ui.tsx';
+import { isAuthError } from '../../lib/authError.ts';
 import { cardsItemId, lastReplyId, replyCards } from '../../lib/cards.ts';
 import { lineCount, shouldCollapse } from '../../lib/attachments.ts';
 import { sameSummary, summarizeActivity } from '../../lib/condense.ts';
@@ -43,6 +44,7 @@ import { RevealProvider, useFindReveal } from './FindBar.tsx';
 import { Markdown } from './Markdown.tsx';
 import { useHtmlFileLinks } from './htmlFileLinks.ts';
 import { ReplyCards } from './ReplyCards.tsx';
+import { SignInActions } from './SignIn.tsx';
 
 /** One timeline row. Subscribes to its own item only, so a streaming delta re-renders just this row. */
 export const TimelineRow = memo(function TimelineRow(props: { sessionId: string; itemId: string }): ReactNode {
@@ -73,7 +75,7 @@ function ItemView(props: { sessionId: string; item: TimelineItem }): ReactNode {
     case 'turn-end':
       return <TurnEndRow item={item} />;
     case 'error':
-      return <ErrorRow item={item} />;
+      return <ErrorRow sessionId={sessionId} item={item} />;
     case 'status':
       return <StatusRow item={item} />;
     case 'subagent':
@@ -790,7 +792,7 @@ function TurnEndRow(props: { item: TurnEndItem }): ReactNode {
   );
 }
 
-function ErrorRow(props: { item: ErrorItem }): ReactNode {
+function ErrorRow(props: { sessionId: string; item: ErrorItem }): ReactNode {
   const e = props.item;
   return (
     <div className="flex items-start gap-2 rounded-lg border border-err/30 bg-err/5 px-3 py-2 text-sm text-err">
@@ -798,6 +800,7 @@ function ErrorRow(props: { item: ErrorItem }): ReactNode {
       <div className="min-w-0 flex-1 break-words">
         {e.message}
         {e.code ? <span className="ml-1 text-xs opacity-70">({e.code})</span> : null}
+        {isAuthError(e) ? <SignInActions sessionId={props.sessionId} itemId={e.id} /> : null}
       </div>
       {e.fatal ? <Badge tone="err">fatal</Badge> : null}
     </div>

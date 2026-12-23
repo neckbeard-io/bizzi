@@ -369,6 +369,8 @@ Exact commands get verified per release in CI; recipes are data, so fixing one d
 
 - bizzi detects URLs and one-time codes in the output and shows them as **Open link** / **Copy code** buttons, so you can complete the OAuth on your phone or laptop browser even though the CLI runs on a headless box.
 - Flows that need a `localhost` redirect on the remote machine need a forwarded port: the node exposes the callback port through the hub tunnel for the duration of the login.
+- A turn that fails on the login (Claude `authentication_failed`, Codex `unauthorized`) shows **Sign in** under its error in the conversation. It opens the login flow for that session's machine and agent, then offers to send the failed message again (the agent process restarts first, so it drops the old login).
+- Logins end on a date that using the agent doesn't move. When the agent reports it (`AgentProbe.authExpiresAt`; Claude Code 2.1.318+), the machine page shows it, and sessions of that agent say so in the last five days.
 - Headless-friendly alternatives where they exist: long-lived tokens (e.g. Claude's `setup-token`), device-code login, API keys (stored in the node's keychain/secret store, never in the hub).
 - agy: Google sign-in is interactive in its TUI (structured sessions reuse that login); `agy acp --login` signs in from a terminal without a browser; on headless boxes it needs a Gemini API key.
 

@@ -92,6 +92,8 @@ test('parsers', () => {
     account: undefined,
     notes: ['auth method: oauth_token', 'api provider: firstParty'],
   });
+  assert.equal(parseAuthStatus('{"loggedIn":true,"loginExpiresAt":"2027-01-21T04:29:03.893Z"}')?.expiresAt, '2027-01-21T04:29:03.893Z');
+  assert.equal(parseAuthStatus('{"loggedIn":true,"loginExpiresAt":"never"}')?.expiresAt, undefined);
 });
 
 test("a package's node_modules/.bin on PATH never shadows the installed claude", async () => {

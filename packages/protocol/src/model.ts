@@ -189,6 +189,8 @@ export interface AgentProbe {
   version?: string;
   latestVersion?: string;
   auth: AgentAuthState;
+  /** When the login ends and has to be renewed by signing in again (ISO-8601), when the agent reports it. */
+  authExpiresAt?: string;
   /** e.g. account email or plan, when the agent reports it */
   account?: string;
   notes?: string[];
