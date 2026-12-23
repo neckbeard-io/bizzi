@@ -47,6 +47,7 @@ import type {
   SessionInfo,
   UpdatePolicy,
   UserPrefs,
+  VoiceStatus,
   WidgetValue,
   WorkspaceInfo,
 } from '@bizzi/protocol';
@@ -1668,6 +1669,17 @@ export class BizziStore {
     const { session } = await this.client.request('agent.login', { ...this.target(params.machineId), ...params });
     this.upsertSession(session);
     return session;
+  }
+
+  /** Voice input on a machine: whether its speech model is there, and how a download is going. */
+  async voice(action: 'status' | 'install' | 'uninstall', machineId?: string | null): Promise<VoiceStatus> {
+    return (await this.client.request(`voice.${action}`, this.target(machineId))).voice;
+  }
+
+  /** Turn a recording (16-bit mono PCM at 16 kHz, base64) into text on the workspace's machine. */
+  async transcribe(params: { machineId?: string | null; workspaceId?: string; pcmBase64: string }): Promise<string> {
+    const { machineId, ...rest } = params;
+    return (await this.client.request('voice.transcribe', { ...this.target(machineId), ...rest }, { timeoutMs: 130_000 })).text;
   }
 
   async listSecrets(machineId?: string | null, agent?: AgentKind): Promise<SecretInfo[]> {

@@ -35,6 +35,8 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>bizzi uses the camera to scan the pairing QR code shown on your desktop.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>bizzi records what you say when you use voice input, and turns it into text on your own machines.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>bizzi connects to your bizzi hub, which may be on your local network.</string>
 	<key>LSRequiresIPhoneOS</key>

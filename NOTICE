@@ -7,6 +7,14 @@ Version 2.0 (see LICENSE).
 bizzi includes third-party material listed below. Each item keeps its own license.
 
 ------------------------------------------------------------------------------
+Voice input: speech model, downloaded by each machine on request (not included)
+------------------------------------------------------------------------------
+
+Parakeet TDT 0.6B v3 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)
+  Copyright NVIDIA. License: CC BY 4.0
+  Used: converted to int8 ONNX by the sherpa-onnx project, unchanged by bizzi.
+
+------------------------------------------------------------------------------
 Theming: model, converter and hand-authored themes
 (packages/ui/src/lib/theme/)
 ------------------------------------------------------------------------------

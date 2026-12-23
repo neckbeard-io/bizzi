@@ -218,6 +218,11 @@ const UNIMPLEMENTED = [
   'container.create',
   'container.status',
   'container.stop',
+  // ---- voice input (spec §11.6): @bizzi/services
+  'voice.status',
+  'voice.install',
+  'voice.uninstall',
+  'voice.transcribe',
 ] as const satisfies readonly DispatchMethod[];
 
 /** Methods taking an optional `machineId` (MachineTarget): ours is accepted, any other is not_found. */
@@ -267,6 +272,11 @@ const MACHINE_TARGET_METHODS: ReadonlySet<string> = new Set([
   'pipeline.delete',
   // ---- container workspaces (topology.md §7)
   'container.create',
+  // ---- voice input (spec §11.6)
+  'voice.status',
+  'voice.install',
+  'voice.uninstall',
+  'voice.transcribe',
   // ---- cross-machine work (spec §12.4, topology.md §6): `machineId` is the target, i.e. this node
   'helper.start',
   'helper.send',

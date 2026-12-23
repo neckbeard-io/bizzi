@@ -8,6 +8,8 @@ import { useAction, useFocusOnOpen } from '../../app/hooks.ts';
 import { usePane } from '../../app/panes.ts';
 import { CompletionMenu } from '../../components/CompletionMenu.tsx';
 import { ModelPicker, useAgentModels } from '../../components/ModelPicker.tsx';
+import { VoiceButton } from '../../components/Voice.tsx';
+import { insertAt } from '../../lib/attachments.ts';
 import { effortsFor } from '../../lib/models.ts';
 import { Button, ChipSelect, ErrorText, Spinner, cx } from '../../components/ui.tsx';
 import { fitTextarea } from '../../lib/autoGrow.ts';
@@ -53,6 +55,16 @@ export function Composer(props: { sessionId: string }): ReactNode {
 
   const builtins = useMemo(() => ({ mcp: hasMcpList }), [hasMcpList]);
   const commands = useMemo(() => sessionCommands(advertised, builtins), [advertised, builtins]);
+  const machineId = useBizzi((s) => s.sessions[sessionId]?.machineId ?? null);
+  const workspaceId = useBizzi((s) => s.sessions[sessionId]?.workspaceId);
+  const dictated = (said: string): void => {
+    const el = ref.current;
+    const next = insertAt(text, el?.selectionStart ?? text.length, el?.selectionEnd ?? text.length, said);
+    pendingCaret.current = next.caret;
+    edit(next.text, next.caret);
+    // On touch, focusing would bring up the on-screen keyboard.
+    if (keyboard) el?.focus();
+  };
   const query = menuClosed ? null : slashQuery(text, caret);
   const menu = useMemo(
     () => (query === null ? [] : matchCommands(commands, query).map((c) => {
@@ -228,6 +240,7 @@ export function Composer(props: { sessionId: string }): ReactNode {
             />
             <div className="flex items-center gap-1">
               {caps?.images !== false ? <AttachImageButton draft={draft} disabled={closed} /> : null}
+              <VoiceButton key={`voice:${sessionId}`} machineId={machineId} workspaceId={workspaceId} draftId={sessionId} onText={dictated} disabled={closed} />
               <SessionChips key={sessionId} sessionId={sessionId} disabled={closed} />
               <UsageText sessionId={sessionId} />
               {canInterrupt ? (

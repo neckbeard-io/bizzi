@@ -43,6 +43,8 @@ mac:
       arch: [arm64, x64]
   identity: null # signed in scripts/release/build-desktop.ts (mac-signing.ts); notarization later
   hardenedRuntime: false
+  extendInfo:
+    NSMicrophoneUsageDescription: bizzi records what you say when you use voice input, and turns it into text on your own machines.
 
 linux:
   category: Development

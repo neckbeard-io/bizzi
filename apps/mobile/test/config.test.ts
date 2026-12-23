@@ -75,6 +75,8 @@ test('iOS project: bundle id and push token forwarding', () => {
 test('AndroidManifest: camera, deep link, no cleartext, no backup', () => {
   const m = read('android/app/src/main/AndroidManifest.xml');
   assert.match(m, /<uses-permission android:name="android\.permission\.CAMERA" \/>/);
+  assert.match(m, /<uses-permission android:name="android\.permission\.RECORD_AUDIO" \/>/);
+  assert.match(m, /<uses-permission android:name="android\.permission\.MODIFY_AUDIO_SETTINGS" \/>/);
   assert.match(m, /<uses-feature android:name="android\.hardware\.camera" android:required="false" \/>/);
   assert.match(m, /<action android:name="android\.intent\.action\.VIEW" \/>[\s\S]*?<category android:name="android\.intent\.category\.BROWSABLE" \/>[\s\S]*?<data android:scheme="bizzi" android:host="pair" \/>/);
   assert.doesNotMatch(m, /usesCleartextTraffic="true"/);
