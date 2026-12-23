@@ -980,6 +980,21 @@ export class BizziStore {
     return p;
   }
 
+  /**
+   * Load a model list, or ask again in the background when it is older than `maxAgeMs`: agents update
+   * themselves and gain models while a window stays open. The node answers from its cache unless the
+   * agent's version changed. A list that couldn't be loaded is left to `retryModels`.
+   */
+  freshenModels(machineId: string | null | undefined, agent: AgentKind, maxAgeMs = 60_000): Promise<readonly ModelOption[]> {
+    const key = modelsKey(machineId, agent);
+    const known = this.state.models[key];
+    const at = this.modelsLoadedAt.get(key);
+    if (known && (at === undefined || Date.now() - at < maxAgeMs)) return Promise.resolve(known);
+    return this.loadModels(machineId, agent);
+  }
+
+  /** ms epoch of the last successful load of each model list, by key. */
+  private readonly modelsLoadedAt = new Map<string, number>();
   private readonly modelsInflight = new Map<string, Promise<readonly ModelOption[]>>();
   /**
    * Model lists recorded empty because the machine couldn't be asked (offline, restarting), by key.
@@ -996,11 +1011,15 @@ export class BizziStore {
       const params: MethodParams<'agents.models'> = refresh ? { ...t, agent, refresh: true } : { ...t, agent };
       models = (await this.client.request('agents.models', params, { timeoutMs: 60_000 })).models;
       this.modelsFailed.delete(key);
+      this.modelsLoadedAt.set(key, Date.now());
     } catch (e) {
       this.logger.log('debug', 'agents.models failed', { machineId: t.machineId, agent, error: String(e) });
       // An older node that can't list models never will; anything else is worth asking again.
       if (isUnsupported(e)) this.modelsFailed.delete(key);
       else this.modelsFailed.set(key, { machineId, agent });
+      // A list that loaded before is still the best answer.
+      const known = this.state.models[key];
+      if (known?.length) return known;
     }
     this.patch({ models: { ...this.state.models, [key]: models } });
     return models;

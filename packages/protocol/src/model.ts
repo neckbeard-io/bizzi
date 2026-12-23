@@ -851,6 +851,8 @@ export function preferredProfile(prefs: UserPrefs | undefined, agent: AgentKind)
 export interface ModelOption {
   /** What `session.create` / `session.set` take as `model`. */
   id: string;
+  /** The full model id an alias stands for now ("opus" → "claude-opus-5-5"), when the agent says. */
+  resolvesTo?: string;
   /** Display name, when the agent gives one. */
   label?: string;
   description?: string;

@@ -105,12 +105,14 @@ export class AdapterRegistry {
 
   /**
    * The models an agent offers (`agents.models`): the structured adapter's `listModels`, else any
-   * adapter's fixed capability list. Cached per installed version for MODELS_CACHE_MS; a failed
+   * adapter's fixed capability list. Cached per installed version for MODELS_CACHE_MS (the version is
+   * looked up first, so an agent that updated itself is asked again); a failed
    * listing is logged and answers the fixed list (often empty), without caching.
    */
   async models(agent: AgentKind, refresh = false): Promise<ModelOption[]> {
     const forKind = this.adapters.filter((a) => a.agent === agent);
     if (forKind.length === 0) throw new BizziError('agent_unavailable', `no adapter for ${agent}`);
+    await this.#list(false).catch(() => undefined);
     const version = this.lastProbe(agent)?.version;
     const hit = this.#models.get(agent);
     if (!refresh && hit && hit.version === version && this.#now() - hit.at < MODELS_CACHE_MS) return hit.models.map((m) => ({ ...m }));

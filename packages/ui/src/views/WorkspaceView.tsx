@@ -15,13 +15,14 @@ import { useNewSessionRequest } from '../app/workspaceIntents.ts';
 import { findHive } from '../lib/hive.ts';
 import { agentModes, defaultAgent, resolveMode } from '../lib/newSession.ts';
 import { Icon } from '../components/icons.tsx';
-import { ModelPicker, effortsFor, useAgentModels } from '../components/ModelPicker.tsx';
+import { ModelName, ModelPicker, useAgentModels } from '../components/ModelPicker.tsx';
 import { MachineChip, WorkspaceTile, stripeStyle } from '../components/labels.tsx';
 import { Page, PageHeader } from '../components/layout.tsx';
 import { Badge, Button, Card, Disclosure, Empty, ErrorText, Field, IconButton, Input, Segmented, Select, Spinner, StatusBadge, cx } from '../components/ui.tsx';
 import { WidgetRow } from '../components/Widget.tsx';
 import { formatRelative } from '../lib/format.ts';
 import { filterSessionBlocks, matchScore, queryTokens, sessionHaystack, snippetParts, textSearchQuery } from '../lib/quickSwitch.ts';
+import { effortsFor } from '../lib/models.ts';
 import { routeHref } from '../lib/router.ts';
 import { AGENT_LABEL, BILLING_HINT, BILLING_LABEL, aheadBehind } from '../lib/states.ts';
 import { FanoutDialog } from './fanout/FanoutDialog.tsx';
@@ -381,7 +382,13 @@ function SessionRow(props: { session: SessionInfo; depth?: number; foreign?: boo
             <div className="truncate text-xs text-muted">
               {depth > 0 ? <span className="text-fg/80">helper · </span> : null}
               {AGENT_LABEL[s.agent]}
-              {s.model ? ` · ${s.model}` : ''} · {formatRelative(s.updatedAt)}
+              {s.model ? (
+                <>
+                  {' · '}
+                  <ModelName machineId={s.machineId} agent={s.agent} model={s.model} />
+                </>
+              ) : null}{' '}
+              · {formatRelative(s.updatedAt)}
               {s.forkedFrom ? ' · fork' : ''}
               {where ? ` · in ${where}` : ''}
             </div>

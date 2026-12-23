@@ -7,7 +7,8 @@ import { useHasKeyboard } from '../../app/device.ts';
 import { useAction, useFocusOnOpen } from '../../app/hooks.ts';
 import { usePane } from '../../app/panes.ts';
 import { CompletionMenu } from '../../components/CompletionMenu.tsx';
-import { ModelPicker, effortsFor, useAgentModels } from '../../components/ModelPicker.tsx';
+import { ModelPicker, useAgentModels } from '../../components/ModelPicker.tsx';
+import { effortsFor } from '../../lib/models.ts';
 import { Button, ChipSelect, ErrorText, Spinner, cx } from '../../components/ui.tsx';
 import { fitTextarea } from '../../lib/autoGrow.ts';
 import { useDraft } from '../../lib/drafts.ts';
@@ -225,7 +226,7 @@ export function Composer(props: { sessionId: string }): ReactNode {
             />
             <div className="flex items-center gap-1">
               {caps?.images !== false ? <AttachImageButton draft={draft} disabled={closed} /> : null}
-              <SessionChips sessionId={sessionId} disabled={closed} />
+              <SessionChips key={sessionId} sessionId={sessionId} disabled={closed} />
               <UsageText sessionId={sessionId} />
               {canInterrupt ? (
                 <Button size="sm" variant="secondary" icon="stop" busy={interrupt.busy} onClick={() => void interrupt.run()} title="Interrupt the current turn (Esc)">

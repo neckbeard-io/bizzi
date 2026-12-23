@@ -454,8 +454,8 @@ const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const MOCK_MODELS: Partial<Record<AgentKind, ModelOption[]>> = {
   claude: [
     { id: 'default', label: 'Default (recommended)', description: 'Opus · Best for everyday, complex tasks', isDefault: true, efforts: EFFORTS },
-    { id: 'opus', label: 'Opus', description: 'For complex work and everyday tasks', efforts: EFFORTS },
-    { id: 'sonnet', label: 'Sonnet', description: 'Most efficient for simpler tasks', efforts: EFFORTS },
+    { id: 'opus', resolvesTo: 'claude-opus-5-5', label: 'Opus', description: 'For complex work and everyday tasks', efforts: EFFORTS },
+    { id: 'sonnet', resolvesTo: 'claude-sonnet-5-5', label: 'Sonnet', description: 'Most efficient for simpler tasks', efforts: EFFORTS },
     { id: 'haiku', label: 'Haiku', description: 'Fastest for quick answers', efforts: EFFORTS },
   ],
   codex: [

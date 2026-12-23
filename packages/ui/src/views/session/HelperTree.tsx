@@ -5,6 +5,7 @@ import type { HelperTreeModel, HelperTreeNode } from '@bizzi/client';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { Icon } from '../../components/icons.tsx';
 import { AgentMark } from '../../components/marks.tsx';
+import { ModelName } from '../../components/ModelPicker.tsx';
 import { Badge, cx } from '../../components/ui.tsx';
 import { formatCost, formatTokens } from '../../lib/format.ts';
 import { routeHref } from '../../lib/router.ts';
@@ -77,6 +78,7 @@ export function HelperTree(props: { sessionId: string }): ReactNode {
 
 function TreeRow(props: { node: HelperTreeNode; root: boolean }): ReactNode {
   const n = props.node;
+  const machineId = useBizzi((x) => x.sessions[n.sessionId]?.machineId);
   return (
     <tr className={cx(props.root && 'text-muted')}>
       <td className="max-w-[260px] py-1">
@@ -92,7 +94,7 @@ function TreeRow(props: { node: HelperTreeNode; root: boolean }): ReactNode {
           )}
         </span>
       </td>
-      <td className="max-w-[140px] truncate text-muted">{n.model ?? '–'}</td>
+      <td className="max-w-[140px] truncate text-muted">{n.model ? <ModelName machineId={machineId} agent={n.agent} model={n.model} /> : '–'}</td>
       <td>{n.billing ? <Badge title={BILLING_HINT[n.billing]}>{BILLING_LABEL[n.billing]}</Badge> : <span className="text-muted">–</span>}</td>
       <td className="text-right tabular-nums">{n.context !== undefined ? `${Math.round(n.context * 100)}%` : '–'}</td>
       <td className="text-right tabular-nums">{n.tokens !== undefined ? formatTokens(n.tokens) : '–'}</td>
