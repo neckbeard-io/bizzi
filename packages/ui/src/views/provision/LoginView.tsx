@@ -1,6 +1,8 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import type { LoginState } from '@bizzi/client';
+import { failedInput } from '../../lib/authError.ts';
+import { resend } from '../session/SignIn.tsx';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { navigate, useAction, useMediaQuery } from '../../app/hooks.ts';
 import { usePaneAtLeast } from '../../app/panes.ts';
@@ -16,8 +18,8 @@ const TerminalView = lazy(() => import('../session/TerminalView.tsx').then((m) =
  * prints come in as `login.prompt` and become Open link / Copy code buttons, so the OAuth can be finished
  * in this device's browser even when the machine is headless.
  */
-export function LoginView(props: { sessionId: string }): ReactNode {
-  const { sessionId } = props;
+export function LoginView(props: { sessionId: string; from?: string }): ReactNode {
+  const { sessionId, from } = props;
   const store = useStore();
   const session = useBizzi((s) => s.loginSessions[sessionId] ?? s.sessions[sessionId] ?? null);
   const sessionsLoaded = useBizzi((s) => s.sessionsLoaded);
@@ -36,20 +38,30 @@ export function LoginView(props: { sessionId: string }): ReactNode {
   }, [store, sessionId]);
 
   const machineId = session?.machineId ?? null;
-  const toMachine = (): void => navigate(machineId ? { name: 'machine', machineId } : { name: 'machine' });
+  // Back to the session that asked for the login, else to the machine's page.
+  const leave = (): void => {
+    if (from) navigate({ name: 'session', sessionId: from, tab: 'chat' });
+    else navigate(machineId ? { name: 'machine', machineId } : { name: 'machine' });
+  };
+  const unsent = useBizzi((s) => (from ? failedInput(s.timelines[from]) : null));
+  const again = useAction(async () => {
+    if (!from || !unsent) return;
+    await resend(store, from, unsent);
+    done();
+  });
   // Leaving a login that hasn't finished closes it: no list shows login sessions, so it would linger unseen.
   const back = (): void => {
     if (!login?.result && status !== 'ended' && status !== 'failed') void store.stop(sessionId).catch(() => {});
-    toMachine();
+    leave();
   };
   const retry = useAction(async () => {
     if (!session) return;
     const next = await store.loginAgent({ machineId: session.machineId, agent: session.agent });
-    navigate({ name: 'login', sessionId: next.id }, { replace: true });
+    navigate({ name: 'login', sessionId: next.id, ...(from ? { from } : {}) }, { replace: true });
   });
   const done = (): void => {
     if (machineId) void store.loadAgents(machineId, true).catch(() => {});
-    toMachine();
+    leave();
   };
 
   if (!session) {
@@ -80,6 +92,9 @@ export function LoginView(props: { sessionId: string }): ReactNode {
       exited={exit}
       online={online}
       onDone={done}
+      backLabel={from ? 'Back to session' : 'Back to machine'}
+      onResend={unsent ? () => void again.run() : null}
+      resending={again.busy}
       onRetry={() => void retry.run()}
       retrying={retry.busy}
     />
@@ -118,7 +133,7 @@ export function LoginView(props: { sessionId: string }): ReactNode {
         back={back}
         actions={<StatusBadge status={status} prompt={prompt} />}
       />
-      <ErrorText error={openError ?? retry.error} className="m-3" />
+      <ErrorText error={openError ?? retry.error ?? again.error} className="m-3" />
       {side ? (
         <div className="flex min-h-0 flex-1">
           <aside className="w-[420px] shrink-0 overflow-y-auto border-r border-border bg-bg p-4">{helper}</aside>
@@ -142,6 +157,10 @@ function LoginHelper(props: {
   exited: { exitCode: number | null; signal?: string } | null;
   online: boolean;
   onDone: () => void;
+  backLabel: string;
+  /** Send the message that failed on the old login again and go back to its session. */
+  onResend: (() => void) | null;
+  resending: boolean;
   onRetry: () => void;
   retrying: boolean;
 }): ReactNode {
@@ -161,9 +180,16 @@ function LoginHelper(props: {
           </div>
           {result.message ? <div className="mt-1 text-xs text-muted">{result.message}</div> : null}
         </div>
-        <Button variant="primary" icon="check" onClick={props.onDone}>
-          Done
-        </Button>
+        <div className="flex flex-wrap justify-center gap-2">
+          {props.onResend ? (
+            <Button variant="primary" icon="send" busy={props.resending} disabled={!props.online} onClick={props.onResend}>
+              Send my message again
+            </Button>
+          ) : null}
+          <Button variant={props.onResend ? 'ghost' : 'primary'} icon={props.onResend ? undefined : 'check'} onClick={props.onDone}>
+            {props.onResend ? props.backLabel : 'Done'}
+          </Button>
+        </div>
       </div>
     );
   }
@@ -180,7 +206,7 @@ function LoginHelper(props: {
             Try again
           </Button>
           <Button variant="ghost" onClick={props.onDone}>
-            Back to machine
+            {props.backLabel}
           </Button>
         </div>
       </div>
@@ -199,7 +225,7 @@ function LoginHelper(props: {
             Try again
           </Button>
           <Button variant="ghost" onClick={props.onDone}>
-            Back to machine
+            {props.backLabel}
           </Button>
         </div>
       </div>

@@ -1704,6 +1704,10 @@
         "auth": {
           "$ref": "#/$defs/AgentAuthState"
         },
+        "authExpiresAt": {
+          "description": "When the login ends and has to be renewed by signing in again (ISO-8601), when the agent reports it.",
+          "type": "string"
+        },
         "account": {
           "description": "e.g. account email or plan, when the agent reports it",
           "type": "string"

@@ -7,6 +7,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 ## Unreleased
 
 ### Added
+- When an agent's login has run out, the error in the conversation has a **Sign in** button: it runs the login on that machine and shows the link and code here, so you can finish from any device. Then **Send my message again** picks up where it failed. Claude sessions also warn you in the last five days of a login, and the machine page shows the date it ends.
 - Right-click an image you've sent, in the conversation or enlarged, and pick **Copy image** to put it on the clipboard, ready to paste anywhere.
 - Click an HTML file an agent mentions in a reply (a report, a mockup) to open it in your browser from the desktop app; right-click it for **Copy path** and **Show in Finder**. A file on another machine opens as a copy when it's in the session's workspace, without the images, styles and scripts next to it. In a browser or on a phone you can copy its path.
 - See what a session needs from you without opening it: in the sidebar and on the Now page, **Approve**, **Log in**, **Budget**, **Decision** and **Question** pills (with a count when there are several) replace the single **Needs you** label, followed by the first thing it needs. That line now starts further left, so more of it fits, and a finished session you haven't looked at shows its answer there.

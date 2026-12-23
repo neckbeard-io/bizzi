@@ -201,7 +201,7 @@ function RouteView(props: { route: Route }): ReactNode {
     case 'pipeline':
       return <PipelineView key={r.pipelineId} pipelineId={r.pipelineId} />;
     case 'login':
-      return <LoginView key={r.sessionId} sessionId={r.sessionId} />;
+      return <LoginView key={r.sessionId} sessionId={r.sessionId} {...(r.from ? { from: r.from } : {})} />;
     case 'now':
       return <NowView />;
     case 'more':

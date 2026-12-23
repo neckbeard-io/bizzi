@@ -102,7 +102,7 @@ export function parseVersion(out: string): string | undefined {
 }
 
 /** Parse `claude auth status --json`. */
-export function parseAuthStatus(out: string): { auth: AgentAuthState; account?: string; notes: string[] } | undefined {
+export function parseAuthStatus(out: string): { auth: AgentAuthState; account?: string; expiresAt?: string; notes: string[] } | undefined {
   let j: Record<string, unknown>;
   try {
     j = JSON.parse(out) as Record<string, unknown>;
@@ -114,7 +114,9 @@ export function parseAuthStatus(out: string): { auth: AgentAuthState; account?: 
   if (typeof j.authMethod === 'string') notes.push(`auth method: ${j.authMethod}`);
   if (typeof j.apiProvider === 'string') notes.push(`api provider: ${j.apiProvider}`);
   const account = [j.email, j.account, j.orgName, j.organization].find((v): v is string => typeof v === 'string' && !!v);
-  return { auth: j.loggedIn ? 'ok' : 'missing', account, notes };
+  // Using Claude Code doesn't extend a login, so this date is when it stops working (reported since 2.1.318).
+  const expiresAt = j.loggedIn && typeof j.loginExpiresAt === 'string' && !Number.isNaN(Date.parse(j.loginExpiresAt)) ? j.loginExpiresAt : undefined;
+  return { auth: j.loggedIn ? 'ok' : 'missing', account, ...(expiresAt ? { expiresAt } : {}), notes };
 }
 
 async function credentialsHint(env: NodeJS.ProcessEnv): Promise<string | undefined> {
@@ -157,7 +159,7 @@ export async function probeClaude(opts: ProbeOptions = {}): Promise<AgentProbe> 
     const parsed = parseAuthStatus(auth.stdout);
     if (parsed) {
       notes.push(...parsed.notes);
-      return { agent: 'claude', installed: true, path: found.path, version, auth: parsed.auth, account: parsed.account, notes };
+      return { agent: 'claude', installed: true, path: found.path, version, auth: parsed.auth, account: parsed.account, ...(parsed.expiresAt ? { authExpiresAt: parsed.expiresAt } : {}), notes };
     }
     const hint = await credentialsHint(env);
     if (hint) notes.push(hint);

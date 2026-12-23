@@ -1268,12 +1268,27 @@ export class MockCore implements MockHost {
 
   // ---------------------------------------------------------------- scripted turns
 
+  /** Sessions that played their "expired login" turn: sent again, the message goes through. */
+  private failedLogins = new Set<string>();
+
   startTurn(sessionId: string, input: InputBlock[]): string {
     const turnId = id('t');
     const run: Run = { turnId, aborted: false, approvals: new Map() };
     this.runs.set(sessionId, run);
     this.emitS(sessionId, { type: 'turn.started', data: { turnId, input } });
     this.setStatus(sessionId, 'running');
+    // "expired login" in a prompt plays a turn that fails on the agent's login, to try signing in from the error.
+    if (input.some((b) => b.type === 'text' && /\bexpired login\b/i.test(b.text)) && !this.failedLogins.has(sessionId)) {
+      this.failedLogins.add(sessionId);
+      const message = 'Failed to authenticate: this login reached its time limit and cannot be renewed.';
+      setTimeout(() => {
+        this.runs.delete(sessionId);
+        this.emitS(sessionId, { type: 'error', data: { message, code: 'authentication_failed', fatal: false } });
+        this.emitS(sessionId, { type: 'turn.completed', data: { turnId, stopReason: 'error', error: message } });
+        this.setStatus(sessionId, 'idle');
+      }, 0);
+      return turnId;
+    }
     void this.playTurn(sessionId, run).catch((e: unknown) => {
       if (!(e instanceof Aborted)) this.emitS(sessionId, { type: 'error', data: { message: String(e), fatal: false } });
     });

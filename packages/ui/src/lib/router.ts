@@ -17,8 +17,8 @@ export type Route =
   | { name: 'fanout'; group: string }
   /** A pipeline run: its stages, gate and sessions (docs/pipelines.md). */
   | { name: 'pipeline'; pipelineId: string }
-  /** An `agent.login` terminal session with the login helper. */
-  | { name: 'login'; sessionId: string }
+  /** An `agent.login` terminal session with the login helper. `from`: the session to go back to afterwards. */
+  | { name: 'login'; sessionId: string; from?: string }
   /** What needs you, what's running and what just finished, on every machine (spec §11.1); `#/inbox` too. The phone's start page. */
   | { name: 'now' }
   /** The phone's "More" tab: Knowledge, Settings and the rest; on desktop it opens Settings. */
@@ -55,7 +55,8 @@ export function parseHash(hash: string): Route {
       return { name: 'settings', section };
     }
     case 'login':
-      return parts[1] ? { name: 'login', sessionId: parts[1] } : { name: 'machine' };
+      if (!parts[1]) return { name: 'machine' };
+      return { name: 'login', sessionId: parts[1], ...(parts[2] ? { from: parts[2] } : {}) };
     case 'w':
       return parts[1] ? { name: 'workspace', workspaceId: parts[1] } : { name: 'workspaces' };
     case 'fanout':
@@ -90,7 +91,7 @@ export function routeHref(r: Route): string {
     case 'settings':
       return r.section === 'general' ? '#/settings' : `#/settings/${r.section}`;
     case 'login':
-      return `#/login/${encodeURIComponent(r.sessionId)}`;
+      return `#/login/${encodeURIComponent(r.sessionId)}${r.from ? `/${encodeURIComponent(r.from)}` : ''}`;
     case 'workspaces':
       return '#/workspaces';
     case 'workspace':
