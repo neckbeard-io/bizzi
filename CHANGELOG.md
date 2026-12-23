@@ -55,6 +55,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - The hub's log now records who asked for each pairing code (device, kind and name, never the code) and, for every newly paired device or machine, whose code it used and where it connected from. So you can trace any machine on your hub back to the device that let it in.
 
 ### Fixed
+- The desktop app starts on a computer that has never run bizzi. Before, a fresh install stopped at "bizzi could not start its core" and stayed on "Still starting bizzi…".
 - New models show up in the model picker on their own after Claude Code (or another agent) updates itself, without reloading the window or the list.
 - A session's model keeps one name: it no longer switches from "Opus 5.5" to "claude-opus-5-5" once the first turn starts. Point at the name in the session header and lists to see the exact id.
 - Session names are summarized again when Claude Code logs in through a gateway such as LiteLLM (set in your Claude settings). Before, those sessions kept the first words of their first message. Helper sessions started without a name get a summarized name too.

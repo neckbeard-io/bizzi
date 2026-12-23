@@ -32,6 +32,15 @@ function candidate(dir: string, id: string): void {
   writeFileSync(join(dir, 'core', 'candidate.json'), JSON.stringify({ core: id, requestedAt: new Date().toISOString() }));
 }
 
+test('CoreSwitch: a first run, with no core dir yet, picks the bundled core', (t) => {
+  const dir = join(dataDir(t), 'not-created-yet');
+  const sw = new CoreSwitch({ dataDir: dir, bundledCoreId: BUNDLED });
+  assert.equal(sw.wanted(), BUNDLED);
+  assert.deepEqual(sw.next(), { id: BUNDLED, trial: false });
+  assert.equal(sw.readState().base, BUNDLED);
+  assert.deepEqual(readdirSync(join(dir, 'core')), ['state.json']);
+});
+
 test('CoreSwitch: a staged candidate is a trial, becomes current once ready, and falls back when it fails', (t) => {
   const dir = dataDir(t);
   stage(dir, BUNDLED);

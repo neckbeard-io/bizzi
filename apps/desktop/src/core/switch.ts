@@ -24,7 +24,7 @@
 //
 // Electron-free, so it is testable under plain Node.
 
-import { closeSync, existsSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const CORE_SWITCH_EXIT_CODE = 75;
@@ -102,6 +102,8 @@ export class CoreSwitch {
   #write(s: SwitchState): void {
     const file = join(this.root, STATE_FILE);
     const tmp = `${file}.tmp-${process.pid}`;
+    // A first run has no core dir yet: the bundled core is copied there only after it's picked.
+    mkdirSync(this.root, { recursive: true });
     writeFileSync(tmp, JSON.stringify({ ...s, updatedAt: new Date().toISOString() }, null, 2) + '\n');
     renameSync(tmp, file);
   }
