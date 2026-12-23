@@ -4801,6 +4801,10 @@
           "description": "What `session.create` / `session.set` take as `model`.",
           "type": "string"
         },
+        "resolvesTo": {
+          "description": "The full model id an alias stands for now (\"opus\" → \"claude-opus-5-5\"), when the agent says.",
+          "type": "string"
+        },
         "label": {
           "description": "Display name, when the agent gives one.",
           "type": "string"

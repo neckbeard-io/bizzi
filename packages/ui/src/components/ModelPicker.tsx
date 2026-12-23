@@ -5,11 +5,15 @@ import type { ReactNode } from 'react';
 import { modelsKey } from '@bizzi/client';
 import type { AgentKind, ModelOption } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../app/context.tsx';
+import { findModel, modelName } from '../lib/models.ts';
 import { ChipSelect, IconButton, Input, Select, Spinner, cx } from './ui.tsx';
 
 const OTHER = '\u0000other';
 
-/** The agent's models on a machine; loads them on first use. `undefined` while loading. */
+/**
+ * The agent's models on a machine; loads them on first use and checks for new ones each time a view
+ * that shows them opens. `undefined` while loading.
+ */
 export function useAgentModels(machineId: string | null | undefined, agent: AgentKind | '' | undefined): {
   models: readonly ModelOption[] | undefined;
   loading: boolean;
@@ -25,7 +29,10 @@ export function useAgentModels(machineId: string | null | undefined, agent: Agen
     void store.loadModels(machineId, agent, refresh).finally(() => setLoading(false));
   };
   useEffect(() => {
-    if (key && models === undefined && !loading) load(false);
+    if (!agent) return;
+    if (models === undefined) {
+      if (!loading) load(false);
+    } else void store.freshenModels(machineId, agent);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   return { models, loading: loading || (!!key && models === undefined), refresh: () => load(true) };
@@ -41,6 +48,12 @@ export function defaultModelHint(models: readonly ModelOption[] | undefined): st
   if (!d) return undefined;
   if (d.id === 'default') return d.description?.split(' · ')[0]?.trim() || undefined;
   return d.label ?? d.id;
+}
+
+/** A model's name as the picker shows it, with the exact id on hover. */
+export function ModelName(props: { machineId: string | null | undefined; agent: AgentKind; model: string }): ReactNode {
+  const models = useBizzi((s) => s.models[modelsKey(props.machineId, props.agent)]);
+  return <span title={props.model}>{modelName(models, props.model)}</span>;
 }
 
 /** Models to list as choices: the agent's alias for "no model" is the first option already. */
@@ -74,7 +87,9 @@ export function ModelPicker(props: {
   const { models: listed, loading, refresh } = useAgentModels(props.machineId, props.agent);
   const models: readonly ModelOption[] = listed && listed.length > 0 ? listed : (props.fixed ?? []).map((id) => ({ id }));
   const list = choices(models);
-  const known = props.value === '' || list.some((m) => m.id === props.value);
+  // A running session reports the full id; select the alias row that stands for it.
+  const current = props.value === '' ? undefined : findModel(list, props.value);
+  const selected = current?.id ?? props.value;
   const [typing, setTyping] = useState(false);
   const free = typing || (!loading && list.length === 0);
   const sm = props.size === 'sm' || !!props.bare;
@@ -149,7 +164,7 @@ export function ModelPicker(props: {
   const options = (
     <>
       <option value="">{defaultText}</option>
-      {!known ? <option value={props.value}>{props.value}</option> : null}
+      {props.value !== '' && !current ? <option value={props.value}>{modelName(undefined, props.value)}</option> : null}
       {list.map((m) => (
         <option key={m.id} value={m.id} title={m.description}>
           {modelLabel(m)}
@@ -165,11 +180,10 @@ export function ModelPicker(props: {
   };
 
   if (bare) {
-    const current = list.find((m) => m.id === props.value);
-    const shown = props.value === '' ? (hint ?? props.defaultLabel ?? 'default') : (current?.label ?? props.value);
+    const shown = props.value === '' ? (hint ?? props.defaultLabel ?? 'default') : modelName(list, props.value);
     return (
       <div className={cx('flex min-w-0 items-center gap-1', props.className)}>
-        <ChipSelect display={shown} title={`Model: ${props.value || defaultText}`} aria-label="Model" value={props.value} onChange={(e) => onSelect(e.target.value)}>
+        <ChipSelect display={shown} title={`Model: ${props.value || defaultText}`} aria-label="Model" value={selected} onChange={(e) => onSelect(e.target.value)}>
           {options}
         </ChipSelect>
         {loading ? <Spinner size={12} className="text-muted" /> : null}
@@ -179,16 +193,10 @@ export function ModelPicker(props: {
 
   return (
     <div className={cx('flex items-center gap-1', props.className)}>
-      <Select className={sm ? 'h-7 py-0 text-xs' : undefined} value={props.value} onChange={(e) => onSelect(e.target.value)}>
+      <Select className={sm ? 'h-7 py-0 text-xs' : undefined} value={selected} onChange={(e) => onSelect(e.target.value)}>
         {options}
       </Select>
       {loading ? <Spinner size={sm ? 12 : 14} className="text-muted" /> : refreshButton}
     </div>
   );
-}
-/** Effort levels to offer for a model: the model's own when the agent says, else the agent's. */
-export function effortsFor(models: readonly ModelOption[] | undefined, model: string, agentEfforts: readonly string[] | undefined): readonly string[] {
-  const id = model || models?.find((m) => m.isDefault)?.id;
-  const m = id ? models?.find((x) => x.id === id) : undefined;
-  return m?.efforts?.length ? m.efforts : (agentEfforts ?? []);
 }

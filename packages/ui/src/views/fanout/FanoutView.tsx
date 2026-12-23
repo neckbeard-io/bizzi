@@ -11,6 +11,7 @@ import { DiffBlock } from '../../components/DiffView.tsx';
 import { Icon } from '../../components/icons.tsx';
 import { AgentMark, Meter, StateSymbol } from '../../components/marks.tsx';
 import { Page, PageHeader } from '../../components/layout.tsx';
+import { ModelName } from '../../components/ModelPicker.tsx';
 import { Badge, Button, Card, Empty, ErrorText, Spinner, Tabs, cx } from '../../components/ui.tsx';
 import { formatCost } from '../../lib/format.ts';
 import { routeHref } from '../../lib/router.ts';
@@ -142,7 +143,7 @@ function RunCard(props: { run: FanoutRunModel }): ReactNode {
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium">
             {AGENT_LABEL[s.agent]}
-            {r.model ? <span className="font-normal text-muted"> · {r.model}</span> : null}
+            {r.model ? <span className="font-normal text-muted"> · <ModelName machineId={s.machineId} agent={s.agent} model={r.model} /></span> : null}
           </div>
           <div className="truncate font-mono text-[11px] text-muted">{r.branch ?? r.workspace?.name ?? (r.workspace ? '' : 'worktree removed')}</div>
         </div>

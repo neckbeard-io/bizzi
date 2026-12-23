@@ -12,6 +12,7 @@ import { useIsHub, useMachine, useMachineOnline, useShowMachine } from '../../ap
 import { Icon } from '../../components/icons.tsx';
 import { MachineChip, WorkspaceTile, stripeStyle } from '../../components/labels.tsx';
 import { PageHeader } from '../../components/layout.tsx';
+import { ModelName } from '../../components/ModelPicker.tsx';
 import { Button, Empty, ErrorText, IconButton, Spinner, StatusBadge, Tabs, cx } from '../../components/ui.tsx';
 import { STATUS_LABEL, errorInfo, machinePresence } from '../../lib/format.ts';
 import { statusSourceLabel } from '../../lib/states.ts';
@@ -187,7 +188,7 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
               </span>
             ) : null}
             <span className="shrink-0 capitalize">{session.agent}</span>
-            {session.model ? <span className="shrink-0">· {session.model}</span> : null}
+            {session.model ? <span className="shrink-0">· <ModelName machineId={session.machineId} agent={session.agent} model={session.model} /></span> : null}
             {showMachine && machine ? (
               <>
                 <span className="shrink-0">·</span>

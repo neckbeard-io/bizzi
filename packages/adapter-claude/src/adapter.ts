@@ -349,6 +349,7 @@ export function mergeHooks(own: Options['hooks'], extra: Options['hooks']): Opti
 /** An SDK model row as a ModelOption; the `default` row is the CLI's choice when no model is given. */
 export function toModelOption(m: ModelInfo): ModelOption {
   const out: ModelOption = { id: m.value };
+  if (m.resolvedModel && m.resolvedModel !== m.value) out.resolvesTo = m.resolvedModel;
   if (m.displayName && m.displayName !== m.value) out.label = m.displayName;
   if (m.description) out.description = m.description;
   if (m.value === 'default') out.isDefault = true;

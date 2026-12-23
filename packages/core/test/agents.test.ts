@@ -3,7 +3,8 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BizziError, type ModelOption } from '@bizzi/protocol';
+import { BizziError, type AgentProbe, type ModelOption } from '@bizzi/protocol';
+import { AdapterRegistry, PROBE_CACHE_MS, nullLogger } from '../src/index.ts';
 import { FakeAdapter } from '../src/testing/index.ts';
 import { makeNode, tempDir } from './helpers.ts';
 
@@ -89,4 +90,23 @@ test('agents.models: the adapter lists them, cached; the fixed capability list o
   assert.deepEqual((await node.call('agents.models', { agent: 'codex' })).models, [{ id: 'fake-model' }, { id: 'fake-model-large' }]);
   await assert.rejects(node.call('agents.models', { agent: 'agy' }), { code: 'agent_unavailable' });
   await assert.rejects(node.call('agents.models', { agent: 'bogus' as never }), { code: 'bad_request' });
+});
+
+test('agents.models: an agent that updated itself is asked for its models again', async () => {
+  let version = '1.0.0';
+  let now = 0;
+  class Updating extends FakeAdapter {
+    override async probe(): Promise<AgentProbe> {
+      return { ...(await super.probe()), version };
+    }
+    async listModels(): Promise<ModelOption[]> {
+      return [{ id: `model-of-${version}` }];
+    }
+  }
+  const registry = new AdapterRegistry([new Updating({ agent: 'claude' })], nullLogger, () => now);
+  assert.deepEqual(await registry.models('claude'), [{ id: 'model-of-1.0.0' }]);
+  version = '1.1.0';
+  assert.deepEqual(await registry.models('claude'), [{ id: 'model-of-1.0.0' }], 'the version check itself is cached');
+  now += PROBE_CACHE_MS;
+  assert.deepEqual(await registry.models('claude'), [{ id: 'model-of-1.1.0' }]);
 });

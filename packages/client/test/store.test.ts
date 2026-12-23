@@ -301,6 +301,27 @@ test('a model list the machine could not give is asked for again once it is back
   assert.equal(server.requests.filter((r) => r.method === 'agents.models').length, after);
 });
 
+test('freshenModels asks again for an old model list and keeps it when that fails', async (t) => {
+  const { server, store, scheduler } = await setup(t);
+  let models = [{ id: 'old' }];
+  let fail = false;
+  server.handlers.set('agents.models', () => {
+    if (fail) throw new BizziError('machine_offline', 'restarting');
+    return { models };
+  });
+  const shown = () => (scheduler.flush(), store.getState().models['m_1:claude']);
+  await store.freshenModels('m_1', 'claude');
+  assert.deepEqual(shown(), [{ id: 'old' }]);
+  models = [{ id: 'new' }];
+  await store.freshenModels('m_1', 'claude');
+  assert.deepEqual(shown(), [{ id: 'old' }], 'a recent list is kept');
+  await store.freshenModels('m_1', 'claude', 0);
+  assert.deepEqual(shown(), [{ id: 'new' }]);
+  fail = true;
+  await store.freshenModels('m_1', 'claude', 0);
+  assert.deepEqual(shown(), [{ id: 'new' }]);
+});
+
 test('an older node that cannot list models is not asked again', async (t) => {
   const { server, store, scheduler } = await setup(t);
   // The fake server answers `unsupported` for methods without a handler.
