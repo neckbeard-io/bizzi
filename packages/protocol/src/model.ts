@@ -217,6 +217,20 @@ export interface AgentProbe {
   staleSessions?: number;
 }
 
+/** Voice input on a machine: whether it can turn recordings into text (spec §11.6). */
+export interface VoiceStatus {
+  /** `missing`: the speech model has to be downloaded first. `unsupported`: the engine doesn't run on this machine. */
+  state: 'unsupported' | 'missing' | 'downloading' | 'ready';
+  /** The model's name, e.g. "Parakeet v3". */
+  model: string;
+  /** Size of the download. */
+  sizeBytes: number;
+  /** state 'downloading'. */
+  receivedBytes?: number;
+  /** state 'missing': why the last download failed. */
+  error?: string;
+}
+
 export type AgentSupport = 'ok' | 'untested' | 'unsupported';
 
 export interface AgentRemedy {

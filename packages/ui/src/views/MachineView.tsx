@@ -18,6 +18,7 @@ import { parseTags } from '../lib/knowledge.ts';
 import { LABEL_COLOR_NAME } from '../lib/labels.ts';
 import { agentActions, hasUpdate } from '../lib/provision.ts';
 import { AGENT_LABEL, BILLING_HINT, BILLING_LABEL, RESTART_POLICY_LABEL, UPDATE_POLICY_LABEL, pendingUpdatesLabel } from '../lib/states.ts';
+import { VoicePanel } from '../components/Voice.tsx';
 import { KeepAwakePanel } from './settings/KeepAwakePanel.tsx';
 import { UpdateControls } from './settings/FleetSettings.tsx';
 import { MODE_LABEL, TRACK_LABEL, runningVersion, shortCommit, updatePrefs } from '../lib/fleet.ts';
@@ -120,6 +121,13 @@ export function MachineView(props: { machineId?: string }): ReactNode {
         <>
           <SectionTitle>Machine settings · keep awake</SectionTitle>
           <KeepAwakePanel machine={machine} online={online} />
+        </>
+      ) : null}
+
+      {machine && machine.roles.includes('node') ? (
+        <>
+          <SectionTitle>Machine settings · voice input</SectionTitle>
+          <VoicePanel machineId={machineId} online={online} />
         </>
       ) : null}
 

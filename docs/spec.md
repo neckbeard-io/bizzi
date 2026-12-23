@@ -660,6 +660,17 @@ Status: built 2026-12-19. Agents often answer with a file to look at (a report, 
 
 Open: should other files an agent names (images, PDFs, source) open too, in the Files tab or the default app?
 
+### 11.6 Voice input
+
+Status: built 2026-12-23. Tap the microphone in a message box, talk, tap again; the text lands at the caret, to edit and send. Nothing is sent by itself.
+
+- **Where it runs:** on the machine that runs the session (Ask: the machine it would go to), so phones and browsers need nothing but a microphone and recordings stay on your machines. `voice.transcribe` takes 16 kHz mono PCM, 5 minutes at most (a hub drops a connection with more than 16 MB waiting).
+- **Model:** Parakeet TDT 0.6B v3 (int8, CC BY 4.0) through `sherpa-onnx-node`, on the CPU. Chosen on 25 coding prompts in a real voice: as accurate as Whisper large-v3-turbo and several times faster. It isn't shipped: `voice.install` fetches it from Hugging Face, pinned to a commit and checked by hash, into `<data dir>/voice`. `voice.status` has the progress; nothing goes on the global channel, which is kept and replayed.
+- **Own process:** the model takes 1–2 GB and decoding blocks, so it runs in a forked worker that quits after 5 idle minutes.
+- **Your words:** the workspace's names (recently changed files, packages, scripts, branch) and common tools bias the recognizer. A fix-up pass then writes spoken forms as they're typed (`packages slash UI` → `packages/ui`). A workspace's own names need their separators said, so ordinary English isn't turned into file names.
+- **Privacy:** recordings are never written to disk and what was said is never logged.
+- **Microphone access:** the desktop shell allows audio capture only. The browser needs HTTPS. Android and iOS need an app build that declares the permission.
+
 ## 12. Orchestration
 
 Three things that look alike:

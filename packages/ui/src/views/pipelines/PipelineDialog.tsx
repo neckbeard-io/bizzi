@@ -5,6 +5,8 @@ import type { AgentKind, PipelineSpec, WorkspaceInfo } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { navigate, useAction } from '../../app/hooks.ts';
 import { Button, Checkbox, ErrorText, Field, Input, Modal, Select, Textarea } from '../../components/ui.tsx';
+import { VoiceButton } from '../../components/Voice.tsx';
+import { insertAt } from '../../lib/attachments.ts';
 import { AGENT_LABEL, BILLING_LABEL } from '../../lib/states.ts';
 
 type Role = 'planner' | 'implementer' | 'reviewer';
@@ -95,6 +97,9 @@ export function PipelineDialog(props: { workspace: WorkspaceInfo; onClose: () =>
         <Field label="Task" hint="What {{task}} expands to in every stage's prompt">
           <Textarea rows={4} value={task} onChange={(e) => setTask(e.target.value)} placeholder="Add retry with backoff to the webhook sender" autoFocus />
         </Field>
+        <div className="-mt-2">
+          <VoiceButton machineId={ws.machineId} workspaceId={ws.id} onText={(said) => setTask((t) => insertAt(t, t.length, t.length, said).text)} />
+        </div>
         <Field label="Title" hint="Default: the task's first line">
           <Input value={title} onChange={(e) => setTitle(e.target.value)} />
         </Field>

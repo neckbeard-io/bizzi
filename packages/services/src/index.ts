@@ -13,6 +13,7 @@ import { createProvisioningExtension, type ProvisioningExtension, type Provision
 import { PolicyStore, POLICIES_FILE } from './policies.ts';
 import { createDefaultSecretBackend, type SecretBackend } from './secrets/backends.ts';
 import { SecretStore } from './secrets/store.ts';
+import { createVoiceExtension, type VoiceExtension, type VoiceOptions } from './voice/index.ts';
 import { createUpdatesExtension, type UpdatesExtension, type UpdatesOptions } from './updates.ts';
 import type { NodeExtension } from './types.ts';
 import { createWidgetsExtension, type WidgetsExtension, type WidgetsOptions } from './widgets/runtime.ts';
@@ -64,6 +65,7 @@ export {
   type PolicyStoreOptions,
 } from './policies.ts';
 export { createUpdatesExtension, type UpdatesExtension, type UpdatesOptions } from './updates.ts';
+export * from './voice/index.ts';
 export { InstallWatcher, type InstallWatcherOptions, type WatchFn, type Watcher } from './watch.ts';
 export {
   EncryptedFileBackend,
@@ -139,6 +141,8 @@ export interface ServicesOptions {
   updates?: Omit<UpdatesOptions, 'assessor' | 'policies'>;
   /** agy quota polling (`agy -p /usage`, spends nothing); only runs when agy is installed. `false` turns it off. */
   agyUsage?: AgyUsageOptions | false;
+  /** Voice input; the model goes to `<dataDir>/voice`. `false` leaves voice.* unimplemented. */
+  voice?: Partial<VoiceOptions> | false;
 }
 
 export interface Services {
@@ -150,6 +154,7 @@ export interface Services {
   knowledge?: KnowledgeExtension;
   widgets?: WidgetsExtension;
   agyUsage?: AgyUsageExtension;
+  voice?: VoiceExtension;
 }
 
 /**
@@ -205,9 +210,10 @@ export async function createServices(opts: ServicesOptions): Promise<Services> {
     store === false ? undefined : createKnowledgeExtension({ store, ...(opts.claudeHome ? { claudeHome: opts.claudeHome } : {}) });
   const widgets = opts.widgets === false ? undefined : createWidgetsExtension({ ...opts.widgets, secret: secretLookup(secrets) });
   const agyUsage = opts.agyUsage === false ? undefined : createAgyUsageExtension(opts.agyUsage ?? {});
+  const voice = opts.voice === false ? undefined : createVoiceExtension({ dir: join(opts.dataDir, 'voice'), ...opts.voice });
   opts.logger?.log('info', 'services ready', { secrets: backend.name, knowledge: knowledge !== undefined, widgets: widgets?.dir ?? false });
   return {
-    extensions: [provisioning, login, updates, ...(knowledge ? [knowledge] : []), ...(widgets ? [widgets] : []), ...(agyUsage ? [agyUsage] : [])],
+    extensions: [provisioning, login, updates, ...(knowledge ? [knowledge] : []), ...(widgets ? [widgets] : []), ...(agyUsage ? [agyUsage] : []), ...(voice ? [voice] : [])],
     secrets,
     provisioning,
     login,
@@ -215,5 +221,6 @@ export async function createServices(opts: ServicesOptions): Promise<Services> {
     ...(knowledge ? { knowledge } : {}),
     ...(widgets ? { widgets } : {}),
     ...(agyUsage ? { agyUsage } : {}),
+    ...(voice ? { voice } : {}),
   };
 }

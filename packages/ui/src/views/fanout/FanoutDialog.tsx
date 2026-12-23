@@ -21,6 +21,8 @@ import { navigate, useAction } from '../../app/hooks.ts';
 import { Icon } from '../../components/icons.tsx';
 import { Badge, Button, ErrorText, Field, IconButton, Input, Modal, Select, Textarea, cx } from '../../components/ui.tsx';
 import { ModelPicker } from '../../components/ModelPicker.tsx';
+import { VoiceButton } from '../../components/Voice.tsx';
+import { insertAt } from '../../lib/attachments.ts';
 import { AGENT_LABEL, BILLING_HINT, BILLING_LABEL } from '../../lib/states.ts';
 
 const MAX_RUNS = 6;
@@ -162,6 +164,9 @@ export function FanoutDialog(props: { workspace: WorkspaceInfo; onClose: () => v
           <Field label="Prompt" hint="Sent unchanged to every run.">
             <Textarea autoFocus rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="What should each run do?" />
           </Field>
+          <div className="-mt-2">
+            <VoiceButton machineId={ws.machineId} workspaceId={ws.id} onText={(said) => setPrompt((t) => insertAt(t, t.length, t.length, said).text)} />
+          </div>
           <Field label="Branch prefix" hint={`Each run gets its own worktree on ${fanoutBranch(branchPrefix || 'prefix', 1, runs[0]?.agent ?? 'claude')}, …, from ${git?.branch ?? 'HEAD'}.`}>
             <Input value={branchPrefix} onChange={(e) => setPrefix(e.target.value)} spellCheck={false} autoCapitalize="off" className="font-mono" />
           </Field>

@@ -68,6 +68,7 @@ import type {
   UpdatePolicy,
   UserPrefs,
   WebPushSubscription,
+  VoiceStatus,
   WidgetValue,
   WorkspaceInfo,
 } from './model.ts';
@@ -409,6 +410,17 @@ export interface Methods {
   /** On a hub without machineId: every online machine's widgets. */
   'widgets.list': { params: MachineTarget; result: { widgets: WidgetValue[] } };
   'widget.refresh': { params: MachineTarget & { widgetId: string }; result: { widget: WidgetValue } };
+  // ---- voice input (spec §11.6)
+  'voice.status': { params: MachineTarget; result: { voice: VoiceStatus } };
+  /** Start downloading the speech model; returns at once, `voice.status` has the progress. */
+  'voice.install': { params: MachineTarget; result: { voice: VoiceStatus } };
+  /** Stop a download, or delete the model. */
+  'voice.uninstall': { params: MachineTarget; result: { voice: VoiceStatus } };
+  /**
+   * Turn a recording into text: 16-bit little-endian mono PCM at 16 kHz, 5 minutes at most. `workspaceId`
+   * brings in that workspace's names (files, packages, scripts), so they come out as they're written.
+   */
+  'voice.transcribe': { params: MachineTarget & { pcmBase64: string; workspaceId?: string }; result: { text: string } };
   /**
    * Learned starting context per agent, model and workspace (usage.md §2). `workspaceId` narrows to one
    * workspace; on a hub without machineId or workspaceId: every online machine's baselines.

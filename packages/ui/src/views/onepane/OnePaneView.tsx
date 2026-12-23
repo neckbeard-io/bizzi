@@ -5,7 +5,7 @@
 // included, as the labeled set for choosing a classifier.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { selectMachineList } from '@bizzi/client';
+import { selectMachineList, selectTargetMachineId } from '@bizzi/client';
 import type { AgentKind, MachineInfo, RouteCandidate, RouteDecisionInput, RouteSuggestion, WorkspaceInfo } from '@bizzi/protocol';
 import { openAddWorkspace } from '../../app/addWorkspace.ts';
 import { useBizzi, useStore } from '../../app/context.tsx';
@@ -14,6 +14,8 @@ import { navigate, useAction, useFocusOnOpen } from '../../app/hooks.ts';
 import { Icon } from '../../components/icons.tsx';
 import { PageHeader } from '../../components/layout.tsx';
 import { Button, ErrorText, Input, Kbd, Modal, Spinner, cx } from '../../components/ui.tsx';
+import { VoiceButton } from '../../components/Voice.tsx';
+import { insertAt } from '../../lib/attachments.ts';
 import { fitTextarea } from '../../lib/autoGrow.ts';
 import { useDraft } from '../../lib/drafts.ts';
 import { errorInfo, isBusy } from '../../lib/format.ts';
@@ -335,6 +337,16 @@ function RouteComposer(props: { sessionId?: string; onMakeRule: (workspaceId: st
     if (!value.trim()) setChanging(false);
   };
 
+  const selectedMachine = useBizzi(selectTargetMachineId);
+  const voiceAt = continuing && session ? session : target;
+  const dictated = (said: string): void => {
+    const el = ref.current;
+    const next = insertAt(text, el?.selectionStart ?? text.length, el?.selectionEnd ?? text.length, said);
+    pendingCaret.current = next.caret;
+    onEdit(next.text, next.caret);
+    if (keyboard) el?.focus();
+  };
+
   const sending = start.busy || route.busy || followUp.busy;
   const error = start.error ?? route.error ?? followUp.error;
   const placeholder = continuing ? (busy ? (canSteer ? 'Steer the agent while it works…' : 'The agent is working…') : 'Follow up, or @machine #workspace /agent to go elsewhere…') : 'What do you want done?';
@@ -350,6 +362,9 @@ function RouteComposer(props: { sessionId?: string; onMakeRule: (workspaceId: st
             <AttachmentTray draft={draft} />
             <div className="flex items-end gap-2">
               {images ? <AttachImageButton draft={draft} /> : null}
+              <span className="mb-0.5">
+                <VoiceButton key={sessionId ?? 'ask'} machineId={voiceAt?.machineId ?? selectedMachine} workspaceId={voiceAt?.workspaceId} draftId={sessionId ?? 'ask'} onText={dictated} />
+              </span>
               <textarea
                 ref={ref}
                 data-message-box

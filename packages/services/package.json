@@ -14,7 +14,8 @@
     "@bizzi/core": "*",
     "@bizzi/knowledge": "*",
     "@bizzi/protocol": "*",
-    "@bizzi/provision": "*"
+    "@bizzi/provision": "*",
+    "sherpa-onnx-node": "2.0.4"
   },
   "devDependencies": {
     "@bizzi/pty": "*"

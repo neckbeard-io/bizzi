@@ -515,6 +515,41 @@
         "$ref": "#/$defs/result:widget.refresh"
       }
     },
+    "voice.status": {
+      "params": {
+        "$ref": "#/$defs/params:voice.status"
+      },
+      "result": {
+        "$ref": "#/$defs/result:voice.status"
+      }
+    },
+    "voice.install": {
+      "description": "Start downloading the speech model; returns at once, `voice.status` has the progress.",
+      "params": {
+        "$ref": "#/$defs/params:voice.install"
+      },
+      "result": {
+        "$ref": "#/$defs/result:voice.install"
+      }
+    },
+    "voice.uninstall": {
+      "description": "Stop a download, or delete the model.",
+      "params": {
+        "$ref": "#/$defs/params:voice.uninstall"
+      },
+      "result": {
+        "$ref": "#/$defs/result:voice.uninstall"
+      }
+    },
+    "voice.transcribe": {
+      "description": "Turn a recording into text: 16-bit little-endian mono PCM at 16 kHz, 5 minutes at most. `workspaceId` brings in that workspace's names (files, packages, scripts), so they come out as they're written.",
+      "params": {
+        "$ref": "#/$defs/params:voice.transcribe"
+      },
+      "result": {
+        "$ref": "#/$defs/result:voice.transcribe"
+      }
+    },
     "baselines.list": {
       "description": "Learned starting context per agent, model and workspace (usage.md §2). `workspaceId` narrows to one workspace; on a hub without machineId or workspaceId: every online machine's baselines.",
       "params": {
@@ -4730,6 +4765,10 @@
         "usage.list",
         "widgets.list",
         "widget.refresh",
+        "voice.status",
+        "voice.install",
+        "voice.uninstall",
+        "voice.transcribe",
         "baselines.list",
         "orchestration.settings.get",
         "orchestration.settings.set",
@@ -6587,6 +6626,82 @@
             },
             "params": {
               "$ref": "#/$defs/params:widget.refresh"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "voice.status"
+            },
+            "params": {
+              "$ref": "#/$defs/params:voice.status"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "voice.install"
+            },
+            "params": {
+              "$ref": "#/$defs/params:voice.install"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "voice.uninstall"
+            },
+            "params": {
+              "$ref": "#/$defs/params:voice.uninstall"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "voice.transcribe"
+            },
+            "params": {
+              "$ref": "#/$defs/params:voice.transcribe"
             }
           }
         },
@@ -9751,6 +9866,43 @@
         }
       }
     },
+    "VoiceStatus": {
+      "description": "Voice input on a machine: whether it can turn recordings into text (spec §11.6).",
+      "type": "object",
+      "properties": {
+        "state": {
+          "description": "`missing`: the speech model has to be downloaded first. `unsupported`: the engine doesn't run on this machine.",
+          "type": "string",
+          "enum": [
+            "unsupported",
+            "missing",
+            "downloading",
+            "ready"
+          ]
+        },
+        "model": {
+          "description": "The model's name, e.g. \"Parakeet v3\".",
+          "type": "string"
+        },
+        "sizeBytes": {
+          "description": "Size of the download.",
+          "type": "number"
+        },
+        "receivedBytes": {
+          "description": "state 'downloading'.",
+          "type": "number"
+        },
+        "error": {
+          "description": "state 'missing': why the last download failed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "model",
+        "sizeBytes"
+      ]
+    },
     "WebPushPayload": {
       "type": "object",
       "properties": {
@@ -12636,6 +12788,36 @@
     "params:usage.list": {
       "$ref": "#/$defs/Empty"
     },
+    "params:voice.install": {
+      "$ref": "#/$defs/MachineTarget"
+    },
+    "params:voice.status": {
+      "$ref": "#/$defs/MachineTarget"
+    },
+    "params:voice.transcribe": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/MachineTarget"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "pcmBase64": {
+              "type": "string"
+            },
+            "workspaceId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "pcmBase64"
+          ]
+        }
+      ]
+    },
+    "params:voice.uninstall": {
+      "$ref": "#/$defs/MachineTarget"
+    },
     "params:widget.refresh": {
       "allOf": [
         {
@@ -14055,6 +14237,50 @@
       },
       "required": [
         "accounts"
+      ]
+    },
+    "result:voice.install": {
+      "type": "object",
+      "properties": {
+        "voice": {
+          "$ref": "#/$defs/VoiceStatus"
+        }
+      },
+      "required": [
+        "voice"
+      ]
+    },
+    "result:voice.status": {
+      "type": "object",
+      "properties": {
+        "voice": {
+          "$ref": "#/$defs/VoiceStatus"
+        }
+      },
+      "required": [
+        "voice"
+      ]
+    },
+    "result:voice.transcribe": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "result:voice.uninstall": {
+      "type": "object",
+      "properties": {
+        "voice": {
+          "$ref": "#/$defs/VoiceStatus"
+        }
+      },
+      "required": [
+        "voice"
       ]
     },
     "result:widget.refresh": {

@@ -49,6 +49,10 @@
     <!-- QR scanning for pairing. The camera is optional: pairing also works by typing the code. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- Voice input: the WebView asks for the microphone on the first recording. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- Push (scaffold): Android 13+ runtime permission, requested only when push is enabled. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 </manifest>

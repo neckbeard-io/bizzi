@@ -291,8 +291,15 @@ async function onReady(): Promise<void> {
   });
 
   const ses = session.defaultSession;
-  ses.setPermissionRequestHandler((_wc, permission, cb) => cb(ALLOWED_PERMISSIONS.has(permission)));
-  ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission));
+  // Voice input records sound; nothing in bizzi uses a camera.
+  ses.setPermissionRequestHandler((_wc, permission, cb, details) => {
+    const media = permission === 'media' ? ((details as { mediaTypes?: string[] }).mediaTypes ?? []) : [];
+    if (media.length === 0 || media.some((t) => t !== 'audio')) return cb(ALLOWED_PERMISSIONS.has(permission));
+    // macOS has its own say: ask it here, so a refusal is an error the page can explain instead of a silent wait.
+    if (!isMac) return cb(true);
+    systemPreferences.askForMediaAccess('microphone').then(cb, () => cb(false));
+  });
+  ses.setPermissionCheckHandler((_wc, permission, _origin, details) => ALLOWED_PERMISSIONS.has(permission) || (permission === 'media' && details.mediaType === 'audio'));
   ses.webRequest.onHeadersReceived((details, cb) => {
     if (details.resourceType !== 'mainFrame' && details.resourceType !== 'subFrame') return cb({});
     cb({ responseHeaders: { ...details.responseHeaders, 'Content-Security-Policy': [csp()] } });
