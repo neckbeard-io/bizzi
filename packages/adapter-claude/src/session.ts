@@ -679,6 +679,18 @@ export class ClaudeSession implements AdapterSession {
         }
         return;
       }
+      case 'model_fallback' as string: {
+        // The model can't be used at all (a gateway that doesn't offer what an alias now stands for): stay on
+        // the one that answered. Otherwise every turn fails over again, and a resume, which names the model
+        // outright, fails for good. Other triggers (overload) pass, so the session keeps its model.
+        if (m.trigger === 'last_resort' && typeof m.fallback_model === 'string' && m.fallback_model && m.original_model === this.#info.model) {
+          const model = m.fallback_model;
+          this.#info.model = model;
+          this.#emit({ type: 'session.info', data: { model } });
+          void this.#q?.setModel(model).catch((err: unknown) => this.#log.log('warn', 'could not stay on the fallback model', { model, err }));
+        }
+        return this.#raw(m);
+      }
       case 'status': {
         if (typeof m.permissionMode === 'string' && m.permissionMode !== this.#info.permissionMode) {
           this.#info.permissionMode = m.permissionMode;

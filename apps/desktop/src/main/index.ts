@@ -152,7 +152,7 @@ let loadedConn: BizziConnection | null | undefined;
 let smokeSettle: (() => void) | null = null;
 
 /** Fleet updates switch the core onto staged ones (core/switch.ts); only for cores that run from copies. */
-const switcher = bundledCoreId ? new CoreSwitch({ dataDir, bundledCoreId, logFile }) : undefined;
+const switcher = bundledCoreId ? new CoreSwitch({ dataDir, bundledCoreId, logFile, build: readBundleStamp(process.resourcesPath) }) : undefined;
 const manager = new CoreManager({
   dataDir,
   logFile,

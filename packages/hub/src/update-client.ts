@@ -60,9 +60,15 @@ export interface UpdateClientOptions {
   restart: (code: number) => Promise<void> | void;
   logger?: Logger;
   fetch?: typeof fetch;
-  /** Wait this long for a moment with no turn running before draining anyway (default 5 min). */
+  /**
+   * Wait this long for a moment with no turn running before draining anyway (default 7 min). Messages are
+   * still accepted meanwhile. Turns waiting for the user's answer don't count.
+   */
   idleWaitMs?: number;
-  /** How long the drain lets running turns finish; the rest are cut off and continue (default 120 s). */
+  /**
+   * How long the drain lets running turns finish; the rest are cut off and continue (default 5 s). No message
+   * is accepted while draining, so it is short: the time for turns to finish is `idleWaitMs`.
+   */
   drainMs?: number;
   /** A new core must be linked within this long of its start (default 60 s, §5.1). */
   healthTimeoutMs?: number;
@@ -339,14 +345,14 @@ export class UpdateClient {
         return;
       }
       const sessions = this.#o.node.sessions;
-      const idleUntil = Date.now() + (this.#o.idleWaitMs ?? 5 * 60_000);
-      if (sessions.activeTurns() > 0) stage('staged', 'waiting for running turns to finish');
-      while (sessions.activeTurns() > 0 && Date.now() < idleUntil && live()) await sleep(250);
+      const idleUntil = Date.now() + (this.#o.idleWaitMs ?? 7 * 60_000);
+      if (sessions.workingTurns() > 0) stage('staged', 'waiting for running turns to finish');
+      while (sessions.workingTurns() > 0 && Date.now() < idleUntil && live()) await sleep(250);
       if (!live()) return;
       const code = installer.switchTo(coreId, `fleet update to ${m.version}`);
       job.phase = 'draining';
       this.#set({ ...this.#persisted!, switched: true, state: this.#state(m.version, 'draining') });
-      const drained = await this.#o.node.drain(this.#o.drainMs ?? 120_000);
+      const drained = await this.#o.node.drain(this.#o.drainMs ?? 5_000);
       if (!drained) this.#log.log('warn', 'drain timed out; running turns continue on the new core', { activeTurns: sessions.activeTurns() });
       job.phase = 'restarting';
       this.#set({ ...this.#persisted!, state: this.#state(m.version, 'restarting') });

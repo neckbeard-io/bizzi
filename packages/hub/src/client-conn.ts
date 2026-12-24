@@ -225,11 +225,14 @@ export class ClientConn implements ClientHandle {
           return;
         }
         for (const ev of page) {
+          // Before every event, not once a page: a window that opens replays dozens of channels at once, and
+          // together their pages would pass maxBuffered and get a healthy client closed as a slow one.
+          while (!this.#closed && this.#ws.bufferedAmount > REPLAY_HIGH_WATER) await new Promise((r) => setTimeout(r, 10));
+          if (sub.cancelled || this.#closed) return;
           this.#send(ev);
           sub.cursor = ev.seq;
         }
         await new Promise((r) => setImmediate(r));
-        while (!this.#closed && this.#ws.bufferedAmount > REPLAY_HIGH_WATER) await new Promise((r) => setTimeout(r, 10));
       }
     } catch (err) {
       this.#log.log('error', 'replay failed', { ch, err });

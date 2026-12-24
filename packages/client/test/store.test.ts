@@ -383,3 +383,29 @@ test('event pacing: a lone event shows on the next frame, a stream at most every
   scheduler.flush();
   assert.equal(text(), 'abcd');
 });
+
+test('a message a restarting machine refuses is sent again until it is back; other refusals are not', async (t) => {
+  const { server, store } = await setup(t);
+  const answers = [
+    () => { throw new BizziError('conflict', 'node is shutting down; not accepting new turns', { restarting: true }); },
+    () => { throw new BizziError('machine_offline', 'machine m_1 is offline', { machineId: 'm_1' }); },
+    () => ({ turnId: 't_9' }),
+  ];
+  let calls = 0;
+  server.handlers.set('session.send', () => answers[calls++]!());
+  assert.deepEqual(await store.send('s_1', 'hello'), { turnId: 't_9' });
+  assert.equal(calls, 3);
+
+  calls = 0;
+  server.handlers.set('session.send', () => {
+    calls++;
+    throw new BizziError('conflict', 'a turn is already in progress');
+  });
+  await assert.rejects(store.send('s_1', 'x'), /already in progress/);
+  server.handlers.set('session.send', () => {
+    calls++;
+    throw new BizziError('machine_offline', 'machine m_1 is offline', { machineId: 'm_1' });
+  });
+  await assert.rejects(store.send('s_1', 'x'), /offline/);
+  assert.equal(calls, 2);
+});

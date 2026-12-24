@@ -349,6 +349,22 @@ test('drain rejects new turns and waits for running ones', async (t) => {
   assert.equal(node.sessions.get(session.id).session.status, 'idle');
 });
 
+test('a turn that waits for the user does not hold up a drain; the refusal says the node restarts', async (t) => {
+  const { node, workspace } = await setup(t);
+  const session = await idleSession(node, workspace.id);
+  await node.call('session.send', { sessionId: session.id, input: [{ type: 'text', text: '/ask which one?' }] });
+  await waitFor(() => node.sessions.get(session.id).session.status === 'waiting_input', 5000, 'the question');
+  assert.equal(node.sessions.activeTurns(), 1);
+  assert.equal(node.sessions.workingTurns(), 0);
+  const t0 = Date.now();
+  assert.equal(await node.drain(5000), true);
+  assert.ok(Date.now() - t0 < 1000, 'at once');
+  await assert.rejects(
+    node.call('session.send', { sessionId: session.id, input: [{ type: 'text', text: 'x' }] }),
+    (err: unknown) => err instanceof BizziError && err.code === 'conflict' && (err.data as { restarting?: boolean }).restarting === true,
+  );
+});
+
 test('unknown methods and channels', async (t) => {
   const { node } = await setup(t);
   await assert.rejects(node.dispatch('nope.nothing', {}), rejectsWith('unsupported'));
