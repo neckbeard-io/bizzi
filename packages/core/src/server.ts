@@ -311,6 +311,9 @@ class Connection {
           return;
         }
         for (const ev of page) {
+          // Before every event, not once a page: channels replay at the same time and share the buffer.
+          if (this.#ws.bufferedAmount > REPLAY_HIGH_WATER) await this.#waitForDrain();
+          if (sub.cancelled || this.#closed) return;
           this.#send(ev);
           sub.cursor = ev.seq;
         }

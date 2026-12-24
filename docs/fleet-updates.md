@@ -303,8 +303,10 @@ emits `rollout.updated` (download progress at most once a second) and `updates.c
   (junctions on Windows), so every launcher runs `apps/cli/src/main.ts` with or without the workspaces hook.
   The id is `fleetCoreId`: the first 16 hex of sha256 over the src, deps and node hashes. Extraction refuses
   absolute paths, `..`, symlinks that leave the tree and writes through them.
-- **Restarting.** `staged`, then it waits up to 5 min for a moment with no turn running, makes the new core
-  the next to start (`installer.switchTo`), drains (`BIZZI_DRAIN_SECONDS`), reports `restarting`, and shuts
+- **Restarting.** `staged`, then it waits up to 7 min for a moment with no turn running, still accepting
+  messages (a turn waiting for the user's answer doesn't count: it continues after the restart), makes the
+  new core the next to start (`installer.switchTo`), drains for at most 5 s (no message is accepted then; the
+  refusal carries `restarting: true` and clients send it again), reports `restarting`, and shuts
   down as for SIGTERM but exits 75 (`CORE_SWITCH_EXIT_CODE`). Turns the drain cut off continue on the new
   core as after any restart.
 - **Health.** The state is kept in `<dataDir>/updates/client.json`, so `update.status` answers across the
@@ -328,7 +330,8 @@ emits `rollout.updated` (download progress at most once a second) and `updates.c
 ### 6.1 Desktop (macOS, Linux, Windows) and the shell
 
 - **core**: fetched from the hub and written to `~/.bizzi/core/<id>/`; the app restarts the core as it
-  does after an app update. The app itself doesn't restart.
+  does after an app update. The app itself doesn't restart. When the app then updates to that same build
+  (version and commit), it keeps the core that runs instead of restarting onto its own copy of it.
 - **ui**: the app serves `app://bizzi` from `~/.bizzi/ui/<ui id>/` when the active build has one,
   falling back to the ui inside the bundle. The window moves onto the new ui with a reload that keeps
   the route and drafts.

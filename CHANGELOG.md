@@ -56,6 +56,10 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - The hub's log now records who asked for each pairing code (device, kind and name, never the code) and, for every newly paired device or machine, whose code it used and where it connected from. So you can trace any machine on your hub back to the device that let it in.
 
 ### Fixed
+- An update no longer blocks your messages for minutes: bizzi keeps taking them while it waits for running turns, a session that is waiting for your answer no longer holds the update up, and a message sent during the restart goes out by itself once the machine is back.
+- Updating the desktop app restarts its sessions once instead of twice.
+- The window no longer loses its connection several times in a row after a reload or an update when many sessions are open.
+- When Claude Code falls back because a model isn't available (for example a gateway that doesn't offer the newest one yet), the session stays on the model that works and shows it. Before, it kept showing the unavailable model and stopped working after a restart.
 - The desktop app starts on a computer that has never run bizzi. Before, a fresh install stopped at "bizzi could not start its core" and stayed on "Still starting bizzi…".
 - New models show up in the model picker on their own after Claude Code (or another agent) updates itself, without reloading the window or the list.
 - A session's model keeps one name: it no longer switches from "Opus 5.5" to "claude-opus-5-5" once the first turn starts. Point at the name in the session header and lists to see the exact id.

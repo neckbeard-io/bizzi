@@ -230,6 +230,9 @@ const ATTENTION = new Set(['waiting_approval', 'waiting_input']);
  * the request is still on its way.
  */
 const DELIVERY_TIMEOUT_MS = 75_000;
+/** How long a message a restarting machine refused is tried again, and how often. */
+const RESTART_RETRY_MS = 45_000;
+const RESTART_RETRY_EVERY_MS = 500;
 const EMPTY_AGENTS: readonly AgentListing[] = [];
 /**
  * Global events that carry a full snapshot of something `loadAll` lists anyway. Replayed copies are
@@ -1369,8 +1372,26 @@ export class BizziStore {
     return this.opened.has(sessionId);
   }
 
-  send(sessionId: string, input: string | InputBlock[]): Promise<{ turnId: string }> {
-    return this.client.request('session.send', { sessionId, input: toInput(input) }, { timeoutMs: DELIVERY_TIMEOUT_MS });
+  /**
+   * Start a turn. A machine that is restarting (an update) refuses it, and the hub refuses it while the
+   * machine is away: such a message was never delivered, so it is sent again until the machine is back.
+   */
+  async send(sessionId: string, input: string | InputBlock[]): Promise<{ turnId: string }> {
+    const params = { sessionId, input: toInput(input) };
+    const until = Date.now() + RESTART_RETRY_MS;
+    let restarting = false;
+    for (;;) {
+      try {
+        return await this.client.request('session.send', params, { timeoutMs: DELIVERY_TIMEOUT_MS });
+      } catch (e) {
+        const data = e instanceof BizziError ? (e.data as { restarting?: unknown; machineId?: unknown } | undefined) : undefined;
+        if (data?.restarting === true) restarting = true;
+        // Only refusals that say the message didn't arrive: a dropped connection may have delivered it.
+        const undelivered = data?.restarting === true || (restarting && (e as BizziError).code === 'machine_offline' && data?.machineId !== undefined);
+        if (!undelivered || Date.now() >= until) throw e;
+        await new Promise((r) => setTimeout(r, RESTART_RETRY_EVERY_MS));
+      }
+    }
   }
 
   async steer(sessionId: string, input: string | InputBlock[]): Promise<void> {

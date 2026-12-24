@@ -247,3 +247,42 @@ test("the everywhere switch for bizzi's session additions reaches every linked n
   await client.call('prefs.set', { prefs: { themeId: 'nord' } });
   assert.equal((await nodeA.call('prefs.get', {})).prefs.themeId, undefined);
 });
+
+test('a window that opens many sessions at once stays connected to the hub', async (t) => {
+  const hubDir = tempDir();
+  const dir = tempDir();
+  const wsDir = tempDir('bizzi-hub-ws-');
+  const hub = await makeHub(hubDir.path, { maxBufferedBytes: 6 * 1024 * 1024 });
+  const token = await tokenFor(hub, await pairDevice(hub, setupCode(hub), 'laptop'));
+  const setupClient = await TestClient.connect(hub.clientUrl, token);
+  const node = await startNode(dir.path, 'alpha');
+  const l = link(node, await pairNode(hub, setupClient, node), hub.nodeUrl);
+  t.after(async () => {
+    setupClient.close();
+    await l.close();
+    await hub.close();
+    await node.close();
+    for (const d of [hubDir, dir, wsDir]) d.cleanup();
+  });
+  await l.waitConnected(5000);
+  const { workspace } = await node.call('workspace.create', { path: join(wsDir.path, 'p'), create: true });
+  const text = 'x'.repeat(64 * 1024);
+  const chs: string[] = [];
+  for (let i = 0; i < 24; i++) {
+    const { session } = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
+    const ch = sessionChannel(session.id);
+    for (let n = 0; n < 8; n++) node.bus.append(ch, { type: 'message.completed', data: { messageId: `m${n}`, role: 'assistant', text } });
+    chs.push(ch);
+  }
+  await waitFor(() => chs.every((ch) => hub.relay.bus.lastSeq(ch) >= 8 && hub.relay.bus.lastSeq(ch) === node.bus.lastSeq(ch)), 15_000, 'the replica');
+
+  const window = await TestClient.connect(hub.clientUrl, token);
+  let closed = false;
+  void window.closed.then(() => (closed = true));
+  for (const ch of chs) void window.call('subscribe', { ch });
+  const count = () => window.events.filter((e) => e.type === 'message.completed').length;
+  await waitFor(() => closed || count() === 24 * 8, 10_000, 'every replay');
+  assert.equal(closed, false, 'the hub did not take it for a slow connection');
+  for (const ch of chs) assert.ok(contiguous(window.on(ch)));
+  window.close();
+});

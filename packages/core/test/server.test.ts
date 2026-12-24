@@ -227,3 +227,26 @@ test('slow consumers exceeding the buffer limit are disconnected', async (t) => 
   }
   await waitFor(() => server.connections === 0, 5000, 'slow connection to be closed');
 });
+
+test('a client that opens many channels at once gets them all: replays share one buffer limit', async (t) => {
+  const { server, node, dir } = await setup(t, { maxBufferedBytes: 6 * 1024 * 1024 });
+  const { workspace } = await node.call('workspace.create', { path: dir.path + '/ws', create: true });
+  const text = 'x'.repeat(64 * 1024);
+  const chs: string[] = [];
+  for (let i = 0; i < 24; i++) {
+    const { session } = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
+    const ch = sessionChannel(session.id);
+    for (let n = 0; n < 8; n++) node.bus.append(ch, { type: 'message.completed', data: { messageId: `m${n}`, role: 'assistant', text } });
+    chs.push(ch);
+  }
+  const c = await connect(server);
+  for (const ch of chs) void c.call('subscribe', { ch });
+  const count = () => c.events.filter((e) => e.type === 'message.completed').length;
+  await waitFor(() => c.closeCode !== undefined || count() === 24 * 8, 10_000, 'every replay');
+  assert.equal(c.closeCode, undefined, 'not taken for a slow connection');
+  for (const ch of chs) {
+    const seqs = c.events.filter((e) => e.ch === ch).map((e) => e.seq);
+    assert.deepEqual(seqs, seqs.map((_, i) => i + 1), 'in order, no gaps');
+  }
+  c.close();
+});

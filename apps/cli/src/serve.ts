@@ -217,7 +217,7 @@ export async function serve(argv: string[], version: string): Promise<void> {
     waitLinked: (ms) => hub.waitLinked(ms),
     restart: (code) => stop(code),
     logger,
-    drainMs: drainSeconds * 1000,
+    drainMs: Math.min(drainSeconds * 1000, 5_000),
     // The desktop app serves the build's ui from <dataDir>/ui/ once the new core is in.
     ...(install === 'desktop' ? { uiLayer: new DesktopUiLayers(dataDir) } : {}),
     // Containers update by image only: bizzi-updater pulls the release's image and recreates the containers,

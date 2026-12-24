@@ -597,6 +597,33 @@ test('init updates session.info only on change; status permission mode changes a
   await session.stop();
 });
 
+test('a model that is not available: the session stays on the one Claude Code fell back to', async () => {
+  const fallback = (trigger: string) => ({
+    type: 'system', subtype: 'model_fallback', trigger, original_model: 'claude-opus-5-6', fallback_model: 'claude-opus-5-5', content: 'Switched', uuid: 'f', session_id: 's',
+  });
+  let trigger = 'overloaded';
+  const { session, c, fq } = await setup((q, u) => {
+    q.emit(init(String(q.options.sessionId), { model: trigger === 'after' ? 'claude-opus-5-5' : 'claude-opus-5-6' }));
+    if (trigger !== 'after') q.emit(fallback(trigger));
+    q.emit(result([u.uuid!], 0));
+  }, { model: 'opus' });
+  const models = () => c.of('session.info').flatMap((i) => (i.model ? [i.model] : []));
+  const turn = async (n: number) => {
+    await session.send(`t${n}`, [{ type: 'text', text: 'x' }]);
+    await waitFor(() => c.of('turn.completed').length === n);
+  };
+  await turn(1);
+  assert.deepEqual(models(), ['opus', 'claude-opus-5-6'], 'a passing fallback keeps the model');
+  trigger = 'last_resort';
+  await turn(2);
+  assert.deepEqual(models(), ['opus', 'claude-opus-5-6', 'claude-opus-5-5']);
+  assert.deepEqual(fq.calls.filter((x) => x.method === 'setModel').map((x) => x.args), [['claude-opus-5-5']]);
+  trigger = 'after';
+  await turn(3);
+  assert.equal(models().length, 3);
+  await session.stop();
+});
+
 test('background_tasks_changed becomes background.updated: the whole set, ambient left out, repeats dropped', async () => {
   const bg = (tasks: unknown[]) => ({ type: 'system', subtype: 'background_tasks_changed', tasks, uuid: 'x', session_id: 's' });
   const ci = { task_id: 'b1', task_type: 'local_bash', description: 'Wait for CI' };

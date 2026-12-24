@@ -761,6 +761,17 @@ export class Sessions {
     return n;
   }
 
+  /** Turns a restart is worth waiting for: in flight, and not themselves waiting for the user to answer. */
+  workingTurns(): number {
+    let n = 0;
+    for (const rt of this.#byId.values()) if ((rt.state.currentTurnId || rt.reservedTurn) && !this.#waitsOnUser(rt)) n++;
+    return n;
+  }
+
+  #waitsOnUser(rt: Runtime): boolean {
+    return rt.pendingApprovals.size > 0 || rt.pendingQuestions.size > 0;
+  }
+
   // --- agent processes and restarts (updates.md §2–§5) ------------------------------------------------
 
   /**
@@ -1646,7 +1657,8 @@ export class Sessions {
 
   /**
    * Resolves true once every session is at a safe point (updates.md §7): no turn in flight, no
-   * agent starting or restarting. False on timeout.
+   * agent starting or restarting. False on timeout. A turn waiting for the user's answer isn't waited
+   * for: that can take hours, and it continues after the restart like any other cut-off turn.
    */
   async waitForTurns(timeoutMs: number): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
@@ -1660,7 +1672,10 @@ export class Sessions {
   /** Sessions not at a safe point for a node restart: a turn in flight, an agent starting or restarting. */
   #unsettled(): number {
     let n = 0;
-    for (const rt of this.#byId.values()) if (rt.state.currentTurnId || rt.reservedTurn || rt.starting || rt.restarting) n++;
+    for (const rt of this.#byId.values()) {
+      if (rt.starting || rt.restarting) n++;
+      else if ((rt.state.currentTurnId || rt.reservedTurn) && !this.#waitsOnUser(rt)) n++;
+    }
     return n;
   }
 
@@ -1695,7 +1710,7 @@ export class Sessions {
   }
 
   #assertAccepting(): void {
-    if (this.#draining) throw new BizziError('conflict', 'node is shutting down; not accepting new turns');
+    if (this.#draining) throw new BizziError('conflict', 'node is shutting down; not accepting new turns', { restarting: true });
   }
 
   #assertOpen(rt: Runtime): void {

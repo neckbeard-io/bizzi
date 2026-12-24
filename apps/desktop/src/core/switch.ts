@@ -19,8 +19,9 @@
 //      `.complete` and exits 75; `next()` finds `current` unusable and falls back to `previous`.
 //
 // An overlay belongs to the bundle it was taken under (`base`): an app update with a different core id brings
-// its own core and drops the overlay. The app advertises the handshake in desktop-build.json
-// (`coreSwitch: 1`); older apps never see a candidate, and the core doesn't offer to update.
+// its own core and drops the overlay, unless the overlay is that same build (version and commit). The app
+// advertises the handshake in desktop-build.json (`coreSwitch: 1`); older apps never see a candidate, and the
+// core doesn't offer to update.
 //
 // Electron-free, so it is testable under plain Node.
 
@@ -70,11 +71,14 @@ export class CoreSwitch {
   readonly root: string;
   readonly bundled: string;
   readonly #logFile: string | undefined;
+  readonly #build: { version?: string; commit?: string } | undefined;
 
-  constructor(o: { dataDir: string; bundledCoreId: string; logFile?: string }) {
+  /** `build`: the bundled core's stamp (its build.json). */
+  constructor(o: { dataDir: string; bundledCoreId: string; logFile?: string; build?: { version?: string; commit?: string } }) {
     this.root = join(o.dataDir, 'core');
     this.bundled = o.bundledCoreId;
     this.#logFile = o.logFile;
+    this.#build = o.build;
   }
 
   staged(id: string | null | undefined): id is string {
@@ -117,9 +121,24 @@ export class CoreSwitch {
     }
   }
 
+  /**
+   * Whether `current` is the same build as the bundled core under its fleet id (the two ids hash different
+   * things). An app update that follows the fleet update to its version then has nothing to restart.
+   */
+  #sameBuild(s: SwitchState): boolean {
+    const b = this.#build;
+    if (!b?.version || !b.commit || !this.staged(s.current)) return false;
+    try {
+      const c = JSON.parse(readFileSync(join(this.root, s.current, 'core', 'build.json'), 'utf8')) as { version?: unknown; commit?: unknown };
+      return c.version === b.version && c.commit === b.commit;
+    } catch {
+      return false;
+    }
+  }
+
   /** The fleet core to run when nothing is pending: `current` while it's usable and belongs to this bundle. */
   #settled(s: SwitchState): string | null {
-    if (s.base !== this.bundled) return null;
+    if (s.base !== this.bundled) return this.#sameBuild(s) ? s.current : null;
     if (this.staged(s.current)) return s.current;
     return s.previous && this.staged(s.previous) ? s.previous : null;
   }
@@ -141,8 +160,8 @@ export class CoreSwitch {
       this.#fail(s, s.trial.core, 'the switch was cut off before the core came up', null, null);
     }
     if (s.base !== this.bundled && (s.current || s.previous)) {
-      // An app update brought its own core.
-      s.current = null;
+      // An app update brought its own core; the fleet core stays only if it is that same build.
+      if (!this.#sameBuild(s)) s.current = null;
       s.previous = null;
     }
     s.base = this.bundled;

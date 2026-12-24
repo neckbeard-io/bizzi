@@ -97,6 +97,28 @@ test('CoreSwitch: an app update with another core drops the fleet core; pruning 
   assert.deepEqual(readdirSync(join(dir, 'core')).sort(), [BUNDLED, NEW, `${NEW}.tmp-1-2`, 'state.json'].sort(), 'files, fresh temp dirs and kept cores stay');
 });
 
+test('CoreSwitch: an app update to the build the fleet core already runs keeps that core', (t) => {
+  const dir = dataDir(t);
+  for (const id of [BUNDLED, NEW]) stage(dir, id);
+  const build = { version: '0.3.0-dev.2', commit: 'c'.repeat(40) };
+  writeFileSync(join(dir, 'core', NEW, 'core', 'build.json'), JSON.stringify(build));
+  const old = new CoreSwitch({ dataDir: dir, bundledCoreId: BUNDLED });
+  candidate(dir, NEW);
+  old.next();
+  old.trialReady(NEW);
+
+  const APP = 'c2c2c2c2c2c2c2c2';
+  const other = new CoreSwitch({ dataDir: dir, bundledCoreId: APP, build: { ...build, version: '0.3.0-dev.3' } });
+  assert.equal(other.wanted(), APP, 'another build replaces it');
+  const same = new CoreSwitch({ dataDir: dir, bundledCoreId: APP, build });
+  assert.equal(same.wanted(), NEW, 'nothing to restart');
+  assert.deepEqual(same.next(), { id: NEW, trial: false });
+  assert.equal(same.readState().base, APP);
+  assert.equal(same.wanted(), NEW);
+  rmSync(join(dir, 'core', NEW, '.complete'));
+  assert.deepEqual(same.next(), { id: APP, trial: false }, 'and falls back to the app\'s own');
+});
+
 function manager(dir: string, envFor: (pick: CorePick | undefined) => Record<string, string>) {
   const picks: (CorePick | undefined)[] = [];
   const m = new CoreManager({
