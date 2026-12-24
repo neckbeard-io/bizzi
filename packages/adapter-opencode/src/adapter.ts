@@ -280,6 +280,11 @@ export class OpenCodeAdapter implements AgentAdapter {
     const ref = info.id;
     const agent = opts.permissionMode ?? info.agent;
     model ??= info.model;
+    if (!model) {
+      // Say what it will run before the first turn does.
+      const def = await client.defaultModel({ directory }).catch(() => undefined);
+      if (def) model = { providerID: def.providerID, id: def.id };
+    }
     const contextWindow = await this.#contextWindow(client, directory, model);
 
     const reapply = async (): Promise<void> => {
@@ -359,7 +364,11 @@ export class OpenCodeAdapter implements AgentAdapter {
         await new Promise((r) => setTimeout(r, ms));
         models = await client.models();
       }
-      return models.filter((m) => m.enabled !== false).map((m) => toModelOption(m));
+      // An older server can't say: then no row is marked.
+      const def = await client.defaultModel().catch(() => undefined);
+      return models
+        .filter((m) => m.enabled !== false)
+        .map((m) => (def && m.providerID === def.providerID && m.id === def.id ? { ...toModelOption(m), isDefault: true } : toModelOption(m)));
     } finally {
       this.#scheduleIdleShutdown();
     }

@@ -340,6 +340,8 @@ interface Runtime {
   /** Approvals being answered (approval.respond in flight). */
   responding: Set<string>;
   pendingQuestions: Map<string, QuestionAsked>;
+  /** The agent named its model since the last `set` began. */
+  modelReported?: boolean;
   /** Questions being answered (question.respond in flight). */
   answering: Set<string>;
   /** Approval / question ids the core canceled this turn; a late adapter resolution is dropped. */
@@ -1461,6 +1463,7 @@ export class Sessions {
       if (opts.model !== undefined && !caps.setModelMidSession) {
         throw new BizziError('unsupported', 'this agent cannot switch models mid-session');
       }
+      rt.modelReported = false;
       await rt.handle.set(opts).catch((err: unknown) => {
         throw toBizziError(err, 'internal');
       });
@@ -1469,6 +1472,8 @@ export class Sessions {
     let changed = false;
     for (const k of ['model', 'permissionMode', 'effort'] as const) {
       const v = opts[k];
+      // The agent said which model it is on now: that is more exact than the alias asked for.
+      if (k === 'model' && rt.handle && rt.modelReported) continue;
       if (v !== undefined && rt.info[k] !== v) {
         rt.info[k] = v;
         changed = true;
@@ -2479,6 +2484,7 @@ export class Sessions {
         }
         break;
       case 'session.info':
+        if (body.data.model) rt.modelReported = true;
         for (const k of ['agentSessionRef', 'model', 'permissionMode', 'effort', 'title'] as const) {
           if (k === 'title' && (rt.state.titleByUser || !body.data.title?.trim() || isPlaceholderTitle(body.data.title))) continue;
           const v = body.data[k];

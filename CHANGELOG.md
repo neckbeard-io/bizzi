@@ -56,6 +56,9 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - The hub's log now records who asked for each pairing code (device, kind and name, never the code) and, for every newly paired device or machine, whose code it used and where it connected from. So you can trace any machine on your hub back to the device that let it in.
 
 ### Fixed
+- The model shown is the one that runs. A new Claude Code session says its exact model before the first message, following your Claude settings, and "Opus" always comes with its version.
+- Behind a gateway such as LiteLLM, the Claude model list shows what the gateway offers. "Opus" and "Sonnet" stand for the newest version it has, and sessions left on a model it doesn't have move to that one.
+- OpenCode's model list says which model is the default, and a new OpenCode session shows its model right away.
 - An update no longer blocks your messages for minutes: bizzi keeps taking them while it waits for running turns, a session that is waiting for your answer no longer holds the update up, and a message sent during the restart goes out by itself once the machine is back.
 - Updating the desktop app restarts its sessions once instead of twice.
 - The window no longer loses its connection several times in a row after a reload or an update when many sessions are open.

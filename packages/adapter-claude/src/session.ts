@@ -57,6 +57,7 @@ import {
   unifiedDiff,
 } from './mapping.ts';
 import type { PatchHunk } from './mapping.ts';
+import { bareId } from './gateway.ts';
 import { mcpFromSdk } from './mcp.ts';
 import { PushQueue } from './queue.ts';
 import type { ClaudeQuery } from './types.ts';
@@ -116,6 +117,8 @@ export interface SessionConfig {
   planQueryIntervalMs?: number;
   /** Minimum interval between mid-turn context refreshes. Default 1.5 s. */
   contextRefreshMs?: number;
+  /** The model to use for one Claude Code picked, when the login doesn't offer that one (gateway.ts). */
+  usableModel?: (id: string) => Promise<string | undefined>;
   /** How often to re-read MCP server status while one is still starting. Default 3 s. */
   mcpPollMs?: number;
 }
@@ -123,6 +126,9 @@ export interface SessionConfig {
 type AnyMsg = SDKMessage & Record<string, unknown>;
 
 const DROP_SYSTEM = new Set(['thinking_tokens', 'hook_progress']);
+
+/** The longest a first message waits for the model to be settled. */
+const MODEL_WAIT_MS = 10_000;
 
 /** Follow-up MCP status reads while a server is starting (with the default 3 s: one minute). */
 const MCP_POLLS = 20;
@@ -151,6 +157,8 @@ export class ClaudeSession implements AdapterSession {
   #plan: (PlanItem & { id?: string })[] = [];
   #subagents = new Set<string>();
   #info: { model?: string; permissionMode?: string; effort?: string } = {};
+  /** Messages waiting for the model to be settled; undefined once it is. */
+  #held: SDKUserMessage[] | undefined;
   #lastCost = 0;
   #costBaselineKnown = true;
   #stampsUuids = false;
@@ -196,6 +204,7 @@ export class ClaudeSession implements AdapterSession {
     this.#info = { ...initial };
     this.#emit({ type: 'session.info', data: { agentSessionRef: this.#ref, ...initial } });
     this.#done = this.#pump(q);
+    this.#holdForModel(q);
     void this.#loadCommands(q);
   }
 
@@ -237,7 +246,7 @@ export class ClaudeSession implements AdapterSession {
     const msg = this.#userMessage(input, 'next');
     turn.uuids.add(msg.uuid as string);
     if (steerId) this.#steers.set(msg.uuid as string, steerId);
-    this.#input.push(msg);
+    this.#push(msg);
   }
 
   /** The model picked up a steer (its command 'started', or a result that lists it). */
@@ -295,9 +304,9 @@ export class ClaudeSession implements AdapterSession {
     }
     if (opts.model !== undefined) {
       await q.setModel(opts.model || undefined);
-      changed.model = opts.model;
-      // Each model has its own default effort, so a switch can change the level the next turn runs at.
-      if (opts.effort === undefined) void this.#readEffort(q);
+      // The exact model an alias (or the default) stands for, not the alias. Each model also has its own
+      // default effort, so a switch can change the level the next turn runs at.
+      changed.model = (await this.#settleModel(q, opts.effort === undefined)) ?? opts.model;
     }
     if (opts.effort !== undefined) {
       if (!isEffort(opts.effort)) throw new BizziError('bad_request', `unknown effort level: ${opts.effort}`);
@@ -351,7 +360,7 @@ export class ClaudeSession implements AdapterSession {
 
   #begin(turnId: string, msg: SDKUserMessage): void {
     this.#active = { turnId, uuids: new Set([msg.uuid as string]), consumed: new Set(), interrupted: false };
-    this.#input.push(msg);
+    this.#push(msg);
   }
 
   /**
@@ -405,6 +414,70 @@ export class ClaudeSession implements AdapterSession {
   }
 
   /** The effort the next turn runs at, from Claude Code's settings, so the level shows before any turn. */
+  /**
+   * Messages wait (briefly) until the model is settled: the first one would otherwise go to a model the
+   * login doesn't offer, and the session would show another model than the one it runs.
+   */
+  #holdForModel(q: ClaudeQuery): void {
+    if (!q.getSettings) return;
+    this.#held = [];
+    const release = (): void => {
+      clearTimeout(timer);
+      const held = this.#held;
+      this.#held = undefined;
+      for (const msg of held ?? []) this.#input.push(msg);
+    };
+    const timer = setTimeout(release, MODEL_WAIT_MS);
+    timer.unref?.();
+    void this.#settleModel(q, true).finally(release);
+  }
+
+  #push(msg: SDKUserMessage): void {
+    if (this.#held) this.#held.push(msg);
+    else this.#input.push(msg);
+  }
+
+  /** Reads the model the next turn runs, moves off one the login doesn't offer, and reports it. */
+  async #settleModel(q: ClaudeQuery, effort: boolean): Promise<string | undefined> {
+    let settled: string | undefined;
+    try {
+      const applied = (await q.getSettings?.())?.applied;
+      if (this.#state !== 'running') return undefined;
+      const model = applied?.model;
+      let moved = false;
+      if (typeof model === 'string' && model) {
+        let use = (await this.#cfg.usableModel?.(model)) ?? model;
+        if (this.#state !== 'running') return undefined;
+        if (use !== model) {
+          try {
+            await q.setModel(use);
+            moved = true;
+            this.#log.log('info', 'the login does not offer this model; using another', { model, use });
+          } catch (e) {
+            // Claude Code tries a model before it takes it. Refused: the session is still on the first one.
+            this.#log.log('warn', 'could not move off a model the login does not offer', { model, use, error: String(e) });
+            use = model;
+          }
+        }
+        settled = use;
+        this.#noteModel(use);
+      }
+      if (!effort) return settled;
+      if (moved) await this.#readEffort(q);
+      else this.#noteEffort(applied?.effort);
+    } catch (e) {
+      this.#log.log('debug', 'could not settle the model', { error: String(e) });
+    }
+    return settled;
+  }
+
+  #noteModel(model: string): void {
+    // Claude Code reports a 1M-context model with or without its suffix; that isn't a change.
+    if (!model || bareId(model) === bareId(this.#info.model ?? '')) return;
+    this.#info.model = model;
+    this.#emit({ type: 'session.info', data: { model } });
+  }
+
   async #readEffort(q: ClaudeQuery): Promise<void> {
     try {
       const settings = await q.getSettings?.();
@@ -662,7 +735,7 @@ export class ClaudeSession implements AdapterSession {
           this.#ref = sid;
           info.data.agentSessionRef = sid;
         }
-        if (typeof m.model === 'string' && m.model !== this.#info.model) info.data.model = this.#info.model = m.model;
+        if (typeof m.model === 'string' && bareId(m.model) !== bareId(this.#info.model ?? '')) info.data.model = this.#info.model = m.model;
         if (typeof m.permissionMode === 'string' && m.permissionMode !== this.#info.permissionMode) {
           info.data.permissionMode = this.#info.permissionMode = m.permissionMode;
         }
@@ -1034,7 +1107,6 @@ export class ClaudeSession implements AdapterSession {
       this.#log.log('debug', 'initializationResult failed', { error: String(e) });
     }
     if (this.#state !== 'running') return;
-    void this.#readEffort(q);
     void this.#refreshMcp();
     void this.#refreshContext();
     await this.#loadAccount(q);

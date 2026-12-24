@@ -17,11 +17,27 @@ function readableId(id: string): string {
 
 /** What to call a model: the agent's own name for it, else a readable form of the id. */
 export function modelName(models: readonly ModelOption[] | undefined, id: string): string {
-  return findModel(models, id)?.label ?? readableId(id);
+  const m = findModel(models, id);
+  // "Opus" alone doesn't say which one runs (older nodes list it that way).
+  if (m?.resolvesTo && !/\d/.test(m.label ?? '')) return readableId(m.resolvesTo);
+  return m?.label ?? readableId(id);
 }
 
 /** Effort levels to offer for a model: the model's own when the agent says, else the agent's. */
 export function effortsFor(models: readonly ModelOption[] | undefined, model: string, agentEfforts: readonly string[] | undefined): readonly string[] {
   const m = model ? findModel(models, model) : models?.find((x) => x.isDefault);
   return m?.efforts?.length ? m.efforts : (agentEfforts ?? []);
+}
+
+/**
+ * The model the agent's default row stands for ("default" in Claude Code, `isDefault` elsewhere), for the
+ * first option's label. Claude Code's row describes it as "Opus 5.5 · Best for everyday, complex tasks":
+ * only the name is kept.
+ */
+export function defaultModelHint(models: readonly ModelOption[] | undefined): string | undefined {
+  const d = models?.find((m) => m.isDefault);
+  if (!d) return undefined;
+  if (d.resolvesTo) return modelName(models, d.resolvesTo);
+  if (d.id === 'default') return d.description?.split(' · ')[0]?.trim() || undefined;
+  return d.label ?? d.id;
 }

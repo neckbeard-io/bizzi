@@ -24,8 +24,8 @@ export interface ClaudeQuery extends AsyncIterable<SDKMessage> {
   reconnectMcpServer?(serverName: string): Promise<void>;
   toggleMcpServer?(serverName: string, enabled: boolean): Promise<void>;
   supportedModels?(): Promise<ModelInfo[]>;
-  /** The SDK's `get_settings` control request (not in its typings); `applied.effort` is the next turn's level. */
-  getSettings?(): Promise<{ applied?: { effort?: string | null } }>;
+  /** The SDK's `get_settings` control request (not in its typings); `applied` is what the next turn runs with. */
+  getSettings?(): Promise<{ applied?: { model?: string | null; effort?: string | null } }>;
   // The experimental usage query is reached through `readPlanUsage` (usage.ts), never typed here.
   close(): void;
 }

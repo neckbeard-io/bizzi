@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ModelOption } from '@bizzi/protocol';
-import { effortsFor, findModel, modelName } from '../src/lib/models.ts';
+import { defaultModelHint, effortsFor, findModel, modelName } from '../src/lib/models.ts';
 
 const MODELS: ModelOption[] = [
   { id: 'default', resolvesTo: 'claude-opus-5-6', label: 'Default (recommended)', isDefault: true, efforts: ['low', 'high'] },
@@ -14,6 +14,18 @@ test('a full id and its alias are the same model, never the default row', () => 
   assert.equal(modelName(MODELS, 'opus'), 'Opus 5.6');
   assert.equal(modelName(MODELS, 'claude-opus-5-6'), 'Opus 5.6');
   assert.equal(modelName(MODELS, 'claude-opus-5-5'), 'Opus 5.5');
+});
+
+test('an alias always says its version; the default is named by the model it runs', () => {
+  const older: ModelOption[] = [
+    { id: 'default', resolvesTo: 'claude-opus-5-5', label: 'Default', description: 'Use the default model', isDefault: true },
+    { id: 'opus', resolvesTo: 'claude-opus-5-5', label: 'Opus' },
+  ];
+  assert.equal(modelName(older, 'opus'), 'Opus 5.5');
+  assert.equal(modelName(older, 'claude-opus-5-5'), 'Opus 5.5');
+  assert.equal(defaultModelHint(older), 'Opus 5.5');
+  assert.equal(defaultModelHint([{ id: 'local/qwen', label: 'Qwen', isDefault: true }]), 'Qwen');
+  assert.equal(defaultModelHint([{ id: 'local/qwen' }]), undefined);
 });
 
 test('an unlisted Claude id is made readable; other ids are kept', () => {
