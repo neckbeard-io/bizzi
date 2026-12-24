@@ -14,7 +14,7 @@ import { BizziError, NO_CAPABILITIES } from '@bizzi/protocol';
 
 export const PROBE_CACHE_MS = 60_000;
 /** How long an agent's model list is reused (per installed version). */
-export const MODELS_CACHE_MS = 30 * 60_000;
+export const MODELS_CACHE_MS = 5 * 60_000;
 
 /**
  * Adds facts to a probe on every `agents.list` (e.g. @bizzi/services: install method, supported

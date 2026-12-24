@@ -269,6 +269,7 @@ export class FakeOpenCode {
       return empty(res);
     }
     if ((mm = /^\/api\/experimental\/mcp\/([^/]+)$/.exec(p)) && (m === 'PUT' || m === 'DELETE')) return empty(res);
+    if (m === 'GET' && p === '/api/model/default') return json(res, 200, { data: { id: 'fake-model', modelID: 'fake-model', providerID: 'fake', name: 'Fake', variants: [], enabled: true } });
     if (m === 'GET' && p === '/api/model') {
       const loc = { directory: query['location[directory]'] ?? '/tmp' };
       return json(res, 200, {

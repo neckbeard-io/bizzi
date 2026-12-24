@@ -617,3 +617,21 @@ test('session.mcp: reaches the running agent when it supports the action, refuse
   );
   assert.deepEqual(fake.last?.mcpActions, ['reconnect linear']);
 });
+
+test('switching models keeps the exact model the agent reports, not the alias asked for', async (t) => {
+  class Exact extends FakeAdapter {
+    override async start(...args: Parameters<FakeAdapter['start']>) {
+      const [, emit] = args;
+      const s = await super.start(...args);
+      s.set = async (o) => {
+        if (o.model === 'big') emit({ type: 'session.info', data: { model: 'big-2' } });
+      };
+      return s;
+    }
+  }
+  const { node, workspace } = await setup(t, [new Exact()]);
+  const session = await idleSession(node, workspace.id);
+  const model = async (m: string) => (await node.call('session.set', { sessionId: session.id, model: m })).session.model;
+  assert.equal(await model('big'), 'big-2');
+  assert.equal(await model('small'), 'small', 'an agent that reports nothing: as asked');
+});

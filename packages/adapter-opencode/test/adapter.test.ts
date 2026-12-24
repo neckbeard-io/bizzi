@@ -55,7 +55,7 @@ describe('discovery and capabilities', () => {
 
   test('listModels: provider/model ids, variants as efforts', async () => {
     assert.deepEqual(await adapter.listModels(), [
-      { id: 'fake/fake-model', label: 'Fake', efforts: ['low', 'high'] },
+      { id: 'fake/fake-model', label: 'Fake', efforts: ['low', 'high'], isDefault: true },
       { id: 'fake/other', label: 'Other' },
     ]);
   });

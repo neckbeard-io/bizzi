@@ -20,6 +20,7 @@ import type {
 } from '@bizzi/protocol';
 import type { McpServerConfig, ModelInfo, Options, SDKUserMessage, SettingSource, SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { EFFORT_LEVELS, PERMISSION_MODES, isEffort, isPermissionMode } from './mapping.ts';
+import { accurateModels, GatewayModels, usableModel } from './gateway.ts';
 import { findClaudeBinary, probeClaude } from './probe.ts';
 import { ClaudeSession } from './session.ts';
 import { hasTranscript, listTranscripts, readTranscriptHistory } from './transcript.ts';
@@ -27,6 +28,8 @@ import { keyFingerprint } from './usage.ts';
 import type { QueryFn } from './types.ts';
 
 export interface ClaudeAdapterOptions {
+  /** For asking a gateway for its models (tests). */
+  fetch?: typeof fetch;
   /** Defaults to the SDK's `query`. Tests inject scripted streams here. */
   queryFn?: QueryFn;
   /**
@@ -110,9 +113,11 @@ export class ClaudeAdapter implements AgentAdapter {
   readonly acceptsExecutable = true;
   readonly #opts: ClaudeAdapterOptions;
   readonly #sessions = new Set<ClaudeSession>();
+  readonly #gateway: GatewayModels;
 
   constructor(opts: ClaudeAdapterOptions = {}) {
     this.#opts = opts;
+    this.#gateway = new GatewayModels(opts.fetch ? { fetch: opts.fetch } : {});
   }
 
   probe(): Promise<AgentProbe> {
@@ -144,13 +149,15 @@ export class ClaudeAdapter implements AgentAdapter {
 
   /**
    * The models Claude Code offers this login (its `/model` list), read from a short-lived process
-   * that never gets a prompt: started in the home directory, closed once it answered.
+   * that never gets a prompt: started in the home directory, closed once it answered. Corrected to what
+   * the login's gateway offers and to the model a session without one runs (gateway.ts).
    */
-  async listModels(): Promise<ModelOption[]> {
+  async listModels(ctx: { env?: Record<string, string> } = {}): Promise<ModelOption[]> {
     let executable: string | undefined;
     if (this.#opts.claudePath !== null) {
       executable = (await findClaudeBinary({ claudePath: this.#opts.claudePath, searchDirs: this.#opts.searchDirs }))?.path;
     }
+    const env = { ...process.env, ...ctx.env, ...(this.#opts.sdkOptions?.env ?? {}) };
     const abort = new AbortController();
     const idle: AsyncIterable<SDKUserMessage> = {
       [Symbol.asyncIterator]: () => ({
@@ -162,7 +169,7 @@ export class ClaudeAdapter implements AgentAdapter {
     };
     const options: Options = {
       cwd: homedir(),
-      env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: CLIENT_APP },
+      env: { ...env, CLAUDE_AGENT_SDK_CLIENT_APP: CLIENT_APP },
       settingSources: this.#opts.settingSources ?? ['user', 'project', 'local'],
       persistSession: false,
       ...(executable ? { pathToClaudeCodeExecutable: executable } : {}),
@@ -175,8 +182,11 @@ export class ClaudeAdapter implements AgentAdapter {
       const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('claude did not list its models within 30s')), 30_000);
       });
-      const models = await Promise.race([q.supportedModels(), timeout]);
-      return models.map((m) => toModelOption(m));
+      const [models, settings, offered] = await Promise.race([
+        Promise.all([q.supportedModels(), Promise.resolve(q.getSettings?.()).catch(() => undefined), this.#gateway.offered(env)]),
+        timeout,
+      ]);
+      return accurateModels(models.map((m) => toModelOption(m)), settings?.applied?.model || undefined, offered);
     } finally {
       clearTimeout(timer);
       abort.abort();
@@ -248,6 +258,8 @@ export class ClaudeAdapter implements AgentAdapter {
         ...(this.#opts.mcpPollMs !== undefined ? { mcpPollMs: this.#opts.mcpPollMs } : {}),
         allowBypassPermissions: allowBypass,
         resumed: !!resumeRef,
+        // Inside a container the login is the container's own.
+        ...(opts.launcher ? {} : { usableModel: async (id: string) => usableModel(id, await this.#gateway.offered({ ...env, ...(this.#opts.sdkOptions?.env ?? {}) })) }),
         injection: {
           ...(opts.systemPromptAppend ? { systemPromptAppend: opts.systemPromptAppend } : {}),
           ...(opts.mcpServers ? { mcpServers: Object.keys(opts.mcpServers) } : {}),

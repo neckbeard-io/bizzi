@@ -212,6 +212,11 @@ export class OpenCodeClient {
     return (await this.request<{ data: ModelInfo[] }>('GET', '/api/model', { query: locationQuery(loc) })).data;
   }
 
+  /** The model a session without one runs. */
+  async defaultModel(loc?: LocationRef): Promise<ModelInfo | undefined> {
+    return (await this.request<{ data?: ModelInfo | null }>('GET', '/api/model/default', { query: locationQuery(loc) })).data ?? undefined;
+  }
+
   async agents(loc?: LocationRef): Promise<AgentInfo[]> {
     return (await this.request<{ data: AgentInfo[] }>('GET', '/api/agent', { query: locationQuery(loc) })).data;
   }
