@@ -12,7 +12,6 @@ import { LabelColorField, LabelDot, stripeStyle } from '../components/labels.tsx
 import { PresenceDot } from '../components/MachineSwitcher.tsx';
 import { Page, PageHeader, SectionTitle } from '../components/layout.tsx';
 import { Badge, Button, Card, CopyButton, Empty, ErrorText, Field, Input, Spinner, Textarea, cx } from '../components/ui.tsx';
-import { WidgetRow } from '../components/Widget.tsx';
 import { keepAwakeSummary, machineKind, machinePresence } from '../lib/format.ts';
 import { parseTags } from '../lib/knowledge.ts';
 import { LABEL_COLOR_NAME } from '../lib/labels.ts';
@@ -27,11 +26,12 @@ import { PermissionsPanel } from './settings/PermissionsPanel.tsx';
 import { JobProgress } from './provision/JobProgress.tsx';
 import { PlanModal } from './provision/PlanModal.tsx';
 import { SecretsPanel } from './provision/SecretsPanel.tsx';
+import { MachineUsage } from './usage/Usage.tsx';
 import { WorkspaceRow } from './WorkspacesView.tsx';
 
 /**
  * One machine (opened from its sidebar tile): what it is, its workspaces, which agents it has (install /
- * update / log in, update and restart policies), its API keys and widgets, and its machine-scoped settings.
+ * update / log in, update and restart policies), its usage, its API keys, and its machine-scoped settings.
  */
 export function MachineView(props: { machineId?: string }): ReactNode {
   const store = useStore();
@@ -88,7 +88,7 @@ export function MachineView(props: { machineId?: string }): ReactNode {
       {!online && machine ? <OfflineBanner machine={machine} /> : null}
       {agents ? <UnsupportedBanner agents={agents} machineName={name} /> : null}
       {machine ? <MachineCard machine={machine} online={online} /> : null}
-      <WidgetRow placement="machine" machineId={machineId} className="mt-3 rounded-lg border border-border bg-panel px-4 py-2" />
+      <MachineUsage machineId={machineId} />
 
       <MachineWorkspaces machineId={machineId} online={online} />
 

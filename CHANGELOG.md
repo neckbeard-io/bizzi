@@ -37,6 +37,8 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - Docker installs can add the optional **bizzi-updater** sidecar (`COMPOSE_PROFILES=updater`, see deploy/README.md). When a release needs a newer image, the hub can ask it to pull that image and recreate the hub and node containers with the same settings. If a new container doesn't come up healthy, the updater switches back to the old one. Only the sidecar gets the Docker socket, never the node your agents run in.
 
 ### Changed
+- A machine's page shows the usage of every login used on it, with the same meters as the bottom bar. Meter widgets there, such as gateway spend, now use the same colors too.
+- The bottom bar's machine name is easier to spot: larger, bold and set apart at the left, with the machine's color.
 - Every pasted image has its own labelled thumbnail above the message box: click it to see it full size. Images are always numbered 1, 2, 3 in the order they stand in your message, also after you remove or move one, and Backspace takes out a whole `[Image 1]` at once. If an image can't be read back after a restart, a red **missing** tile says which one, and the message waits until you paste it again or remove it.
 - **Rules you ask for apply right away**, with an **Undo**, instead of waiting for your approval. Only rules an agent comes up with itself wait for your OK.
 - **What agents save stays on their machine**: an agent can no longer make a rule or memory global, so work and personal machines stop mixing. Preferences you tell it are saved for that machine. To use one elsewhere, widen it yourself on the Knowledge page. New rules and memories you write there start at this machine too.

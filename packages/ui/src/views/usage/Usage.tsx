@@ -9,6 +9,7 @@ import { useUsageBarScope, useUsageMachineId, usageScopeStore } from '../../app/
 import { useToast } from '../../app/contextMenu.ts';
 import { BarToast } from '../../components/ContextMenu.tsx';
 import { Icon } from '../../components/icons.tsx';
+import { LabelDot } from '../../components/labels.tsx';
 import { Meter } from '../../components/marks.tsx';
 import { Badge, IconButton, Modal, Segmented, cx } from '../../components/ui.tsx';
 import { WidgetChip, widgetsEqual } from '../../components/Widget.tsx';
@@ -56,7 +57,13 @@ export function UsageBar(props: { route: Route }): ReactNode {
         className="flex h-full min-w-0 flex-1 items-center gap-4 overflow-hidden px-3 text-left hover:bg-panel-2"
         title={machineId ? `Usage on ${machine?.name ?? 'this machine'}; click for every machine's` : 'Usage per login and widgets'}
       >
-        {named ? <span className="max-w-48 shrink-0 truncate text-xs text-muted">{machine.name}</span> : null}
+        {named ? (
+          <span className="-ml-3 flex h-full max-w-72 shrink-0 items-center gap-2 border-r border-border bg-fg/10 px-3 text-sm font-semibold text-fg">
+            <Icon name="machine" size={16} className="shrink-0 text-muted" />
+            <LabelDot color={machine.color} className="h-2.5 w-2.5" />
+            <span className="truncate">{machine.name}</span>
+          </span>
+        ) : null}
         {anyUsage && accounts.length === 0 && widgets.length === 0 ? <span className="text-sm text-muted">No usage reported here</span> : null}
         {[
           ...shown.map((a) => ({ key: `login:${a.agent}:${a.accountId}`, node: <AccountMeter account={a} now={now} /> })),
@@ -78,16 +85,37 @@ export function UsageBar(props: { route: Route }): ReactNode {
 }
 
 /**
+ * The machine page's usage card: the same meters as the bottom bar for every login used on this machine, then
+ * its `machine` widgets. Wraps instead of cutting off, so it works on a phone too. Renders nothing when empty.
+ */
+export function MachineUsage(props: { machineId: string }): ReactNode {
+  const accounts = useBizzi((s) => selectAccountsInOrder(s, props.machineId), accountsEqual);
+  const widgets = useBizzi((s) => selectWidgets(s, 'machine', props.machineId), widgetsEqual);
+  const now = useNow(30_000, accounts.length + widgets.length > 0);
+  if (accounts.length === 0 && widgets.length === 0) return null;
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-8 gap-y-3 rounded-lg border border-border bg-panel px-4 py-2.5">
+      {accounts.map((a) => (
+        <AccountMeter key={`${a.agent}:${a.accountId}`} account={a} now={now} wrap />
+      ))}
+      {widgets.map((w) => (
+        <WidgetChip key={w.id} widget={w} now={now} bar />
+      ))}
+    </div>
+  );
+}
+
+/**
  * `[C] max ┌5h ▓░░░ 12% ↻2h19` — one stack per quota pool, shortest window on top and longest below,
  *              └7d ▓▓░░ 34% ↻6d21h   always in that order, or `[L] api key $12.40`.
  */
-function AccountMeter(props: { account: AccountUsage; now: number }): ReactNode {
+function AccountMeter(props: { account: AccountUsage; now: number; wrap?: boolean }): ReactNode {
   const a = props.account;
   const tone = accountTone(a);
   const stacks = meterStacks(a);
   const age = formatAge(a.observedAt, props.now);
   return (
-    <span className="inline-flex shrink-0 items-center gap-2 text-sm whitespace-nowrap" title={`${a.label}${age ? ` · ${age}` : ''}`}>
+    <span className={cx('inline-flex items-center gap-2 text-sm whitespace-nowrap', props.wrap ? 'max-w-full flex-wrap' : 'shrink-0')} title={`${a.label}${age ? ` · ${age}` : ''}`}>
       <span className={cx('flex h-6 min-w-6 items-center justify-center rounded px-1 font-mono text-xs font-bold ring-1', AGENT_TILE[a.agent])}>{AGENT_GLYPH[a.agent]}</span>
       <span className="font-medium text-fg">{planWord(a)}</span>
       {stacks.length > 0 ? (

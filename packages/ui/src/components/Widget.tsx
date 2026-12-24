@@ -10,18 +10,19 @@ import { cx } from './ui.tsx';
 
 /**
  * A node-run widget rendered natively by kind (usage.md §4.1): meter = value / max with thresholds,
- * text = one line, status = a dot plus a label. Stale or failing values show their age. `bar` draws it
- * like the bottom bar's login meters: bright bar, colored share with its ⚠/✕ mark, the amount muted.
+ * text = one line, status = a dot plus a label. Stale or failing values show their age. Meters look like the
+ * login meters everywhere: bright bar, colored share with its ⚠/✕ mark, the amount muted. `bar` is the larger
+ * size next to login meters (the bottom bar, the machine page).
  */
-export function WidgetChip(props: { widget: WidgetValue; now: number; className?: string; showMeter?: boolean; bar?: boolean }): ReactNode {
+export function WidgetChip(props: { widget: WidgetValue; now: number; className?: string; bar?: boolean }): ReactNode {
   const w = props.widget;
   const tone = widgetTone(w);
   const stale = widgetStale(w, props.now);
   const age = formatAge(w.observedAt, props.now);
   const title = [w.tooltip, w.error ? `last run failed: ${w.error}` : null, age ? `updated ${age}` : null].filter(Boolean).join('\n');
   const meter = w.kind === 'meter' && w.value !== undefined && w.max ? w.value / w.max : null;
-  const body = props.bar ? (
-    <span className={cx('inline-flex min-w-0 shrink-0 items-center gap-2 text-sm whitespace-nowrap', props.className)} title={title || undefined}>
+  const body = props.bar || meter !== null ? (
+    <span className={cx('inline-flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap', props.bar ? 'text-sm' : 'text-xs', props.className)} title={title || undefined}>
       {w.kind === 'status' ? <span className={cx('h-2 w-2 shrink-0 rounded-full', tone === 'err' ? 'bg-err' : tone === 'warn' ? 'bg-warn' : 'bg-ok')} /> : null}
       <span className="font-medium text-fg">{w.label}</span>
       {meter !== null ? (
@@ -47,7 +48,6 @@ export function WidgetChip(props: { widget: WidgetValue; now: number; className?
     <span className={cx('inline-flex min-w-0 items-center gap-1.5 text-xs whitespace-nowrap', props.className)} title={title || undefined}>
       {w.kind === 'status' ? <span className={cx('h-2 w-2 shrink-0 rounded-full', tone === 'err' ? 'bg-err' : tone === 'warn' ? 'bg-warn' : w.tone === 'ok' ? 'bg-ok' : 'bg-muted')} /> : null}
       <span className="text-muted">{w.label}</span>
-      {w.kind === 'meter' && props.showMeter !== false && w.value !== undefined && w.max ? <Meter value={w.value / w.max} tone={tone} className="w-12" /> : null}
       <span className={cx('truncate tabular-nums', TONE_TEXT[tone])}>{widgetText(w)}</span>
       {stale ? <span className={cx('text-[10px]', w.error ? 'text-warn' : 'text-muted')}>{w.error ? `⚠ ${age}` : age}</span> : null}
     </span>
