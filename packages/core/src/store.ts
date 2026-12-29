@@ -83,6 +83,8 @@ export interface SessionState {
   externalResumes?: number;
   /** Cross-machine helper (spec §12.4): the parent's agent and mode, for the permission cap on `session.set`. */
   remoteParent?: { machineId: string; agent: AgentKind; permissionMode?: string };
+  /** Machines the user let this session start sessions on without asking again ("Allow always", spec §12.4). */
+  startsAllowedOn?: string[];
   /** Last known spend of this session's helpers on other machines, by helper id (counted in its tree). */
   remoteSpent?: Record<string, Spent>;
 }

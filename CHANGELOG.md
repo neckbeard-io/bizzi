@@ -7,6 +7,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 ## Unreleased
 
 ### Added
+- **bizzi asks you before an agent starts a session on another of your machines**, whatever the agent's permission mode. The card shows the machine, the agent and its prompt: allow it once, allow that session to start more on that machine, or decline. It's on by default; switch it off under **Settings → Agents**. Machines need this version to ask, and an updated machine refuses sessions that agents on an older one try to start.
 - When an agent's login has run out, the error in the conversation has a **Sign in** button: it runs the login on that machine and shows the link and code here, so you can finish from any device. Then **Send my message again** picks up where it failed. Claude sessions also warn you in the last five days of a login, and the machine page shows the date it ends.
 - **Voice input**: tap the microphone next to a message box, talk, and tap again; what you said lands in the box to edit and send. Your own machine turns it into text, so recordings go nowhere else, and it knows the names in your workspace: say "packages slash UI" and you get `packages/ui`. Each machine downloads its speech model the first time (672 MB), or from **Voice input** on the machine page. It works in the desktop app and in a browser; on Android it needs the next APK.
 - Right-click an image you've sent, in the conversation or enlarged, and pick **Copy image** to put it on the clipboard, ready to paste anywhere.

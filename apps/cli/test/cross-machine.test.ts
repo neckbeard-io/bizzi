@@ -189,6 +189,18 @@ async function linkedRepos(w: World): Promise<{ wsA: WorkspaceInfo; wsB: Workspa
   return { wsA, wsB, pathA, pathB };
 }
 
+/** Switch off asking before cross-machine starts, and wait until both machines know. */
+async function askOff(w: World): Promise<void> {
+  await w.client.call('prefs.set', { prefs: { askCrossMachine: false } });
+  const deadline = Date.now() + 5000;
+  for (const { node } of [w.a, w.b]) {
+    while ((await node.call('prefs.get', {})).prefs.askCrossMachine !== false) {
+      if (Date.now() > deadline) throw new Error('timed out waiting for the switch');
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  }
+}
+
 async function idle(node: BizziNode, id: string): Promise<void> {
   await waitFor(() => node.sessions.get(id).session.status === 'idle' && !node.sessions.isBusy(id), `session ${id} idle`);
 }
@@ -222,6 +234,8 @@ test('node → hub requests: index reads as the node, allowlist, offline targets
 test('cross-machine helper: start on B, wait, read, send; guardrails, budget, ownership, cascade, offline', async (t) => {
   const w = await world(t);
   const { a, b, client } = w;
+  // Asking first has its own test below.
+  await askOff(w);
   const { wsA, wsB } = await linkedRepos(w);
   const { session: parent } = await client.call<{ session: SessionInfo }>('session.create', {
     workspaceId: wsA.id,
@@ -330,6 +344,93 @@ test('cross-machine helper: start on B, wait, read, send; guardrails, budget, ow
   await rejectsWith(orch.startHelper(other.id, { machine: 'mini', agent: 'codex', prompt: 'x' }), 'machine_offline', /mini is offline/);
   assert.ok(Date.now() - t0 < 1000);
   await rejectsWith(orch.startHelper(other.id, { machine: 'nowhere', agent: 'codex', prompt: 'x' }), 'not_found');
+});
+
+test('a session on another machine needs the user first, whatever the permission mode', async (t) => {
+  const w = await world(t);
+  const { a, b, client } = w;
+  const { wsA } = await linkedRepos(w);
+  const orch = a.node.orchestration;
+  const { session: boss } = await client.call<{ session: SessionInfo }>('session.create', { workspaceId: wsA.id, agent: 'claude', permissionMode: 'bypassPermissions' });
+  const pending = (id: string) => a.node.sessions.pending(id).approvals;
+  const asked = (id: string) => waitFor(() => pending(id)[0], 'the approval');
+  const req = { machine: 'mini', agent: 'codex' as const, prompt: 'collect the logs' };
+  const answer = (sessionId: string, approvalId: string, decision: string, message?: string) =>
+    client.call('approval.respond', { sessionId, approvalId, decision, ...(message ? { message } : {}) });
+  const onB = () => b.node.sessions.list().length;
+
+  // Denied through the hub: nothing starts, and the agent hears why.
+  const denied = orch.startHelper(boss.id, req);
+  const deniedCheck = rejectsWith(denied, 'conflict', /declined running a session on mini: use the laptop/);
+  const first = await asked(boss.id);
+  assert.match(first.title, /codex session on mini: collect the logs/i);
+  assert.equal(a.node.sessions.get(boss.id).session.status, 'waiting_approval');
+  assert.equal(onB(), 0);
+  await answer(boss.id, first.approvalId, 'deny', 'use the laptop');
+  await deniedCheck;
+  assert.equal(onB(), 0);
+  assert.equal(a.node.sessions.get(boss.id).session.status, 'idle');
+
+  // The call gives up first: the request stays, and the same call picks it up without asking twice.
+  await rejectsWith(orch.startHelper(boss.id, req, { waitMs: 20 }), 'conflict', /hasn't answered yet/);
+  const ctl = new AbortController();
+  const aborted = rejectsWith(orch.startHelper(boss.id, req, { signal: ctl.signal }), 'conflict', /hasn't answered yet/);
+  await waitFor(() => pending(boss.id).length === 1, 'one request');
+  ctl.abort();
+  await aborted;
+  assert.equal(pending(boss.id).length, 1);
+  await answer(boss.id, pending(boss.id)[0]!.approvalId, 'allow');
+  await waitFor(() => onB() === 1, 'the allowed session');
+  const got = await orch.startHelper(boss.id, req);
+  assert.equal(got.session.machineId, b.node.machine.id);
+  assert.equal(onB(), 1);
+
+  // Allow covers follow-ups to that session, not another start.
+  await orch.wait(boss.id, got.session.id, 'done', 10_000);
+  await orch.send(boss.id, got.session.id, [{ type: 'text', text: 'more' }]);
+  assert.equal(pending(boss.id).length, 0);
+
+  // Allow always: this session, that machine; kept with the session.
+  const again = orch.startHelper(boss.id, req);
+  await answer(boss.id, (await asked(boss.id)).approvalId, 'allow_always');
+  await again;
+  await orch.startHelper(boss.id, { ...req, prompt: 'no asking' });
+  assert.equal(onB(), 3);
+
+  // An agent can't let its helper through, even one that answers its helpers' approvals.
+  await a.node.call('orchestration.settings.set', { settings: { parentAnswersApprovals: true } });
+  const { session: helper } = await orch.startHelper(boss.id, { agent: 'claude', prompt: 'local' });
+  await idle(a.node, helper.id);
+  const nested = orch.startHelper(helper.id, req);
+  const nestedCheck = rejectsWith(nested, 'conflict', /turn ended|declined/);
+  const ap = await asked(helper.id);
+  assert.deepEqual(orch.pendingFor(boss.id, helper.id)![0]!.parentMay, ['deny']);
+  await rejectsWith(orch.answer(boss.id, helper.id, { id: ap.approvalId, decision: 'allow' }), 'conflict', /only the user/);
+  await rejectsWith(a.node.sessions.respondApproval({ sessionId: helper.id, approvalId: ap.approvalId, decision: 'allow' }, { by: 'parent', sessionId: boss.id }), 'conflict', /only the user/);
+  // Closing the session withdraws the request.
+  await client.call('session.stop', { sessionId: helper.id });
+  await nestedCheck;
+  assert.equal(onB(), 3);
+
+  // As the agent calls it, mid-turn: interrupting the turn withdraws the request too.
+  const { session: mcp } = await client.call<{ session: SessionInfo }>('session.create', { workspaceId: wsA.id, agent: 'claude', permissionMode: 'bypassPermissions' });
+  const call = `/mcp bizzi-agents session_start ${JSON.stringify(req)}`;
+  await client.call('session.send', { sessionId: mcp.id, input: [{ type: 'text', text: call }] });
+  await asked(mcp.id);
+  await client.call('session.interrupt', { sessionId: mcp.id });
+  await waitFor(() => pending(mcp.id).length === 0, 'the request withdrawn');
+  await idle(a.node, mcp.id);
+  assert.equal(onB(), 3);
+  await client.call('session.send', { sessionId: mcp.id, input: [{ type: 'text', text: call }] });
+  await answer(mcp.id, (await asked(mcp.id)).approvalId, 'allow');
+  await idle(a.node, mcp.id);
+  assert.equal(onB(), 4);
+
+  // Switched off for everyone: no asking.
+  await askOff(w);
+  const { session: free } = await client.call<{ session: SessionInfo }>('session.create', { workspaceId: wsA.id, agent: 'claude' });
+  await orch.startHelper(free.id, req);
+  assert.equal(onB(), 5);
 });
 
 test('fork to machine: a git workspace with local commits and uncommitted changes, and a plain directory', async (t) => {

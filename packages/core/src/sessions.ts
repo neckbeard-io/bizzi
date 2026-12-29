@@ -21,6 +21,7 @@ import {
   type ApprovalDecision,
   type ApprovalDecisionKind,
   type ApprovalRequest,
+  type ApprovalResolution,
   type BackgroundTask,
   type BillingClass,
   type InputBlock,
@@ -178,6 +179,12 @@ export interface CreateExtras {
 
 /** Who answers an approval or question: you (approval.respond / question.respond) or the helper's parent. */
 export type Responder = { by: 'user' } | { by: 'parent'; sessionId: string };
+
+/** The answer to an approval bizzi asked for itself (`Sessions.askUser`). */
+export interface UserAnswer {
+  decision: ApprovalResolution;
+  message?: string;
+}
 
 /** How an approval or question was resolved, kept so a late second answer gets "already answered". */
 export interface Resolution {
@@ -337,6 +344,8 @@ interface Runtime {
   reservedTurn?: string;
   stopping: boolean;
   pendingApprovals: Map<string, ApprovalRequest>;
+  /** The pending approvals bizzi itself asked for (`askUser`): settled here, never sent to the adapter. */
+  ownApprovals: Map<string, { settle: (a: UserAnswer) => void; message?: string }>;
   /** Approvals being answered (approval.respond in flight). */
   responding: Set<string>;
   pendingQuestions: Map<string, QuestionAsked>;
@@ -378,6 +387,7 @@ function newRuntime(info: SessionInfo, state: SessionState, adapter: AgentAdapte
     strippers: new Map(),
     stopping: false,
     pendingApprovals: new Map(),
+    ownApprovals: new Map(),
     responding: new Set(),
     pendingQuestions: new Map(),
     answering: new Set(),
@@ -1128,6 +1138,7 @@ export class Sessions {
     rt.deleting ??= (async () => {
       // From here on nothing is appended or persisted for this session (stop events included).
       rt.deleted = true;
+      for (const approvalId of [...rt.ownApprovals.keys()]) this.#settleOwn(rt, approvalId, 'cancelled');
       this.#log.log('info', 'session removed', { sessionId: id, workspaceId: rt.info.workspaceId, status: rt.info.status });
       await this.#stopHandle(rt);
       const ch = sessionChannel(id);
@@ -1530,6 +1541,16 @@ export class Sessions {
     }
     if (p.message !== undefined && typeof p.message !== 'string') throw new BizziError('bad_request', 'message must be a string');
     if (rt.responding.has(p.approvalId)) throw inFlight(rt, 'approval', p.approvalId);
+    if (req.userOnly && responder.by !== 'user' && p.decision !== 'deny') {
+      throw new BizziError('conflict', 'only the user can allow this', { goesToUser: true });
+    }
+    const own = rt.ownApprovals.get(p.approvalId);
+    if (own) {
+      if (p.message !== undefined) own.message = p.message;
+      rt.responders.set(p.approvalId, responder);
+      this.#append(rt, { type: 'approval.resolved', data: { approvalId: p.approvalId, decision: p.decision } });
+      return;
+    }
     if (!rt.handle) throw new BizziError('conflict', 'the agent is not running');
     const decision: ApprovalDecision = { decision: p.decision };
     if (p.message !== undefined) decision.message = p.message;
@@ -1543,6 +1564,31 @@ export class Sessions {
       rt.responders.delete(p.approvalId);
       throw toBizziError(err, 'internal');
     }
+  }
+
+  /**
+   * Ask the user something on bizzi's own account, as an approval in this session: the agent's permission
+   * mode has no say in it. Resolves with the decision, or `cancelled` when the turn or session ends first.
+   */
+  askUser(id: string, req: Omit<ApprovalRequest, 'approvalId' | 'editable' | 'userOnly'>): Promise<UserAnswer> {
+    const rt = this.#get(id);
+    if (rt.deleted || TERMINAL_STATUSES.includes(rt.info.status)) throw new BizziError('conflict', 'the session has ended');
+    const approvalId = newId('ap');
+    return new Promise((settle) => {
+      rt.ownApprovals.set(approvalId, { settle });
+      this.#append(rt, { type: 'approval.requested', data: { ...req, approvalId, editable: false, userOnly: true } });
+    });
+  }
+
+  /** Whether the user let this session start sessions on `machineId` without asking again. */
+  startsAllowedOn(id: string, machineId: string): boolean {
+    return this.#get(id).state.startsAllowedOn?.includes(machineId) ?? false;
+  }
+
+  allowStartsOn(id: string, machineId: string): void {
+    const rt = this.#get(id);
+    rt.state.startsAllowedOn = [...new Set([...(rt.state.startsAllowedOn ?? []), machineId])];
+    this.#persist(rt);
   }
 
   /** How a recently resolved approval or question ended, if it is still remembered. */
@@ -2265,6 +2311,14 @@ export class Sessions {
     }
   }
 
+  /** Hand the answer to whoever called `askUser`. */
+  #settleOwn(rt: Runtime, approvalId: string, decision: ApprovalResolution): void {
+    const own = rt.ownApprovals.get(approvalId);
+    if (!own) return;
+    rt.ownApprovals.delete(approvalId);
+    own.settle(own.message === undefined ? { decision } : { decision, message: own.message });
+  }
+
   /** The status a session in a waiting state falls back to. */
   #settledStatus(rt: Runtime): SessionStatus {
     if (rt.pendingApprovals.size > 0) return 'waiting_approval';
@@ -2461,6 +2515,7 @@ export class Sessions {
       case 'approval.resolved':
         pendingChanged = rt.pendingApprovals.delete(body.data.approvalId);
         rt.responding.delete(body.data.approvalId);
+        this.#settleOwn(rt, body.data.approvalId, body.data.decision);
         if (!terminal && !rt.settling && info.status === 'waiting_approval') setStatus(this.#settledStatus(rt));
         break;
       case 'question.asked':
@@ -2866,6 +2921,7 @@ export class Sessions {
     if (rt.state.plannedResumes) state.plannedResumes = rt.state.plannedResumes;
     if (rt.state.externalResumes) state.externalResumes = rt.state.externalResumes;
     if (rt.state.remoteParent) state.remoteParent = rt.state.remoteParent;
+    if (rt.state.startsAllowedOn) state.startsAllowedOn = rt.state.startsAllowedOn;
     if (rt.state.remoteSpent) state.remoteSpent = rt.state.remoteSpent;
     this.#d.store.putSession({ info: rt.info, state });
   }
