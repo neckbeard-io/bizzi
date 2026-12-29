@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ASKS_MAX, asksSummary, replyQuestions } from '../src/index.ts';
+import { ASKS_MAX, asksSummary, isThinQuestion, replyAsks, replyQuestions } from '../src/index.ts';
 
 test('replyQuestions: a reply that ends by asking', () => {
   assert.deepEqual(replyQuestions('Done. Want me to open a PR?'), ['Want me to open a PR?']);
@@ -36,6 +36,39 @@ test('replyQuestions: questions inside quotation marks do not count', () => {
   assert.deepEqual(replyQuestions('It says “Should I merge?” in the bar.\n\nDone.'), []);
   assert.deepEqual(replyQuestions('Should I bring it back by itself, like "tomorrow morning"? I left that out.\n\nDone.'), ['Should I bring it back by itself, like "tomorrow morning"?']);
   assert.deepEqual(replyQuestions('Do you want the 24" rack? It fits.\n\nDone.'), ['Do you want the 24" rack?']);
+});
+
+test('replyAsks: a question that says nothing alone takes the sentence before it into its title', () => {
+  const titles = (t: string): string[] => replyAsks(t).map((a) => a.title);
+  assert.deepEqual(titles('1. Do you want me to move every table to the new schema. Yes?'), ['Do you want me to move every table to the new schema. Yes?']);
+  // A real question, and then a word to confirm it: one question.
+  assert.deepEqual(titles('1. Do you want me to move every table to the new schema? Yes?'), ['Do you want me to move every table to the new schema?']);
+  assert.deepEqual(titles("I'd drop the old tables and rebuild them.\n\nWant me to go ahead?"), ["I'd drop the old tables and rebuild them. Want me to go ahead?"]);
+  // It goes on from a ":".
+  assert.deepEqual(titles('Open questions:\n\n1. For shows you have seen: lower priority, or no alerts at all?'), ['For shows you have seen: lower priority, or no alerts at all?']);
+  assert.deepEqual(titles('One more thing: Should I push it to main?'), ['Should I push it to main?']);
+  assert.deepEqual(replyAsks('Rebuild it. Want me to do that?')[0]!.question, 'Want me to do that?');
+  // Nothing to take.
+  assert.deepEqual(replyAsks('Want me to go ahead?'), [{ question: 'Want me to go ahead?', title: 'Want me to go ahead?' }]);
+});
+
+test('replyAsks: the text around a question comes along', () => {
+  const ctx = (t: string): (string | undefined)[] => replyAsks(t).map((a) => a.context);
+  assert.deepEqual(ctx('The backup is two days old. Should I run the migration? It takes the site down for a minute.'), ['The backup is two days old. It takes the site down for a minute.']);
+  // Back over the paragraphs and lists before it, numbers kept, but not past the heading.
+  assert.deepEqual(ctx('Unrelated text up here.\n\n## Plan\n1. Back up the data.\n2. Upgrade the server.\n\nShould I start on 1 and 2 tonight?'), ['1. Back up the data. 2. Upgrade the server.']);
+  // Other items and other questions are not about this one.
+  assert.deepEqual(ctx('Two decisions for you:\n\n1. Which provider should I use? I suggest the cheaper one.\n2. Should old photos be deleted? They take up 40 GB.'), ['I suggest the cheaper one.', 'They take up 40 GB.']);
+  // An item with nothing else has the line that introduces its list.
+  assert.deepEqual(ctx('Shows with missing evidence:\n- The Bowl in 2022?'), ['Shows with missing evidence:']);
+  assert.deepEqual(ctx('Done. Should I merge the branch?'), [undefined]);
+  const long = ctx(`${'It said so many things here. '.repeat(40)}Should I merge the branch? ${'And then some more. '.repeat(40)}`)[0]!;
+  assert.ok(long.length <= 361 && long.startsWith('It said') && long.endsWith('some more.'), long);
+});
+
+test('isThinQuestion', () => {
+  for (const q of ['Yes?', 'OK?', 'Want me to go ahead?', "Shall we do that, or don't you want it?", 'Want both?', 'Which one do you prefer?']) assert.equal(isThinQuestion(q), true, q);
+  for (const q of ['Merge PR 12?', 'Want me to open a PR?', 'S1 or S2?', 'Which port?', '本当に削除しますか？']) assert.equal(isThinQuestion(q), false, q);
 });
 
 test('asksSummary: the first question, and how many more', () => {
