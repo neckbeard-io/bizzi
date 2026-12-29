@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { KnowledgeStore, compareHlc, detectFts5 } from '../src/index.ts';
+import { DatabaseSync } from 'node:sqlite';
+import { KnowledgeStore, compareHlc, detectFts5, parseRemoteItem } from '../src/index.ts';
 import type { NewKnowledgeItem } from '../src/index.ts';
 import { CTX, M1, M2, P1, memStore, tempDir, testClock } from './helpers.ts';
 
@@ -109,6 +110,45 @@ test('tombstones replicate; applyRemote is last-writer-wins by HLC', () => {
     a.changesSince(edit.hlc).map((x) => x.id),
     [item.id, after.id],
   );
+});
+
+test('a version 2 database gets its dates back: when saved, not when last touched', () => {
+  const tmp = tempDir();
+  try {
+    const path = join(tmp.dir, 'k.db');
+    const clock = testClock();
+    const s1 = new KnowledgeStore({ path, machineId: M1, now: clock.now });
+    const v1 = s1.insert(mem());
+    clock.advance(60_000);
+    const v2 = s1.insert(mem({ title: 'Edited', supersedes: [v1.id] }));
+    const pending = s1.insert(mem({ title: 'New', noticePending: true }));
+    clock.advance(60_000);
+    s1.patch(v2.id, { noticePending: false }); // touched later, as marking a change as seen does
+    s1.close();
+    const raw = new DatabaseSync(path);
+    raw.exec('ALTER TABLE items DROP COLUMN first_saved_at; ALTER TABLE items DROP COLUMN notice_at; ALTER TABLE items DROP COLUMN seen_at');
+    raw.close();
+    const s2 = new KnowledgeStore({ path, machineId: M1, now: clock.now });
+    assert.equal(s2.get(v2.id)?.firstSavedAt, v1.createdAt);
+    assert.equal(s2.get(v2.id)?.createdAt, v2.createdAt);
+    assert.equal(s2.get(pending.id)?.noticeAt, pending.createdAt);
+    s2.close();
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test('replication: a copy from a machine without first-saved dates keeps the one known here', () => {
+  const { store, clock } = memStore();
+  const v1 = store.insert(mem());
+  clock.advance(60_000);
+  const v2 = store.insert(mem({ title: 'Edited', supersedes: [v1.id] }));
+  const { store: other } = memStore({ machineId: M2, clock });
+  for (const x of store.changesSince()) other.applyRemote(x);
+  clock.advance(60_000);
+  const { firstSavedAt: _, ...old } = other.patch(v2.id, { tags: ['x'] });
+  assert.equal(store.applyRemote(parseRemoteItem(old)), true);
+  assert.equal(store.get(v2.id)?.firstSavedAt, v1.createdAt);
 });
 
 test('on-disk store: settings persist and HLC stays monotonic across reopen', () => {

@@ -30,6 +30,7 @@ import type {
   InstallAction,
   McpServerAction,
   InstallPlan,
+  KnowledgeChange,
   KnowledgeInboxCard,
   KnowledgeItemInfo,
   KnowledgePromotePreview,
@@ -475,6 +476,8 @@ export interface Methods {
   };
   'knowledge.forget': { params: MachineTarget & { id: string }; result: Empty };
   'knowledge.inbox': { params: MachineTarget; result: { cards: KnowledgeInboxCard[] } };
+  /** Agents' live changes, newest first: every one not seen yet, and the seen ones of the last 30 days. `knowledge.reject` undoes either. */
+  'knowledge.changes': { params: MachineTarget; result: { changes: KnowledgeChange[] } };
   'knowledge.accept': { params: MachineTarget & { ids: string[]; scope?: KnowledgeScope }; result: Empty };
   'knowledge.reject': { params: MachineTarget & { ids: string[] }; result: Empty };
   'knowledge.settings.get': { params: MachineTarget; result: { settings: KnowledgeSettings } };

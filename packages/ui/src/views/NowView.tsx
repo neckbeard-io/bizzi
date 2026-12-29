@@ -39,6 +39,7 @@ import { loadJson, saveJson } from '../lib/storage.ts';
 import { sessionMenu } from './menus.ts';
 import { UsageChip } from './usage/Usage.tsx';
 import { KnowledgeInbox } from './knowledge/KnowledgeInbox.tsx';
+import { KnowledgeChangesLink } from './knowledge/KnowledgeChanges.tsx';
 import { ApprovalCard, QuestionCard } from './session/items.tsx';
 import { PipelineGateCard } from './pipelines/PipelineGateCard.tsx';
 import { StateRow } from './sidebar/StateList.tsx';
@@ -147,6 +148,7 @@ export function NowView(): ReactNode {
       <FeedSection title="Working" lines={feed.working} wide={wide} multiMachine={manyMachines} />
       <FeedSection title="Recent" lines={feed.recent} wide={wide} multiMachine={manyMachines} />
       <AsideSection lines={feed.aside} wide={wide} multiMachine={manyMachines} />
+      <KnowledgeChangesLink />
     </Page>
   );
 }

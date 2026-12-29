@@ -7,6 +7,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { AGENT_KINDS, BizziError } from '@bizzi/protocol';
 import type { AgentKind } from '@bizzi/protocol';
+import { itemDates } from './access.ts';
 import { addKnowledge, defaultScopeLevel, forgetKnowledge, originFromContext, updateKnowledge } from './pipeline.ts';
 import type { WriteResult } from './pipeline.ts';
 import { registerHistoryTools, type HistorySource } from './history.ts';
@@ -84,7 +85,7 @@ function itemSummary(i: KnowledgeItem): Record<string, unknown> {
     tags: i.tags,
     ...(i.appliesTo ? { appliesTo: i.appliesTo } : {}),
     status: i.status,
-    updatedAt: i.updatedAt,
+    ...itemDates(i),
   };
 }
 

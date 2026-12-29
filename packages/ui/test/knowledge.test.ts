@@ -10,7 +10,7 @@ import {
   PROMOTED_TAG,
   knownTags,
   matchesAgent,
-  noticeAction,
+  itemDates,
   parseTags,
   projectOptions,
   promotionCandidates,
@@ -20,9 +20,11 @@ import {
   scopeComplete,
   scopeLabel,
   globalReach,
-  splitInbox,
+  suggestionCards,
+  wordDiff,
 } from '../src/lib/knowledge.ts';
 import type { ScopeContext } from '../src/lib/knowledge.ts';
+import { formatDateTime } from '../src/lib/format.ts';
 import { diffStats, parseUnifiedDiff } from '../src/lib/diff.ts';
 
 const machine = (id: string, name: string): MachineInfo => ({
@@ -193,12 +195,17 @@ test('mock knowledge: list filters, inbox, accept with scope, forget, settings',
   const cards = store.getState().knowledgeInbox ?? [];
   assert.equal(cards.length, 2);
   const demo = cards.find((c) => c.sessionId === 's_demo');
-  assert.equal(demo?.items.length, 4);
+  assert.equal(demo?.items.length, 5);
   assert.equal(demo?.agent, 'claude');
   assert.equal(selectKnowledgeSuggestionCount(store.getState()), 4, 'live changes are not counted as suggestions');
-  assert.equal(selectKnowledgeNoticeCount(store.getState()), 1);
-  await store.acceptKnowledge(['k_live_main']);
+  assert.equal(selectKnowledgeNoticeCount(store.getState()), 2);
+  assert.deepEqual((await store.listKnowledgeChanges()).map((c) => [c.item.id, c.action, c.previous?.id]), [['k_live_main', 'added', undefined], ['k_tests', 'updated', 'k_tests_old']]);
+  await store.acceptKnowledge(['k_live_main', 'k_tests']);
   assert.equal(selectKnowledgeNoticeCount(store.getState()), 0);
+  const seen = await store.listKnowledgeChanges();
+  assert.ok(seen.length === 2 && seen.every((c) => c.seenAt), 'seen changes stay listed');
+  await store.undoKnowledgeChange('k_tests', seen[1]!.machineId);
+  assert.ok((await store.listKnowledge()).some((i) => i.id === 'k_tests_old'), 'and can still be undone');
   assert.equal((await store.listKnowledge({ type: 'rule' })).find((i) => i.id === 'k_live_main')?.status, 'active', 'dismissing keeps it');
 
   const rev = store.getState().knowledgeRev;
@@ -276,20 +283,34 @@ test('global reach is spelled out: this machine, its group, or every machine', (
   assert.equal(globalReach('m_a', CTX.machines, { machineGroups, knowledgeIsolation: false }), 'every project, on every machine');
 });
 
-test('inbox split: live changes are notices, not suggestions', () => {
+test('suggestion cards leave out changes that are already live', () => {
   const pending = item({ id: 'k_s' });
-  const added = item({ id: 'k_a', type: 'rule', status: 'active', updatedAt: '2026-01-01' });
-  const updated = item({ id: 'k_u', type: 'rule', status: 'active', supersedes: ['k_old'], updatedAt: '2026-01-03' });
-  const forgot = item({ id: 'k_f', status: 'deleted', updatedAt: '2026-01-02' });
-  const { suggestions, notices } = splitInbox([
-    { machineId: 'm_a', sessionId: 's_1', agent: 'claude', items: [pending, added] },
-    { machineId: 'm_b', sessionId: 's_2', agent: 'codex', items: [updated, forgot] },
-  ]);
-  assert.deepEqual(suggestions, [{ machineId: 'm_a', sessionId: 's_1', agent: 'claude', items: [pending] }], 'a card with only live changes is not a suggestion card');
-  assert.deepEqual(notices.map((n) => [n.item.id, n.machineId, n.sessionId, n.agent]), [
-    ['k_u', 'm_b', 's_2', 'codex'],
-    ['k_f', 'm_b', 's_2', 'codex'],
-    ['k_a', 'm_a', 's_1', 'claude'],
-  ]);
-  assert.deepEqual(notices.map((n) => noticeAction(n.item)), ['updated', 'forgot', 'added']);
+  const added = item({ id: 'k_a', type: 'rule', status: 'active' });
+  const forgot = item({ id: 'k_f', status: 'deleted' });
+  assert.deepEqual(
+    suggestionCards([
+      { machineId: 'm_a', sessionId: 's_1', agent: 'claude', items: [pending, added] },
+      { machineId: 'm_b', sessionId: 's_2', agent: 'codex', items: [forgot] },
+    ]),
+    [{ machineId: 'm_a', sessionId: 's_1', agent: 'claude', items: [pending] }],
+  );
+});
+
+test('dates: when first saved, plus the edit when there was one', () => {
+  assert.deepEqual(itemDates({ createdAt: '2026-12-29T10:00:00.000Z', firstSavedAt: '2026-12-23T10:00:00.000Z' }), { saved: '2026-12-23T10:00:00.000Z', edited: '2026-12-29T10:00:00.000Z' });
+  assert.deepEqual(itemDates({ createdAt: '2026-12-23T10:00:00.000Z' }), { saved: '2026-12-23T10:00:00.000Z' }, 'older nodes send no first-saved date');
+  assert.match(formatDateTime('2026-12-29T14:05:00.000Z', 'en-US', 'UTC'), /^Dec 29, 2026, 2:05\sPM$/);
+  assert.equal(formatDateTime('nope'), '');
+});
+
+test('word diff: rebuilds both texts and marks only what changed', () => {
+  const before = 'Run `pnpm test` before committing and fix what fails.';
+  const after = 'Run `pnpm test --changed` before pushing and fix what fails.';
+  const parts = wordDiff(before, after);
+  assert.equal(parts.filter((p) => p.type !== 'add').map((p) => p.text).join(''), before);
+  assert.equal(parts.filter((p) => p.type !== 'del').map((p) => p.text).join(''), after);
+  assert.deepEqual(parts[0], { type: 'same', text: 'Run `pnpm ' });
+  assert.deepEqual(parts.at(-1), { type: 'same', text: ' and fix what fails.' });
+  assert.deepEqual(wordDiff('same', 'same'), [{ type: 'same', text: 'same' }]);
+  assert.deepEqual(wordDiff('', 'new'), [{ type: 'add', text: 'new' }]);
 });

@@ -17,6 +17,7 @@ import type {
   InputBlock,
   InstallAction,
   InstallPlan,
+  KnowledgeChange,
   KnowledgeInboxCard,
   KnowledgeItemInfo,
   KnowledgePromotePreview,
@@ -1761,7 +1762,8 @@ export class BizziStore {
     return item;
   }
 
-  async updateKnowledge(params: Omit<MethodParams<'knowledge.update'>, 'machineId'>): Promise<KnowledgeItemInfo> {
+  /** Edit an item on the selected machine, or on `machineId`. */
+  async updateKnowledge(params: MethodParams<'knowledge.update'>): Promise<KnowledgeItemInfo> {
     const { item } = await this.client.request('knowledge.update', { ...this.knowledgeTarget(), ...params });
     this.patch({ knowledgeRev: this.state.knowledgeRev + 1 });
     return item;
@@ -1779,6 +1781,31 @@ export class BizziStore {
 
   async rejectKnowledge(ids: string[]): Promise<void> {
     await this.answerKnowledge(ids, (target, some) => this.client.request('knowledge.reject', { ...target, ids: some }));
+  }
+
+  /** Undo an agent's live change on the machine that lists it, seen or not. */
+  async undoKnowledgeChange(id: string, machineId: string): Promise<void> {
+    await this.client.request('knowledge.reject', { machineId, ids: [id] });
+    this.removeFromInbox([id]);
+  }
+
+  /**
+   * Agents' live changes on every online machine, newest first, each once: the unseen ones and the last 30
+   * days of seen ones. A machine on an older version only tells its unseen ones.
+   */
+  async listKnowledgeChanges(): Promise<MachineKnowledgeChange[]> {
+    const online = this.isHub() ? this.reachableMachines().filter((id) => this.state.machines[id]?.online) : this.reachableMachines();
+    const answers = await Promise.all(
+      online.map(async (machineId) => {
+        try {
+          return [machineId, (await this.client.request('knowledge.changes', { machineId })).changes] as const;
+        } catch (e) {
+          this.logger.log('debug', 'knowledge changes load failed', { machineId, error: String(e) });
+          return [machineId, (this.inboxByMachine[machineId] ?? []).flatMap((c) => c.items.filter((i) => i.status !== 'suggested').map(changeFromNotice))] as const;
+        }
+      }),
+    );
+    return mergeChanges(Object.fromEntries(answers));
   }
 
   private async answerKnowledge(ids: string[], send: (target: MachineTarget, ids: string[]) => Promise<unknown>): Promise<void> {
@@ -1925,6 +1952,31 @@ export function mergeInboxes(byMachine: Readonly<Record<string, readonly Knowled
   }
   const newest = (c: KnowledgeInboxCard): string => c.items.reduce((m, i) => (i.createdAt > m ? i.createdAt : m), '');
   return out.sort((a, b) => (newest(a) < newest(b) ? 1 : newest(a) > newest(b) ? -1 : 0));
+}
+
+/** A `KnowledgeChange` and the machine to answer it on. */
+export interface MachineKnowledgeChange extends KnowledgeChange {
+  machineId: string;
+}
+
+function changeFromNotice(item: KnowledgeItemInfo): KnowledgeChange {
+  if (item.status === 'deleted') return { item, action: 'forgot', at: item.updatedAt };
+  return { item, action: item.supersedes?.length ? 'updated' : 'added', at: item.createdAt };
+}
+
+/** Every machine's changes as one list, newest first, each once; the machine that wrote one has the say (`mergeInboxes`). */
+export function mergeChanges(byMachine: Readonly<Record<string, readonly KnowledgeChange[]>>): MachineKnowledgeChange[] {
+  const seen = new Set<string>();
+  const out: MachineKnowledgeChange[] = [];
+  for (const [machineId, changes] of Object.entries(byMachine)) {
+    for (const c of changes) {
+      const home = c.item.source.machineId;
+      if (seen.has(c.item.id) || (home && home !== machineId && byMachine[home])) continue;
+      seen.add(c.item.id);
+      out.push({ ...c, machineId });
+    }
+  }
+  return out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
 }
 
 /** Number of suggested knowledge items waiting for a decision (live changes with an undo don't count). */

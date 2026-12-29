@@ -73,10 +73,10 @@ export {
   renderRules,
 } from './digest.ts';
 export type { DigestOptions, KnowledgeDigest, MachineCardFacts, McpSpecOptions, SessionKnowledgeOptions } from './digest.ts';
-export { acceptItem, acceptItems, currentVersions, isForgetRequest, listInbox, rejectItem, rejectItems } from './inbox.ts';
+export { acceptItem, acceptItems, currentVersions, isForgetRequest, listChanges, listInbox, rejectItem, rejectItems, SEEN_CHANGES_DAYS } from './inbox.ts';
 export { DUPLICATE_AT, RELATED_AT, containment, contentWords, findSimilar } from './similar.ts';
 export type { SimilarItem, SimilarOptions } from './similar.ts';
-export type { AcceptOptions, InboxFilter, InboxGroup } from './inbox.ts';
+export type { AcceptOptions, InboxFilter, InboxGroup, LiveChange } from './inbox.ts';
 export { canRead, canSeeSuggestion, getWithHistory, isOwnSuggestion, listForSession, moveToScope, planScopeMove, readable } from './access.ts';
 export type { HistoryEntry, ItemWithHistory, ListStatus, ScopeMovePlan, SessionListFilter, SessionListPage } from './access.ts';
 export { LIST_BODY_CHARS, registerBrowseTools } from './mcp-browse.ts';

@@ -18,6 +18,7 @@ import {
   knowledgeReach,
   type AgentKind,
   type ChannelEvent,
+  type KnowledgeChange,
   type KnowledgeInboxCard,
   type KnowledgeItemInfo,
   type KnowledgePromotePreview,
@@ -41,6 +42,7 @@ import {
   forgetKnowledge,
   harvestClaudeMemory,
   isScopeLevel,
+  listChanges,
   listInbox,
   loadSettings,
   normalizeScope,
@@ -137,6 +139,7 @@ export function toItemInfo(item: KnowledgeItem): KnowledgeItemInfo {
     status: item.status,
     ...(item.supersedes && item.supersedes.length > 0 ? { supersedes: [...item.supersedes] } : {}),
     createdAt: item.createdAt,
+    firstSavedAt: item.firstSavedAt,
     updatedAt: item.updatedAt,
   };
 }
@@ -429,7 +432,7 @@ export function createKnowledgeExtension(opts: KnowledgeExtensionOptions): Knowl
           items = st.search(query, { statuses, ...(type ? { type } : {}), limit: 1000 }).map((h) => h.item);
         } else {
           items = st.list({ status: statuses, ...(type ? { type } : {}), ...(scopeLevel ? { scopeLevel } : {}) });
-          items.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+          items.sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
         }
         items = items.filter(
           (i) =>
@@ -504,6 +507,17 @@ export function createKnowledgeExtension(opts: KnowledgeExtensionOptions): Knowl
           items: [...g.suggested, ...g.notices].map(toItemInfo),
         }));
         return { cards };
+      }),
+
+      'knowledge.changes': w((_p, _ctx, st) => {
+        const changes: KnowledgeChange[] = listChanges(st).map((c) => ({
+          item: toItemInfo(c.item),
+          action: c.action,
+          at: c.at,
+          ...(c.seenAt !== undefined ? { seenAt: c.seenAt } : {}),
+          ...(c.previous ? { previous: toItemInfo(c.previous) } : {}),
+        }));
+        return { changes };
       }),
 
       'knowledge.accept': w((p, ctx, st) => {

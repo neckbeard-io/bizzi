@@ -103,7 +103,7 @@ test('machine tags reach the bizzi-memory MCP server', () => {
   assert.equal(parseServerConfig(['--db', 'x', '--agent', 'claude', '--machine-id', M1], {}).context.machineTags, undefined);
 });
 
-test('a version 1 database gains the machine_tag column and keeps its items', () => {
+test('a version 1 database gains the newer columns and keeps its items', () => {
   const { dir, cleanup } = tempDir();
   try {
     const path = join(dir, 'knowledge.db');
@@ -122,13 +122,14 @@ test('a version 1 database gains the machine_tag column and keeps its items', ()
     const store = new KnowledgeStore({ path, machineId: M1 });
     try {
       assert.equal(store.get('k_old')?.title, 'Old rule');
+      assert.equal(store.get('k_old')?.firstSavedAt, '2026-11-01T00:00:00.000Z');
       const tagged = rule(store, 'Tagged', { level: 'tag', tag: 'gui' });
       assert.deepEqual(store.visible({ ...CTX, machineTags: ['gui'] }, 'rule').map((i) => i.id), ['k_old', tagged.id]);
     } finally {
       store.close();
     }
     const check = new DatabaseSync(path);
-    assert.equal((check.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string }).value, '2');
+    assert.equal((check.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string }).value, '3');
     check.close();
   } finally {
     cleanup();

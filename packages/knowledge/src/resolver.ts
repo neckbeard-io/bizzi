@@ -46,7 +46,7 @@ export interface RankedMemory {
   relevance: number;
   /** 0..1, scope specificity (global 0 … session 1). */
   specificity: number;
-  /** 0..1, exponential decay on updatedAt. */
+  /** 0..1, exponential decay on createdAt (when this version was written). */
   recency: number;
 }
 
@@ -78,7 +78,7 @@ export function rankMemories(store: KnowledgeStore, ctx: KnowledgeContext, opts:
   const ranked = candidates.map((item): RankedMemory => {
     const relevance = relevanceById.get(item.id) ?? 0;
     const specificity = SCOPE_SPECIFICITY[item.scope.level] / MAX_SPECIFICITY;
-    const age = Math.max(0, now - Date.parse(item.updatedAt));
+    const age = Math.max(0, now - Date.parse(item.createdAt));
     const recency = Number.isFinite(age) ? 0.5 ** (age / halfLifeMs) : 0;
     const score = w.relevance * relevance + w.specificity * specificity + w.recency * recency;
     return { item, score, relevance, specificity, recency };

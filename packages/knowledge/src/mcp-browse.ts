@@ -7,7 +7,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { BizziError } from '@bizzi/protocol';
-import { getWithHistory, listForSession, moveToScope, planScopeMove } from './access.ts';
+import { getWithHistory, itemDates, listForSession, moveToScope, planScopeMove } from './access.ts';
 import type { HistoryEntry } from './access.ts';
 import { isForgetRequest } from './inbox.ts';
 import { originFromContext } from './pipeline.ts';
@@ -55,7 +55,7 @@ function entry(i: KnowledgeItem, ctx: KnowledgeContext, bodyChars?: number): Rec
     ...(isForgetRequest(i) ? { forgetRequest: true } : {}),
     ...(i.status === 'suggested' ? { mine: isOwnSuggestion(i, ctx.sessionId) } : {}),
     ...(i.source.agent ? { by: i.source.agent } : {}),
-    updatedAt: i.updatedAt,
+    ...itemDates(i),
   };
 }
 
@@ -182,8 +182,8 @@ export function registerBrowseTools(server: McpServer, store: KnowledgeStore, ct
       try {
         const { item, history, hiddenVersions } = getWithHistory(store, args.id, ctx, isForgetRequest);
         const hist = (h: HistoryEntry) =>
-          `- ${h.relation === 'earlier' ? 'replaced' : h.forgetRequest ? 'forget request' : 'replaced by'} [${h.id}] (${scopeLabel(h.scope)}, ${h.status}, ${h.updatedAt}) ${h.title}`;
-        const lines = [headLine(item, ctx), `updated ${item.updatedAt}${item.tags.length ? `, tags: ${item.tags.join(', ')}` : ''}`, '', item.body || '(no body)'];
+          `- ${h.relation === 'earlier' ? 'replaced' : h.forgetRequest ? 'forget request' : 'replaced by'} [${h.id}] (${scopeLabel(h.scope)}, ${h.status}, ${h.savedAt}) ${h.title}`;
+        const lines = [headLine(item, ctx), `saved ${item.firstSavedAt}${item.createdAt === item.firstSavedAt ? '' : `, edited ${item.createdAt}`}${item.tags.length ? `, tags: ${item.tags.join(', ')}` : ''}`, '', item.body || '(no body)'];
         if (history.length > 0) lines.push('', 'History:', ...history.map(hist));
         if (hiddenVersions > 0) lines.push(`(${hiddenVersions} linked version${hiddenVersions === 1 ? '' : 's'} not visible here.)`);
         const current = history.find((h) => h.relation === 'later' && !h.forgetRequest && h.status === 'active');

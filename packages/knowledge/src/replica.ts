@@ -75,6 +75,8 @@ export function parseRemoteItem(raw: unknown): KnowledgeItem {
     status: status as KnowledgeItem['status'],
     contentHash: str(raw, 'contentHash', 200),
     createdAt: str(raw, 'createdAt', 100),
+    // Absent from machines on an older version.
+    firstSavedAt: raw.firstSavedAt === undefined ? str(raw, 'createdAt', 100) : str(raw, 'firstSavedAt', 100),
     updatedAt: str(raw, 'updatedAt', 100),
     hlc,
   };
@@ -91,6 +93,11 @@ export function parseRemoteItem(raw: unknown): KnowledgeItem {
     const s = strArray(raw.supersedes, 'supersedes');
     if (s.length > 0) item.supersedes = s;
   }
-  if (raw.noticePending === true) item.noticePending = true;
+  if (raw.noticePending === true) {
+    item.noticePending = true;
+    item.noticeAt = status === 'deleted' ? item.updatedAt : item.createdAt;
+  }
+  if (raw.noticeAt !== undefined) item.noticeAt = str(raw, 'noticeAt', 100);
+  if (raw.seenAt !== undefined) item.seenAt = str(raw, 'seenAt', 100);
   return item;
 }

@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { selectMachineList, shallowEqual } from '@bizzi/client';
+import { selectKnowledgeNoticeCount, selectKnowledgeSuggestionCount, selectMachineList, shallowEqual } from '@bizzi/client';
 import type { ReactNode } from 'react';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { KNOWLEDGE_ALL_MACHINES_TAG, type AgentKind, type KnowledgeItemInfo, type KnowledgeScopeLevel } from '@bizzi/protocol';
@@ -9,12 +9,12 @@ import { useTargetMachineId } from '../../app/machine.ts';
 import { Icon } from '../../components/icons.tsx';
 import type { IconName } from '../../components/icons.tsx';
 import { PageHeader } from '../../components/layout.tsx';
-import { Badge, Button, Empty, ErrorText, IconButton, Input, Segmented, Select, Spinner, cx } from '../../components/ui.tsx';
-import { formatRelative } from '../../lib/format.ts';
-import { KNOWLEDGE_AGENTS, SCOPE_LEVELS, filterByAgent, scopeLabel } from '../../lib/knowledge.ts';
+import { Badge, Button, Empty, ErrorText, IconButton, Input, Segmented, Select, Spinner, Tabs, cx } from '../../components/ui.tsx';
+import { KNOWLEDGE_AGENTS, SCOPE_LEVELS, filterByAgent, itemDates, scopeLabel } from '../../lib/knowledge.ts';
 import type { ScopeContext } from '../../lib/knowledge.ts';
 import { KnowledgeEditor, useScopeContext } from './KnowledgeEditor.tsx';
 import type { EditorTarget } from './KnowledgeEditor.tsx';
+import { KnowledgeChanges, When } from './KnowledgeChanges.tsx';
 import { KnowledgeInbox } from './KnowledgeInbox.tsx';
 import { PromoteDialog } from './PromoteDialog.tsx';
 
@@ -31,15 +31,17 @@ function useDebounced<T>(value: T, ms: number): T {
 }
 
 /**
- * What waits for an OK on any machine, pinned on top, then one machine's rules and memories, filtered by
- * scope, type, agent and a search; create, edit, forget.
+ * Library: suggestions waiting for an OK on any machine, pinned on top, then one machine's rules and memories,
+ * filtered by scope, type, agent and a search; create, edit, forget. Changes: what agents changed lately.
  */
-export function KnowledgeView(): ReactNode {
+export function KnowledgeView(props: { tab: 'library' | 'changes' }): ReactNode {
   const store = useStore();
   const rev = useBizzi((s) => s.knowledgeRev);
   const open = useBizzi((s) => s.connection.state === 'open');
   const machineId = useTargetMachineId();
-  const waiting = useBizzi((s) => (s.knowledgeInbox?.length ?? 0) > 0);
+  const waiting = useBizzi((s) => selectKnowledgeSuggestionCount(s) > 0);
+  const fresh = useBizzi(selectKnowledgeNoticeCount);
+  const library = props.tab === 'library';
   const machines = useBizzi((s) => (s.role === 'hub' ? selectMachineList(s) : []), shallowEqual);
   const switchedOff = useBizzi((s) =>
     s.prefs?.sessionExtras === false ? 'everywhere' : s.knowledgeSettings?.enabled === false ? 'machine' : null,
@@ -56,7 +58,7 @@ export function KnowledgeView(): ReactNode {
   const [promoting, setPromoting] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !library) return;
     let cancelled = false;
     const params: Parameters<typeof store.listKnowledge>[0] = { limit: 500, status: 'active' }; // suggestions are pinned above
     if (level !== 'all') params.scopeLevel = level;
@@ -75,7 +77,7 @@ export function KnowledgeView(): ReactNode {
     return () => {
       cancelled = true;
     };
-  }, [store, open, level, type, debounced, rev, machineId]);
+  }, [store, open, library, level, type, debounced, rev, machineId]);
 
   const visible = useMemo(() => filterByAgent(items ?? [], agent), [items, agent]);
   const filtered = level !== 'all' || type !== 'all' || agent !== 'all' || debounced !== '';
@@ -115,7 +117,17 @@ export function KnowledgeView(): ReactNode {
         </div>
       ) : null}
       <div className="shrink-0 border-b border-border bg-panel">
-        <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center gap-2 px-3 py-2 md:px-5">
+        <div className="mx-auto w-full max-w-4xl px-3 pt-2 md:px-5">
+          <Tabs<'library' | 'changes'>
+            value={props.tab}
+            onChange={(t) => navigate(t === 'changes' ? { name: 'knowledge', tab: 'changes' } : { name: 'knowledge' })}
+            items={[
+              { value: 'library', label: 'Library' },
+              { value: 'changes', label: fresh > 0 ? `Changes (${fresh})` : 'Changes' },
+            ]}
+          />
+        </div>
+        <div className={cx('mx-auto w-full max-w-4xl flex-wrap items-center gap-2 px-3 py-2 md:px-5', library ? 'flex' : 'hidden')}>
           <div className="relative min-w-48 flex-1">
             <Icon name="search" size={15} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted" />
             <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search titles, details, tags" className="pl-8" aria-label="Search knowledge" type="search" />
@@ -157,9 +169,11 @@ export function KnowledgeView(): ReactNode {
           </Select>
         </div>
       </div>
-      <ErrorText error={error} className="mx-3 mt-2 md:mx-5" />
+      {library ? <ErrorText error={error} className="mx-3 mt-2 md:mx-5" /> : null}
       <div className="min-h-0 flex-1">
-        {items === null && !waiting ? (
+        {!library ? (
+          <KnowledgeChanges onEdit={(item, home) => setEditor({ mode: 'edit', item, machineId: home })} />
+        ) : items === null && !waiting ? (
           <div className="flex h-full items-center justify-center text-muted">{error ? null : <Spinner />}</div>
         ) : visible.length === 0 ? (
           <div className="scrollbar-thin h-full overflow-y-auto">
@@ -243,6 +257,7 @@ const KnowledgeRow = memo(function KnowledgeRow(props: { item: KnowledgeItemInfo
   const forget = useAction(() => store.forgetKnowledge(it.id));
   const long = it.body.length > 220 || it.body.split('\n').length > 3;
   const src = it.source;
+  const dates = itemDates(it);
   const provenance = src.via === 'ui' ? VIA_LABEL.ui : `${VIA_LABEL[src.via]} ${src.agent ?? 'an agent'}`;
   return (
     <article className="rounded-lg border border-border bg-panel px-3.5 py-3">
@@ -291,7 +306,13 @@ const KnowledgeRow = memo(function KnowledgeRow(props: { item: KnowledgeItemInfo
         )}
         <span className="ml-auto">
           {provenance}
-          {src.userRequested ? ' at your request' : ''} · {formatRelative(it.updatedAt)}
+          {src.userRequested ? ' at your request' : ''} · <When iso={dates.saved} />
+          {dates.edited ? (
+            <>
+              {' · edited '}
+              <When iso={dates.edited} />
+            </>
+          ) : null}
         </span>
       </div>
       <ErrorText error={forget.error} className="mt-2" />

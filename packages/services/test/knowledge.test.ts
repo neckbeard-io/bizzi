@@ -126,6 +126,22 @@ describe('knowledge extension', () => {
     await assert.rejects(h.call(ext, 'knowledge.list', { machineId: 'm_elsewhere' }), isCode('not_found'));
   });
 
+  it('changes: listed with their dates and the replaced version, and undone after being seen', async () => {
+    const { ext, h, store } = await setup();
+    const machineId = h.node.machine.id;
+    await h.call(ext, 'knowledge.list', {});
+    const origin = { via: 'tool' as const, machineId, agent: 'claude' as const, sessionId: 's_A', userRequested: true };
+    const v1 = addKnowledge(store(), { type: 'rule', title: 'Use npm', body: 'Always.', scope: 'machine' }, origin).item;
+    const v2 = updateKnowledge(store(), v1.id, { title: 'Use pnpm' }, origin).item;
+    const [fresh] = (await h.call(ext, 'knowledge.changes', {})).changes;
+    assert.deepEqual([fresh.item.id, fresh.action, fresh.at, fresh.previous.title, fresh.seenAt], [v2.id, 'updated', v2.createdAt, 'Use npm', undefined]);
+    assert.equal(fresh.item.firstSavedAt, v1.createdAt);
+    await h.call(ext, 'knowledge.accept', { ids: [v2.id] });
+    assert.ok((await h.call(ext, 'knowledge.changes', {})).changes[0].seenAt);
+    await h.call(ext, 'knowledge.reject', { ids: [v2.id] });
+    assert.equal(store().require(v1.id).status, 'active');
+  });
+
   it('inbox cards, accept (re-scoped) and reject', async () => {
     const { ext, h, store } = await setup();
     const machineId = h.node.machine.id;

@@ -1,6 +1,6 @@
 // Mock knowledge store: rules and memories, inbox suggestions, settings (docs/knowledge.md).
 import { BizziError, GLOBAL_CHANNEL } from '@bizzi/protocol';
-import type { AgentKind, KnowledgeInboxCard, KnowledgeItemInfo, KnowledgePromotePreview, KnowledgeScope, KnowledgeScopeLevel, KnowledgeSettings, WorkspaceInfo } from '@bizzi/protocol';
+import type { AgentKind, KnowledgeChange, KnowledgeInboxCard, KnowledgeItemInfo, KnowledgePromotePreview, KnowledgeScope, KnowledgeScopeLevel, KnowledgeSettings, WorkspaceInfo } from '@bizzi/protocol';
 import type { MockHost, MockModule } from './host.ts';
 
 const LAPTOP = 'm_laptop';
@@ -17,6 +17,8 @@ type Seed = Omit<KnowledgeItemInfo, 'createdAt' | 'updatedAt' | 'tags' | 'status
   tags?: string[];
   status?: KnowledgeItemInfo['status'];
   ageMin: number;
+  /** Age of the first version, for an edited item. */
+  firstAgeMin?: number;
   /** Live already, with an inbox notice (dismiss / undo), as when you asked an agent to save it. */
   notice?: boolean;
 };
@@ -172,7 +174,29 @@ const SEED: Seed[] = [
     source: { machineId: LAPTOP, via: 'tool', agent: 'claude', sessionId: 's_demo' },
     ageMin: 20,
   },
-  // ---- live with a notice (inbox: dismiss / undo)
+  // ---- live with a notice (Changes: mark as seen / undo)
+  {
+    id: 'k_tests_old',
+    type: 'rule',
+    scope: { level: 'workspace', workspaceId: 'w_acme' },
+    title: 'Run the unit tests before every commit',
+    body: 'Run `pnpm test` before committing and fix what fails.',
+    source: { machineId: LAPTOP, via: 'tool', agent: 'claude', sessionId: 's_demo', userRequested: true },
+    status: 'superseded',
+    ageMin: 60 * 24 * 6,
+  },
+  {
+    id: 'k_tests',
+    type: 'rule',
+    scope: { level: 'workspace', workspaceId: 'w_acme' },
+    title: 'Run the unit tests before every commit',
+    body: 'Run `pnpm test --changed` before committing and fix what fails; the full suite runs in CI.',
+    source: { machineId: LAPTOP, via: 'tool', agent: 'claude', sessionId: 's_demo', userRequested: true },
+    supersedes: ['k_tests_old'],
+    ageMin: 90,
+    firstAgeMin: 60 * 24 * 6,
+    notice: true,
+  },
   {
     id: 'k_live_main',
     type: 'rule',
@@ -239,8 +263,8 @@ const LEVELS = new Set<KnowledgeScopeLevel>(['global', 'tag', 'machine', 'projec
 export class MockKnowledge implements MockModule {
   private readonly host: MockHost;
   private readonly items = new Map<string, KnowledgeItemInfo>();
-  /** Live changes not dismissed yet. */
-  private readonly notices = new Set<string>();
+  /** Agents' live changes: when each was made, and when it was marked as seen. */
+  private readonly notices = new Map<string, { at: string; seenAt?: string }>();
   private settings: KnowledgeSettings = { enabled: true, preset: 'balanced', defaultAgentScope: 'workspace' };
   /** workspace id → its AGENTS.md (absent: no file yet). */
   private readonly agentsMd = new Map<string, string>();
@@ -248,10 +272,10 @@ export class MockKnowledge implements MockModule {
   constructor(host: MockHost) {
     this.host = host;
     for (const s of SEED) {
-      const { ageMin, tags, status, notice, ...rest } = s;
+      const { ageMin, firstAgeMin, tags, status, notice, ...rest } = s;
       const ts = ago(ageMin);
-      this.items.set(s.id, { ...rest, tags: tags ?? [], status: status ?? 'active', createdAt: ts, updatedAt: ts });
-      if (notice) this.notices.add(s.id);
+      this.items.set(s.id, { ...rest, tags: tags ?? [], status: status ?? 'active', createdAt: ts, firstSavedAt: ago(firstAgeMin ?? ageMin), updatedAt: ts });
+      if (notice) this.notices.set(s.id, { at: ts });
     }
   }
 
@@ -280,6 +304,7 @@ export class MockKnowledge implements MockModule {
           source: { machineId: machine.id, via: 'ui' },
           status: 'active',
           createdAt: now,
+          firstSavedAt: now,
           updatedAt: now,
         };
         const appliesTo = stringList(params.appliesTo) as AgentKind[];
@@ -291,7 +316,7 @@ export class MockKnowledge implements MockModule {
       }
       case 'knowledge.update': {
         const item = this.get(params.id);
-        const next: KnowledgeItemInfo = { ...item, updatedAt: new Date().toISOString() };
+        const next: KnowledgeItemInfo = { ...item, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
         if (typeof params.title === 'string') next.title = params.title;
         if (typeof params.body === 'string') next.body = params.body;
         const scope = scopeParam(params.scope);
@@ -314,14 +339,18 @@ export class MockKnowledge implements MockModule {
       }
       case 'knowledge.inbox':
         return { cards: this.inbox(typeof params.machineId === 'string' ? params.machineId : undefined) };
+      case 'knowledge.changes':
+        return { changes: this.changes(typeof params.machineId === 'string' ? params.machineId : undefined) };
       case 'knowledge.accept': {
         const ids = stringList(params.ids);
         const scope = scopeParam(params.scope);
         const now = new Date().toISOString();
         for (const id of ids) {
           const item = this.get(id);
-          if (this.notices.delete(id)) {
-            // Dismissing a live change keeps it as it is.
+          const notice = this.notices.get(id);
+          if (notice) {
+            // Marking a live change as seen keeps it as it is.
+            notice.seenAt = now;
             if (scope) this.items.set(id, { ...item, scope, updatedAt: now });
             continue;
           }
@@ -339,6 +368,11 @@ export class MockKnowledge implements MockModule {
           const item = this.get(id);
           // Undoing a forget brings the item back; anything else is removed.
           const undoForget = this.notices.delete(id) && item.status === 'deleted';
+          // Undoing an edit brings back the version it replaced.
+          for (const prev of item.supersedes ?? []) {
+            const p = this.items.get(prev);
+            if (p?.status === 'superseded') this.items.set(prev, { ...p, status: 'active', updatedAt: now });
+          }
           this.items.set(id, { ...item, status: undoForget ? 'active' : 'deleted', updatedAt: now });
         }
         this.changed(ids);
@@ -429,16 +463,27 @@ export class MockKnowledge implements MockModule {
       .filter((i) => !p.workspaceId || i.scope.workspaceId === p.workspaceId)
       .filter((i) => !p.projectId || i.scope.projectId === p.projectId)
       .filter((i) => !q || i.title.toLowerCase().includes(q) || i.body.toLowerCase().includes(q) || i.tags.some((t) => t.toLowerCase().includes(q)))
-      .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
       .slice(0, limit)
       .map((i) => ({ ...i }));
+  }
+
+  private changes(machineId?: string): KnowledgeChange[] {
+    const out: KnowledgeChange[] = [];
+    for (const [id, notice] of this.notices) {
+      const item = this.items.get(id);
+      if (!item || (machineId && item.source.machineId !== machineId)) continue;
+      const previous = item.supersedes?.[0] ? this.items.get(item.supersedes[0]) : undefined;
+      out.push({ item: { ...item }, action: item.status === 'deleted' ? 'forgot' : previous ? 'updated' : 'added', ...notice, ...(previous ? { previous: { ...previous } } : {}) });
+    }
+    return out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
   }
 
   /** One card per source session, newest first: what `machineId` wrote (everything without one). */
   private inbox(machineId?: string): KnowledgeInboxCard[] {
     const cards = new Map<string, KnowledgeInboxCard>();
     for (const i of this.items.values()) {
-      if (i.status !== 'suggested' && !this.notices.has(i.id)) continue;
+      if (i.status !== 'suggested' && (!this.notices.has(i.id) || this.notices.get(i.id)?.seenAt)) continue;
       if (machineId && i.source.machineId !== machineId) continue;
       const key = i.source.sessionId ?? '';
       let card = cards.get(key);
