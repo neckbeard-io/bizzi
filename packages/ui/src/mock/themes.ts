@@ -72,10 +72,12 @@ export class MockThemes implements MockModule {
           patch.sessionExtras = r.sessionExtras;
         }
         if (r.knowledgeIsolation !== undefined) patch.knowledgeIsolation = r.knowledgeIsolation === true;
+        if (r.askCrossMachine !== undefined) patch.askCrossMachine = r.askCrossMachine === true;
         if (Array.isArray(r.machineGroups)) patch.machineGroups = r.machineGroups as UserPrefs['machineGroups'];
         this.prefs = mergePrefs(this.prefs, patch);
         if (patch.sessionExtras !== undefined) this.prefs.sessionExtras = patch.sessionExtras;
         if (patch.knowledgeIsolation !== undefined) this.prefs.knowledgeIsolation = patch.knowledgeIsolation;
+        if (patch.askCrossMachine !== undefined) this.prefs.askCrossMachine = patch.askCrossMachine;
         if (patch.machineGroups !== undefined) this.prefs.machineGroups = patch.machineGroups;
         // Agent profiles are replaced as a whole (the real server validates each one).
         if (Array.isArray(r.agentProfiles)) this.prefs.agentProfiles = structuredClone(r.agentProfiles) as UserPrefs['agentProfiles'];

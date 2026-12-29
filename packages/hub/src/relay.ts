@@ -372,13 +372,13 @@ export class Relay {
 
   /**
    * The prefs nodes act on themselves live with the hub's prefs: the everywhere switch for bizzi's
-   * additions to agent sessions (`sessionExtras`) and knowledge isolation with its machine groups
+   * additions to agent sessions (`sessionExtras`), asking before cross-machine starts (`askCrossMachine`) and knowledge isolation with its machine groups
    * (knowledge.md §9.6). Each node gets them on link and on every change and keeps them, so they hold
    * while the hub is away. A node without one of these prefs drops the unknown key. Never rejects.
    */
   async #pushNodePrefs(link: LinkHandle): Promise<void> {
     const p = this.store.prefs.get();
-    const prefs = { sessionExtras: p.sessionExtras !== false, knowledgeIsolation: p.knowledgeIsolation !== false, machineGroups: p.machineGroups ?? [] };
+    const prefs = { sessionExtras: p.sessionExtras !== false, askCrossMachine: p.askCrossMachine !== false, knowledgeIsolation: p.knowledgeIsolation !== false, machineGroups: p.machineGroups ?? [] };
     try {
       await link.request('prefs.set', { prefs });
     } catch (err) {
@@ -523,7 +523,8 @@ export class Relay {
         const reachChanged = knowledgeReachKey(prefs) !== knowledgeReachKey(before);
         // Machines offline now catch up when they link (prefs first, then knowledge from the start).
         if (reachChanged) this.knowledge.resetPushes();
-        if (reachChanged || (prefs.sessionExtras !== false) !== (before.sessionExtras !== false)) {
+        const switched = (['sessionExtras', 'askCrossMachine'] as const).some((k) => (prefs[k] !== false) !== (before[k] !== false));
+        if (reachChanged || switched) {
           for (const link of this.#links.values()) {
             void this.#pushNodePrefs(link).then(() => {
               if (reachChanged && this.#links.get(link.machineId) === link) this.knowledge.resend(link.machineId);

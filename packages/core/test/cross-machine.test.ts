@@ -72,10 +72,14 @@ test('a helper whose parent is on another machine: no local parent needed, the p
   });
   const { workspace } = await node.call('workspace.create', { path: join(tmp.path, 'ws'), create: true });
   const caller = { machineId: 'm_laptop' };
+  // Asking is on by default: a start nobody allowed is refused, and nothing is created.
+  const unasked = { caller, parent: { sessionId: 's_p', agent: 'claude', depth: 0 }, request: { agent: 'claude', prompt: 'x' } };
+  await assert.rejects(node.dispatch('helper.start', unasked), (e: unknown) => e instanceof BizziError && e.code === 'conflict' && /user allowed/.test(e.message));
+  assert.equal(node.sessions.list().length, 0);
   const r = (await node.dispatch('helper.start', {
     caller,
     parent: { sessionId: 's_parent_elsewhere', agent: 'claude', permissionMode: 'plan', depth: 0 },
-    request: { agent: 'claude', prompt: 'look around', permissionMode: 'bypassPermissions' },
+    request: { agent: 'claude', prompt: 'look around', permissionMode: 'bypassPermissions', approved: true },
   })) as { session: SessionInfo; notes: string[] };
   assert.equal(r.session.workspaceId, workspace.id, 'the only workspace is the default');
   assert.equal(r.session.spawnedBy, 's_parent_elsewhere');
@@ -91,7 +95,7 @@ test('a helper whose parent is on another machine: no local parent needed, the p
   assert.equal(node.sessions.get(r.session.id).session.status, 'ended');
   // Depth beyond this machine's limit is refused.
   await assert.rejects(
-    node.dispatch('helper.start', { caller, parent: { sessionId: 's_p', agent: 'claude', depth: 2 }, request: { agent: 'claude', prompt: 'x' } }),
+    node.dispatch('helper.start', { caller, parent: { sessionId: 's_p', agent: 'claude', depth: 2 }, request: { agent: 'claude', prompt: 'x', approved: true } }),
     (e: unknown) => e instanceof BizziError && e.code === 'conflict' && /depth limit/.test(e.message),
   );
 });

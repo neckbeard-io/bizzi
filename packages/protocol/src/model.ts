@@ -560,6 +560,8 @@ export interface ApprovalRequest {
   editable: boolean;
   /** Decisions this agent supports for this request. */
   options: ApprovalDecisionKind[];
+  /** bizzi asks this itself (not the agent) and only the user may allow it: a helper's parent can't (spec §12.4). */
+  userOnly?: boolean;
 }
 
 export interface ApprovalDecision {
@@ -814,6 +816,12 @@ export interface UserPrefs {
   knowledgeIsolation?: boolean;
   /** Machines that share their global knowledge with each other while `knowledgeIsolation` is on. A machine is in at most one group. */
   machineGroups?: MachineGroup[];
+  /**
+   * Ask the user before an agent starts a session on another machine (spec §12.4). Unset means on. The hub
+   * sends it to each machine, like `sessionExtras`; the machine the agent runs on asks, and the target
+   * refuses a start nobody was asked about.
+   */
+  askCrossMachine?: boolean;
   /** Reply cards (spec §11.4). Unset: `ranked`. */
   cardStyle?: CardStyle;
   /** Unset: `end`. */
@@ -1380,6 +1388,8 @@ export interface HelperStartRequest {
   title?: string;
   /** Resume this agent-native session (`NativeSession.ref`) instead of starting fresh. */
   resumeRef?: string;
+  /** The user allowed this start. Set by the parent's machine, never taken from the agent (`UserPrefs.askCrossMachine`). */
+  approved?: true;
 }
 
 /** The `workspace_add` arguments, as sent to the target machine (`helper.workspace`). */

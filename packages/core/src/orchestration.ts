@@ -400,6 +400,28 @@ interface Queued {
   prompt: string;
 }
 
+/** How long the outcome of a cross-machine start stays for the agent to collect when its call gave up first. */
+const START_KEPT_MS = 10 * 60_000;
+
+export interface StartHelperOptions {
+  /** Longest wait for the user to allow a cross-machine start (default: until they answer or the turn ends). */
+  waitMs?: number;
+  /** The calling tool call went away. */
+  signal?: AbortSignal;
+}
+
+/**
+ * A cross-machine start waiting for the user. It outlives the tool call that asked, since agents give up on
+ * long calls: the same `session_start` again picks it up instead of asking twice.
+ */
+interface AskedStart {
+  key: string;
+  machine: string;
+  /** A tool call is waiting on it. */
+  waiting: boolean;
+  result: Promise<StartHelperResult>;
+}
+
 /** A helper this node's session started on another machine (spec §12.4), persisted in node meta. */
 interface RemoteHelper {
   helperId: string;
@@ -456,6 +478,7 @@ export class Orchestrator {
   readonly #reported = new Map<string, Set<string>>();
   readonly #offHub: () => void;
   readonly #remote = new Map<string, RemoteHelper>();
+  readonly #asked = new Set<AskedStart>();
   /** Wakes a hive when its helpers finish (spec §12.6). */
   readonly hive: HiveWaker;
 
@@ -485,6 +508,7 @@ export class Orchestrator {
     this.hive.close();
     this.#queue.length = 0;
     this.#reported.clear();
+    this.#asked.clear();
   }
 
   /** Helpers started by `parentId` on this machine. */
@@ -522,7 +546,7 @@ export class Orchestrator {
     return this.#assertLocal(parentId, helperId, undefined);
   }
 
-  async startHelper(parentId: string, request: StartHelperRequest): Promise<StartHelperResult> {
+  async startHelper(parentId: string, request: StartHelperRequest, opts: StartHelperOptions = {}): Promise<StartHelperResult> {
     const sessions = this.#d.sessions;
     const parent = sessions.get(parentId).session;
     if (TERMINAL.includes(parent.status)) throw new BizziError('conflict', 'the calling session has ended');
@@ -531,7 +555,7 @@ export class Orchestrator {
     if (req.machine !== undefined && req.machine !== null && req.machine !== '') {
       if (typeof req.machine !== 'string') throw new BizziError('bad_request', 'machine must be a machine id or name');
       const target = await this.#resolveMachine(req.machine);
-      if (target) return this.#startRemote(parent, req, target);
+      if (target) return this.#startOn(parent, req, target, opts);
     }
     const settings = this.#settingsFor(parent);
     const depth = (parent.depth ?? 0) + 1;
@@ -714,6 +738,12 @@ export class Orchestrator {
     if (!req || typeof req !== 'object') throw new BizziError('bad_request', 'request is required');
     if (!AGENT_KINDS.includes(req.agent)) throw new BizziError('bad_request', `unknown agent ${String(req.agent)}`);
     if (typeof req.prompt !== 'string' || !req.prompt.trim()) throw new BizziError('bad_request', 'prompt is required');
+    if (this.#asksCrossMachine() && req.approved !== true) {
+      throw new BizziError(
+        'conflict',
+        `${this.#machineName()} only runs sessions from other machines that the user allowed, and the calling machine didn't ask them. Its bizzi is probably too old to ask; tell the user to update bizzi there`,
+      );
+    }
     if (this.#d.sessions.draining) throw new BizziError('machine_offline', 'this machine is shutting down');
     const workspace = await this.#resolveWorkspaceForRemote(parent, req.workspace);
     const settings = this.settings.effective(workspace.id);
@@ -844,10 +874,103 @@ export class Orchestrator {
     return { session: sessions.get(session.id).session, workspace, queued, notes };
   }
 
-  /** Start a helper on another machine through the hub; the guardrails this side can check come first. */
-  async #startRemote(parent: SessionInfo, req: StartHelperRequest, machine: MachineInfo): Promise<StartHelperResult> {
+  /** `UserPrefs.askCrossMachine`: on unless the user switched it off. */
+  #asksCrossMachine(): boolean {
+    return this.#d.prefs?.().askCrossMachine !== false;
+  }
+
+  /**
+   * `session_start` on another machine: the user allows it first (`UserPrefs.askCrossMachine`), whatever the
+   * parent's permission mode is, unless they already let this session start sessions on that machine.
+   */
+  async #startOn(parent: SessionInfo, req: StartHelperRequest, machine: MachineInfo, opts: StartHelperOptions): Promise<StartHelperResult> {
+    const key = JSON.stringify([parent.id, machine.id, pickStart(req)]);
+    let asked = [...this.#asked].find((a) => a.key === key && !a.waiting);
+    if (!asked) {
+      // Nothing to ask about when the start would be refused anyway.
+      this.#checkRemote(parent, req);
+      if (!this.#asksCrossMachine()) return this.#startRemote(parent, req, machine, false);
+      if (this.#d.sessions.startsAllowedOn(parent.id, machine.id)) return this.#startRemote(parent, req, machine, true);
+      const entry: AskedStart = { key, machine: machine.name, waiting: true, result: this.#askThenStart(parent, req, machine) };
+      asked = entry;
+      this.#asked.add(entry);
+      const settled = () => {
+        if (!entry.waiting) setTimeout(() => this.#asked.delete(entry), START_KEPT_MS).unref();
+      };
+      entry.result.then(settled, settled);
+    }
+    return this.#waitAsked(asked, opts);
+  }
+
+  async #waitAsked(asked: AskedStart, opts: StartHelperOptions): Promise<StartHelperResult> {
+    asked.waiting = true;
+    let timer: NodeJS.Timeout | undefined;
+    let onAbort: (() => void) | undefined;
+    const gaveUp = new Promise<undefined>((resolve) => {
+      if (opts.waitMs !== undefined) timer = setTimeout(() => resolve(undefined), opts.waitMs);
+      onAbort = () => resolve(undefined);
+      if (opts.signal?.aborted) onAbort();
+      else opts.signal?.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+      const r = await Promise.race([asked.result, gaveUp]);
+      if (r) {
+        this.#asked.delete(asked);
+        return r;
+      }
+    } catch (err) {
+      this.#asked.delete(asked);
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      if (onAbort) opts.signal?.removeEventListener('abort', onAbort);
+    }
+    asked.waiting = false;
+    throw new BizziError(
+      'conflict',
+      `the user hasn't answered yet whether this session may run on ${asked.machine}; nothing has started. Call session_start again with exactly the same arguments to keep waiting (it won't ask twice). If you end your turn, the request is withdrawn`,
+      { waitingForUser: true },
+    );
+  }
+
+  async #askThenStart(parent: SessionInfo, req: StartHelperRequest, machine: MachineInfo): Promise<StartHelperResult> {
+    const mode = req.permissionMode ?? (req.agent === parent.agent ? parent.permissionMode : undefined);
+    const title = req.title?.trim() || titleFromText(req.prompt) || titleFrom(req.prompt);
+    const answer = await this.#d.sessions.askUser(parent.id, {
+      kind: 'other',
+      title: `Start a ${req.agent} session on ${machine.name}: ${title}`,
+      description: `This agent wants to run a session on another of your machines. "Allow always" lets this session start more on ${machine.name} without asking.`,
+      input: {
+        machine: machine.name,
+        agent: req.agent,
+        ...(mode ? { permissionMode: mode } : {}),
+        ...(req.workspace ? { workspace: req.workspace } : {}),
+        ...(req.worktree ? { worktree: req.worktree } : {}),
+        ...(req.resumeRef ? { resume: req.resumeRef } : {}),
+        ...(req.scope === 'detached' ? { scope: req.scope } : {}),
+        prompt: req.prompt,
+      },
+      options: ['allow', 'allow_always', 'deny'],
+    });
+    this.#log.log('info', 'cross-machine start answered', { parentId: parent.id, machineId: machine.id, decision: answer.decision });
+    if (answer.decision === 'cancelled') throw new BizziError('conflict', `the turn ended before the user answered; nothing was started on ${machine.name}`);
+    if (answer.decision === 'deny') {
+      throw new BizziError(
+        'conflict',
+        `the user declined running a session on ${machine.name}${answer.message ? `: ${answer.message}` : ''}. Nothing was started. Don't ask again unless they tell you to; carry on without that machine or ask them how to proceed`,
+        { denied: true },
+      );
+    }
+    if (answer.decision === 'allow_always') this.#d.sessions.allowStartsOn(parent.id, machine.id);
+    // Time has passed: limits and the parent's mode may have changed.
+    const now = this.#d.sessions.get(parent.id).session;
+    this.#checkRemote(now, req);
+    return this.#startRemote(now, req, machine, true);
+  }
+
+  /** The guardrails this side can check before a start on another machine. */
+  #checkRemote(parent: SessionInfo, req: StartHelperRequest): void {
     const sessions = this.#d.sessions;
-    const hub = this.#d.hub!;
     const settings = this.#settingsFor(parent);
     const depth = (parent.depth ?? 0) + 1;
     if (depth > settings.maxDepth) {
@@ -866,6 +989,14 @@ export class Orchestrator {
     if (live >= settings.maxHelpersPerParent) {
       throw new BizziError('conflict', `this session already has ${live} live helper(s) (max ${settings.maxHelpersPerParent}); stop a helper first`);
     }
+    parseBudget(req.budget);
+  }
+
+  /** Start a helper on another machine through the hub, after #checkRemote. `approved`: the user allowed it. */
+  async #startRemote(parent: SessionInfo, req: StartHelperRequest, machine: MachineInfo, approved: boolean): Promise<StartHelperResult> {
+    const sessions = this.#d.sessions;
+    const hub = this.#d.hub!;
+    const scope = req.scope ?? 'child';
     // Budgets: the helper gets at most what the parent's caps have left; its spend comes back with waits and reads.
     const requested = parseBudget(req.budget);
     const budget = minBudget(requested, sessions.remainingBudget(parent.id));
@@ -878,6 +1009,7 @@ export class Orchestrator {
       if (url) facts.gitRemote = normalizeRemoteUrl(url);
     }
     const request: HelperStartRequest = { ...pickStart(req), scope };
+    if (approved) request.approved = true;
     if (budget) request.budget = budget;
     else delete request.budget;
     const r = await hub.request<HelperStartResult>('helper.start', { machineId: machine.id, parent: facts, request }, { timeoutMs: REMOTE_START_TIMEOUT_MS });
@@ -1383,6 +1515,7 @@ export class Orchestrator {
    * budget. Deny is always the parent's to choose once it may answer at all.
    */
   #mayAllow(parent: SessionInfo, helper: SessionInfo, a: ApprovalRequest): { ok: true } | { ok: false; why: string } {
+    if (a.userOnly) return { ok: false, why: 'only the user can allow a session on another machine' };
     const over = this.#d.sessions.overBudget(helper.id);
     if (over) return { ok: false, why: `the helper is over its budget (${over})` };
     const need = ALLOW_LEVEL[a.kind] ?? 3;

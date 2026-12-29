@@ -1951,6 +1951,10 @@
           "items": {
             "$ref": "#/$defs/ApprovalDecisionKind"
           }
+        },
+        "userOnly": {
+          "description": "bizzi asks this itself (not the agent) and only the user may allow it: a helper's parent can't (spec §12.4).",
+          "type": "boolean"
         }
       },
       "required": [
@@ -3382,6 +3386,10 @@
         "resumeRef": {
           "description": "Resume this agent-native session (`NativeSession.ref`) instead of starting fresh.",
           "type": "string"
+        },
+        "approved": {
+          "description": "The user allowed this start. Set by the parent's machine, never taken from the agent (`UserPrefs.askCrossMachine`).",
+          "const": true
         }
       },
       "required": [
@@ -9856,6 +9864,10 @@
             "$ref": "#/$defs/MachineGroup"
           }
         },
+        "askCrossMachine": {
+          "description": "Ask the user before an agent starts a session on another machine (spec §12.4). Unset means on. The hub sends it to each machine, like `sessionExtras`; the machine the agent runs on asks, and the target refuses a start nobody was asked about.",
+          "type": "boolean"
+        },
         "cardStyle": {
           "description": "Reply cards (spec §11.4). Unset: `ranked`.",
           "$ref": "#/$defs/CardStyle"
@@ -12047,6 +12059,10 @@
               "items": {
                 "$ref": "#/$defs/MachineGroup"
               }
+            },
+            "askCrossMachine": {
+              "description": "Ask the user before an agent starts a session on another machine (spec §12.4). Unset means on. The hub sends it to each machine, like `sessionExtras`; the machine the agent runs on asks, and the target refuses a start nobody was asked about.",
+              "type": "boolean"
             },
             "cardStyle": {
               "description": "Reply cards (spec §11.4). Unset: `ranked`.",

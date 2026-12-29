@@ -2,7 +2,8 @@
 // permissions, budgets, ownership) is the core Orchestrator's; this file only maps tool calls onto it.
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
+import type { CallToolResult, ServerNotification, ServerRequest } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import type { BizziNode } from '@bizzi/core';
 import { DEFAULT_READ_TOKENS, DEFAULT_WAIT_MS, MAX_READ_TOKENS, MAX_WAIT_MS, WAIT_UNTIL, type WaitUntil } from '@bizzi/core';
@@ -123,6 +124,26 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
     { instructions: SERVER_INSTRUCTIONS, capabilities: { tools: {} } },
   );
 
+  /**
+   * Run a call that may take long. MCP clients abort one that stays silent too long (Claude Code: 300 s).
+   * With a progress token it sends a keep-alive every PROGRESS_EVERY_MS; without one, `run` gets the longest
+   * it may take before it has to return.
+   */
+  const keepAlive = async <T>(extra: RequestHandlerExtra<ServerRequest, ServerNotification>, message: string, run: (maxMs: number | undefined) => Promise<T>): Promise<T> => {
+    const token = extra._meta?.progressToken;
+    if (token === undefined) return run(silentWaitMaxMs);
+    let beats = 0;
+    const timer = setInterval(() => {
+      beats += 1;
+      extra.sendNotification({ method: 'notifications/progress', params: { progressToken: token, progress: beats, message } }).catch(() => {});
+    }, progressEveryMs);
+    try {
+      return await run(undefined);
+    } finally {
+      clearInterval(timer);
+    }
+  };
+
   server.registerTool(
     'session_start',
     {
@@ -134,7 +155,8 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
         'if needed) so its edits stay separate. `scope: "child"` (default) is a helper of yours: listed under you, and ' +
         'it stops when you stop. "detached" hands the work off: it outlives you and the user finds it as a session of ' +
         'its own in its workspace, not under you; use it when they ask for a new session or a handoff. Its permission mode is never looser than yours. On another machine it works on that machine\'s copy of ' +
-        'the files (commit and push anything it should see first); an offline machine fails right away. ' +
+        'the files (commit and push anything it should see first); an offline machine fails right away. The user is asked first (unless they turned that off): the call waits for ' +
+        'their answer, and tells you when they decline. ' +
         '`resume: "<ref>"` continues one of the agent\'s own earlier conversations (see native_sessions_list) instead ' +
         'of starting fresh; `prompt` is then the next message in it.',
       inputSchema: {
@@ -165,9 +187,9 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
           .describe('Cap for this helper and its own helpers; it pauses at the next turn boundary when reached.'),
       },
     },
-    async (args) => {
+    async (args, extra) => {
       try {
-        const r = await orch.startHelper(callerId, {
+        const start = (waitMs: number | undefined) => orch.startHelper(callerId, {
           agent: args.agent,
           prompt: args.prompt,
           ...(args.machine ? { machine: args.machine } : {}),
@@ -180,7 +202,9 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
           ...(args.title ? { title: args.title } : {}),
           ...(args.budget ? { budget: args.budget } : {}),
           ...(args.resume ? { resumeRef: args.resume } : {}),
-        });
+        }, { ...(waitMs !== undefined ? { waitMs } : {}), signal: extra.signal });
+        // Another machine: this may wait on the user for as long as they take.
+        const r = await keepAlive(extra, 'waiting for the user', start);
         const s = r.session;
         const where = r.workspace.kind === 'worktree' ? `worktree ${r.workspace.path} (branch ${r.workspace.branch})` : r.workspace.path;
         const lines = [`Started helper ${s.id} (${s.agent}, ${s.scope}) in ${where}${r.queued ? ' — queued until a helper slot frees up' : ''}.`];
@@ -253,27 +277,8 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
     },
     async (args, extra) => {
       try {
-        let ms = args.timeout !== undefined ? Math.round(args.timeout * 1000) : DEFAULT_WAIT_MS;
-        // MCP clients abort a call that stays silent too long (Claude Code: 300 s). With a progress token we
-        // send a keep-alive every PROGRESS_EVERY_MS; without one, a long wait returns early (reached: false).
-        const token = extra._meta?.progressToken;
-        if (token === undefined) ms = Math.min(ms, silentWaitMaxMs);
-        let beats = 0;
-        const timer =
-          token === undefined
-            ? undefined
-            : setInterval(() => {
-                beats += 1;
-                extra
-                  .sendNotification({ method: 'notifications/progress', params: { progressToken: token, progress: beats, message: 'still waiting' } })
-                  .catch(() => {});
-              }, progressEveryMs);
-        let r;
-        try {
-          r = await orch.wait(callerId, args.sessionId, args.until ?? 'done', ms, extra.signal);
-        } finally {
-          if (timer) clearInterval(timer);
-        }
+        const ms = args.timeout !== undefined ? Math.round(args.timeout * 1000) : DEFAULT_WAIT_MS;
+        const r = await keepAlive(extra, 'still waiting', (max) => orch.wait(callerId, args.sessionId, args.until ?? 'done', Math.min(ms, max ?? ms), extra.signal));
         const lines = [`${r.state}${r.reached ? '' : ' (not yet)'}: ${r.reason}`];
         for (const p of r.pending ?? []) {
           lines.push(`- ${p.type} ${p.id}: ${p.title} — you may ${p.parentMay.join(' or ')}${p.note ? ` (${p.note})` : ''}`);

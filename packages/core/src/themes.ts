@@ -99,6 +99,10 @@ export function parseUserPrefsPatch(params: unknown): Partial<UserPrefs> {
     if (typeof r.knowledgeIsolation !== 'boolean') throw new BizziError('bad_request', 'prefs.knowledgeIsolation must be a boolean');
     out.knowledgeIsolation = r.knowledgeIsolation;
   }
+  if (r.askCrossMachine !== undefined) {
+    if (typeof r.askCrossMachine !== 'boolean') throw new BizziError('bad_request', 'prefs.askCrossMachine must be a boolean');
+    out.askCrossMachine = r.askCrossMachine;
+  }
   if (r.machineGroups !== undefined) out.machineGroups = parseMachineGroups(r.machineGroups);
   return out;
 }
@@ -190,6 +194,7 @@ export function mergeUserPrefs(current: UserPrefs, patch: Partial<UserPrefs>): U
   if (patch.preferredProfiles !== undefined) next.preferredProfiles = { ...patch.preferredProfiles };
   if (patch.sessionExtras !== undefined) next.sessionExtras = patch.sessionExtras;
   if (patch.knowledgeIsolation !== undefined) next.knowledgeIsolation = patch.knowledgeIsolation;
+  if (patch.askCrossMachine !== undefined) next.askCrossMachine = patch.askCrossMachine;
   if (patch.machineGroups !== undefined) next.machineGroups = patch.machineGroups.map((g) => ({ ...g, machineIds: [...g.machineIds] }));
   return next;
 }

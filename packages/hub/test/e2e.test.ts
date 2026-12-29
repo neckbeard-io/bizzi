@@ -243,6 +243,11 @@ test("the everywhere switch for bizzi's session additions reaches every linked n
   // Other prefs changes don't resend it; switching back on does.
   await client.call('prefs.set', { prefs: { sessionExtras: true } });
   await until(async () => (await extras(nodeA)) === true && (await extras(nodeB)) === true);
+  // Asking before cross-machine starts travels the same way: on by default, off when switched off.
+  const asks = async (node: BizziNode) => (await node.call('prefs.get', {})).prefs.askCrossMachine;
+  assert.deepEqual([await asks(nodeA), await asks(nodeB)], [true, true]);
+  await client.call('prefs.set', { prefs: { askCrossMachine: false } });
+  await until(async () => (await asks(nodeA)) === false && (await asks(nodeB)) === false);
   // The hub's own theme stays the hub's: nodes only get the switch.
   await client.call('prefs.set', { prefs: { themeId: 'nord' } });
   assert.equal((await nodeA.call('prefs.get', {})).prefs.themeId, undefined);
