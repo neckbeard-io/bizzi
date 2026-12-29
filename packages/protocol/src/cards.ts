@@ -1,8 +1,8 @@
 // Reply cards (spec §11.4): what a finished reply needs the user to see, marked by the agent itself. The node
 // asks for them in the system prompt (CARD_INSTRUCTIONS), takes the block out of the text (splitCards, and
 // CardStripper while it streams) and sends the items as `message.completed.cards`. A reply without a block
-// falls back to the questions `replyQuestions` finds.
-import { replyQuestions } from './asks.ts';
+// falls back to the questions `replyAsks` finds, with the text around them.
+import { isThinQuestion, replyAsks, replyPlainText } from './asks.ts';
 import type { ReplyCard, ReplyCardKind, SessionNeed } from './model.ts';
 
 /** Info string of the fenced block the agent ends its reply with. */
@@ -25,7 +25,9 @@ bizzi, the app the user reads your replies in, shows cards under your final repl
 - kind "decision": you can't or shouldn't go on until the user chooses. Give 2-${MAX_CARD_OPTIONS} short options.
 - kind "question": you need a fact or a step from the user. Give options only when there are obvious ones.
 - kind "answer": the direct answer to what the user asked, when the reply is long enough to bury it. No options.
-- title: one line that makes sense without reading the reply (never "Should I go ahead?"). detail: optional, one sentence.
+- title: one line that makes sense without reading the reply: name the thing it is about (never "Should I go ahead?" or "Yes?").
+- detail: one sentence with what the user needs to know to answer: what it does, what it costs or risks. Leave it out only when the title says it all.
+- options: each says what happens ("Deploy it", not "Yes"). The user sees only the card, so don't point at the reply ("option B", "steps 1-3").
 - quote: the sentence of your reply the item comes from, copied word for word.
 Questions meant for someone else (a script, a draft, quoted text) are not items, and neither are optional offers ("want me to also…?"). No items: no block. Write the reply itself as usual, questions included, and don't mention the block.`;
 
@@ -96,6 +98,16 @@ class Scanner {
   }
 }
 
+/** A marked card whose title says nothing alone ("Go ahead?") gets the words of the reply it stands for. */
+function withContext(card: ReplyCard, text: string): ReplyCard {
+  if (card.kind === 'answer' || !isThinQuestion(card.title)) return card;
+  const words = [card.quote, card.title].filter((s) => s !== undefined).map(replyPlainText);
+  const ask = replyAsks(text).find((a) => words.some((w) => w.includes(a.question)));
+  const title = ask && !isThinQuestion(ask.title) ? ask.title : words.find((w) => !isThinQuestion(w));
+  const detail = card.detail ?? ask?.context;
+  return { ...card, ...(title ? { title: line(title, MAX_TITLE)! } : {}), ...(detail ? { detail } : {}) };
+}
+
 /**
  * A reply without its card blocks, and the cards of the last one. `invalid` when a block was there but held no
  * usable card (bad JSON, cut off): it is taken out of the text all the same.
@@ -121,7 +133,9 @@ export function splitCards(text: string): { text: string; cards: ReplyCard[]; in
   } catch {
     // Cut off or not JSON.
   }
-  return { text: keep.join('\n').trimEnd(), cards, ...(cards.length === 0 && !empty ? { invalid: true as const } : {}) };
+  const rest = keep.join('\n').trimEnd();
+  cards = cards.map((c) => withContext(c, rest));
+  return { text: rest, cards, ...(cards.length === 0 && !empty ? { invalid: true as const } : {}) };
 }
 
 /**
@@ -155,7 +169,7 @@ export class CardStripper {
 
 /** Cards for a reply without a block: the questions found in its text, as far as a heuristic can tell. */
 export function fallbackCards(text: string): ReplyCard[] {
-  return replyQuestions(text).map((q) => ({ kind: 'question', title: q, quote: q }));
+  return replyAsks(text).map((a) => ({ kind: 'question', title: line(a.title, MAX_TITLE)!, ...(a.context ? { detail: a.context } : {}), quote: a.question }));
 }
 
 /** What of a reply's cards the session waits on: decisions first, then questions. */

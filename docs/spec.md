@@ -606,7 +606,8 @@ Optional offers ("want me to also…?") get no card and don't make a session wai
 1. The node adds short instructions to the agent's system prompt, through the same `systemPromptAppend` as rules (§9). Helpers don't get them, since their parent reads their replies; sessions handed off (`detached`) do, and terminal sessions don't.
 2. The agent ends its reply with one fenced `bizzi-card` block: a JSON array of `{ kind, title, detail?, quote?, options? }`.
 3. The node takes the block out of the text, while streaming too, so clients, the history index and parents never see it. It validates the items and drops invalid ones; a block that doesn't parse is dropped and logged.
-4. Without a block (the agent forgot, or prompt injection is off), the node falls back to `replyQuestions`, skipping questions inside quotation marks, whether the whole sentence is quoted or a statement only mentions one. Those cards are Questions with the sentence as title and no options.
+4. Without a block (the agent forgot, or prompt injection is off), the node falls back to `replyQuestions`, skipping questions inside quotation marks, whether the whole sentence is quoted or a statement only mentions one. Those cards are Questions with no options. The sentence is the title, and what the reply says around it (the sentences before it, back to the heading when it opens a paragraph, and the rest of its paragraph) is the detail. A question that says nothing alone ("Yes?", "Want me to go ahead?") or goes on in lowercase from a ":" has the sentence before it in the title too, so lists and pushes, which show only the title, say what it is about.
+5. A marked card whose title says nothing alone gets its title, and a missing detail, from the reply the same way.
 
 A conversation continued outside bizzi shows the raw block. That's accepted.
 
