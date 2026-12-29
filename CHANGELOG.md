@@ -7,6 +7,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 ## Unreleased
 
 ### Added
+- **Knowledge has a Changes tab**: what agents saved, edited or forgot because you asked. Click a change to read it in full, see what an edit changed word by word, open the session it came from, edit it or undo it. **Mark all as seen** clears the count, and seen changes can still be undone for 30 days.
 - **bizzi asks you before an agent starts a session on another of your machines**, whatever the agent's permission mode. The card shows the machine, the agent and its prompt: allow it once, allow that session to start more on that machine, or decline. It's on by default; switch it off under **Settings → Agents**. Machines need this version to ask, and an updated machine refuses sessions that agents on an older one try to start.
 - When an agent's login has run out, the error in the conversation has a **Sign in** button: it runs the login on that machine and shows the link and code here, so you can finish from any device. Then **Send my message again** picks up where it failed. Claude sessions also warn you in the last five days of a login, and the machine page shows the date it ends.
 - **Voice input**: tap the microphone next to a message box, talk, and tap again; what you said lands in the box to edit and send. Your own machine turns it into text, so recordings go nowhere else, and it knows the names in your workspace: say "packages slash UI" and you get `packages/ui`. Each machine downloads its speech model the first time (672 MB), or from **Voice input** on the machine page. It works in the desktop app and in a browser; on Android it needs the next APK.
@@ -38,6 +39,8 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - Docker installs can add the optional **bizzi-updater** sidecar (`COMPOSE_PROFILES=updater`, see deploy/README.md). When a release needs a newer image, the hub can ask it to pull that image and recreate the hub and node containers with the same settings. If a new container doesn't come up healthy, the updater switches back to the old one. Only the sidecar gets the Docker socket, never the node your agents run in.
 
 ### Changed
+- Recent knowledge changes no longer push your rules and memories down the Knowledge page or sit in the middle of the Now page: Knowledge opens on your library, and Now has one line at the bottom when there are changes to review.
+- Rules and memories show the date and time they were saved, and when they were last edited, instead of "3 min ago".
 - A machine's page shows the usage of every login used on it, with the same meters as the bottom bar. Meter widgets there, such as gateway spend, now use the same colors too.
 - The bottom bar's machine name is easier to spot: larger, bold and set apart at the left, with the machine's color.
 - Every pasted image has its own labelled thumbnail above the message box: click it to see it full size. Images are always numbered 1, 2, 3 in the order they stand in your message, also after you remove or move one, and Backspace takes out a whole `[Image 1]` at once. If an image can't be read back after a restart, a red **missing** tile says which one, and the message waits until you paste it again or remove it.
@@ -59,6 +62,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - The hub's log now records who asked for each pairing code (device, kind and name, never the code) and, for every newly paired device or machine, whose code it used and where it connected from. So you can trace any machine on your hub back to the device that let it in.
 
 ### Fixed
+- Dismissing knowledge changes no longer makes every one of them look saved a moment ago; the ones it already happened to show their real dates again.
 - Question cards no longer show only the tail of a question, such as "Yes?" or "Want me to go ahead?": the title says what is being asked, with the text around it underneath, and the sidebar, the Now page and notifications name it too.
 - The model shown is the one that runs. A new Claude Code session says its exact model before the first message, following your Claude settings, and "Opus" always comes with its version.
 - Behind a gateway such as LiteLLM, the Claude model list shows what the gateway offers. "Opus" and "Sonnet" stand for the newest version it has, and sessions left on a model it doesn't have move to that one.

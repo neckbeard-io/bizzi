@@ -135,7 +135,8 @@ export function applyActivation(store: KnowledgeStore, item: KnowledgeItem): voi
   for (const id of item.supersedes ?? []) {
     const target = store.get(id);
     if (!target || target.status === 'deleted' || target.status === 'superseded') continue;
-    store.setStatus(id, isForget ? 'deleted' : 'superseded');
+    // A forget you approved is no longer a change to look at or undo.
+    store.patch(id, isForget ? { status: 'deleted', noticeAt: null } : { status: 'superseded' });
   }
   if (isForget) store.patch(item.id, { status: 'deleted', noticePending: false });
 }
@@ -272,7 +273,7 @@ export function forgetKnowledge(
   const decision: PolicyDecision = ownPending ? 'live' : opts.forceSuggested ? 'suggest' : res.decision;
   return store.transaction(() => {
     if (decision !== 'suggest') {
-      const item = store.patch(id, { status: 'deleted', noticePending: decision === 'notice' });
+      const item = store.patch(id, { status: 'deleted', ...(decision === 'notice' ? { noticePending: true } : { noticeAt: null }) });
       return { item, decision, scopeDefaulted: false };
     }
     const item = store.insert({

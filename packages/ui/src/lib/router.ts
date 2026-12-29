@@ -23,7 +23,8 @@ export type Route =
   | { name: 'now' }
   /** The phone's "More" tab: Knowledge, Settings and the rest; on desktop it opens Settings. */
   | { name: 'more' }
-  | { name: 'knowledge' }
+  /** Rules and memories; `changes`: what agents changed lately. */
+  | { name: 'knowledge'; tab?: 'changes' }
   | { name: 'settings'; section: SettingsSection }
   /** One-pane mode (spec §11.2): one composer that routes the prompt; with `sessionId`, follow-ups continue it. */
   | { name: 'ask'; sessionId?: string };
@@ -47,7 +48,7 @@ export function parseHash(hash: string): Route {
     case 'more':
       return { name: 'more' };
     case 'knowledge':
-      return { name: 'knowledge' };
+      return parts[1] === 'changes' ? { name: 'knowledge', tab: 'changes' } : { name: 'knowledge' };
     case 'ask':
       return parts[1] ? { name: 'ask', sessionId: parts[1] } : { name: 'ask' };
     case 'settings': {
@@ -85,7 +86,7 @@ export function routeHref(r: Route): string {
     case 'more':
       return '#/more';
     case 'knowledge':
-      return '#/knowledge';
+      return r.tab === 'changes' ? '#/knowledge/changes' : '#/knowledge';
     case 'ask':
       return r.sessionId ? `#/ask/${encodeURIComponent(r.sessionId)}` : '#/ask';
     case 'settings':

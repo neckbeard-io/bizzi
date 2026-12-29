@@ -972,8 +972,27 @@ export interface KnowledgeItemInfo {
   };
   status: 'active' | 'suggested' | 'superseded' | 'deleted';
   supersedes?: string[];
+  /** When this version was written: an edit writes a new version. */
   createdAt: string;
+  /**
+   * When the first version was written, kept through edits (`createdAt` is later once edited). Show this as
+   * the date something was saved. Absent from older nodes.
+   */
+  firstSavedAt?: string;
+  /** When the record last changed in any way, bookkeeping included (marking a change as seen). Not a date to show. */
   updatedAt: string;
+}
+
+/** A change an agent made that went live (or forgot something) with a notice: you can look at it and undo it. */
+export interface KnowledgeChange {
+  item: KnowledgeItemInfo;
+  action: 'added' | 'updated' | 'forgot';
+  /** When the change went live. */
+  at: string;
+  /** When you marked it as seen; absent while it's new. */
+  seenAt?: string;
+  /** `updated`: the version it replaced, which an undo brings back. */
+  previous?: KnowledgeItemInfo;
 }
 
 export type KnowledgePreset = 'trusting' | 'balanced' | 'strict';

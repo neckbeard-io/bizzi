@@ -59,9 +59,14 @@ interface KnowledgeItem {
             via: "ui" | "tool" | "harvest" | "extract"; userRequested?: boolean };
   status: "active" | "suggested" | "superseded" | "deleted";
   supersedes?: string[];
-  createdAt: string; updatedAt: string; hlc: string;
+  noticeAt?: string; seenAt?: string;      // its change went live with a notice; you marked it as seen
+  firstSavedAt: string;                    // first version written; carried through edits
+  createdAt: string;                       // this version written
+  updatedAt: string; hlc: string;          // bookkeeping: any write, including marking as seen
 }
 ```
+
+**Dates.** Every date is absolute (ISO, UTC) and means one thing. Screens show `firstSavedAt` ("saved") and, once edited, `createdAt` ("edited"), as a date and time in the reader's time zone. Lists sort and memories rank by `createdAt`. `updatedAt` moves on every write, so it is never shown or ranked by: it used to be, and marking 15 changes as seen made them all look saved a minute ago.
 
 Replicated through the hub with tombstones for forgets ([topology.md](topology.md) §5.1, §9.4 below): every node has a copy of what belongs on it (§9.6) and resolves visibility locally, so everything works offline.
 
@@ -98,9 +103,11 @@ Presets for quick switching: **trusting** (everything live, prune later), **bala
 
 ### 3.2 Review UX
 
-**Where:** on the Now page and pinned at the top of the Knowledge page, the same cards with the same buttons; answering in one clears both. They come from every online machine, whichever is selected, and each card names its machine when there are several (`state.knowledgeInbox`, `mergeInboxes`). An answer goes to the machine the item waits on. Machines that share knowledge hold copies of each other's items, so the machine that wrote one has the say: if it no longer lists the item, it was answered. Suggestions count in the Now badge with everything else that waits on you. The Knowledge list itself shows one machine's live items; its machine picker says which.
+**Where:** suggestions are on the Now page and pinned at the top of Knowledge › Library, the same cards with the same buttons; answering in one clears both. They come from every online machine, whichever is selected, and each card names its machine when there are several (`state.knowledgeInbox`, `mergeInboxes`). An answer goes to the machine the item waits on. Machines that share knowledge hold copies of each other's items, so the machine that wrote one has the say: if it no longer lists the item, it was answered. Suggestions count in the Now badge with everything else that waits on you. The Knowledge list itself shows one machine's live items; its machine picker says which.
 
-Batched cards, one per finished session ("3 suggested memories, 1 rule"); accept / edit scope / reject, in bulk; no push notifications for knowledge. "Live + notice" items are listed apart, under "Recent knowledge changes": they are already in effect, so they get Dismiss (keep) and Undo instead of Accept / Reject, and they don't count toward the Now or Knowledge badge. An edit's notice stands for the versions it replaced: only the newest version is listed, Undo steps back one version, and Dismiss clears the whole chain.
+Batched cards, one per finished session ("3 suggested memories, 1 rule"); accept / edit scope / reject, in bulk; no push notifications for knowledge. 
+
+**Changes.** "Live + notice" items are already in effect, so they never sit above things that need you. They have their own tab, Knowledge › Changes (`#/knowledge/changes`, `knowledge.changes`), and the Now page has one line at the bottom linking there while some are unseen. They don't count toward the Now or Knowledge badge. A row opens in place with the full text (an edit is compared word by word with the version it replaced), Edit, Undo and the session it came from. **Mark all as seen** clears the count; seen changes stay listed and undoable for 30 days (`SEEN_CHANGES_DAYS`). An edit stands for the versions it replaced: only the newest is listed, Undo steps back one version, and marking it as seen covers the whole chain. A machine on an older version lists only its unseen changes.
 
 ### 3.3 Scope of agent writes (the default is a user setting)
 

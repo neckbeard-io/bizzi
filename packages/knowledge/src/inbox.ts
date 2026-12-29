@@ -65,6 +65,41 @@ export function listInbox(store: KnowledgeStore, filter: InboxFilter = {}): Inbo
   return [...groups.values()].sort((a, b) => (a.latestAt < b.latestAt ? 1 : a.latestAt > b.latestAt ? -1 : 0));
 }
 
+/** How long a change stays listed (and undoable) after you mark it as seen. */
+export const SEEN_CHANGES_DAYS = 30;
+
+export interface LiveChange {
+  item: KnowledgeItem;
+  action: 'added' | 'updated' | 'forgot';
+  /** When it went live. */
+  at: string;
+  seenAt?: string;
+  /** `updated`: the version it replaced. */
+  previous?: KnowledgeItem;
+}
+
+/**
+ * Changes that went live with a notice, newest first: all the unseen ones, and seen ones for
+ * SEEN_CHANGES_DAYS after they were made. A replaced version is covered by the edit that replaced it.
+ */
+export function listChanges(store: KnowledgeStore): LiveChange[] {
+  const cutoff = new Date(store.nowMs() - SEEN_CHANGES_DAYS * 86_400_000).toISOString();
+  return store
+    .list({ noticed: true, status: ['active', 'deleted'] })
+    .map((item): LiveChange => {
+      const previous = item.supersedes?.map((id) => store.get(id)).find((p) => p !== undefined);
+      return {
+        item,
+        action: item.status === 'deleted' ? 'forgot' : item.supersedes?.length ? 'updated' : 'added',
+        at: item.noticeAt ?? item.createdAt,
+        ...(item.noticePending ? {} : { seenAt: item.seenAt ?? item.updatedAt }),
+        ...(previous && item.status !== 'deleted' ? { previous } : {}),
+      };
+    })
+    .filter((c) => c.seenAt === undefined || c.at >= cutoff)
+    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+}
+
 function rescope(item: KnowledgeItem, scope: ScopeLevel | KnowledgeScope): KnowledgeScope {
   if (typeof scope !== 'string') return normalizeScope(scope);
   if (!isScopeLevel(scope)) throw new BizziError('bad_request', `unknown scope level: ${scope}`);
@@ -132,7 +167,7 @@ export function acceptItem(store: KnowledgeStore, id: string, opts: AcceptOption
     }
     if (item.noticePending) {
       clearReplacedNotices(store, item);
-      return store.patch(id, { noticePending: false, ...(scope ? { scope } : {}) });
+      return store.patch(id, { noticePending: false, seenAt: store.nowIso(), ...(scope ? { scope } : {}) });
     }
     throw new BizziError('conflict', `knowledge item ${id} is not in the inbox (status ${item.status})`);
   });
@@ -148,27 +183,27 @@ function clearReplacedNotices(store: KnowledgeStore, item: KnowledgeItem): void 
     seen.add(id);
     const prev = store.get(id);
     if (!prev || prev.status !== 'superseded') continue;
-    if (prev.noticePending) store.patch(id, { noticePending: false });
+    if (prev.noticePending) store.patch(id, { noticePending: false, seenAt: store.nowIso() });
     queue.push(...(prev.supersedes ?? []));
   }
 }
 
-/** Reject a suggestion, or undo a "live + notice" change. */
+/** Reject a suggestion, or undo a "live + notice" change, seen or not. */
 export function rejectItem(store: KnowledgeStore, id: string): KnowledgeItem {
   return store.transaction(() => {
     const item = store.require(id);
     if (item.status === 'suggested') return store.patch(id, { status: 'deleted', noticePending: false });
-    if (item.noticePending && item.status === 'active') {
+    if (item.noticeAt !== undefined && item.status === 'active') {
       // Undo: retire it and bring back what it replaced.
       for (const prev of item.supersedes ?? []) {
         const p = store.get(prev);
         if (p && p.status === 'superseded') store.setStatus(prev, 'active');
       }
-      return store.patch(id, { status: 'deleted', noticePending: false });
+      return store.patch(id, { status: 'deleted', noticeAt: null });
     }
-    if (item.noticePending && item.status === 'deleted') {
+    if (item.noticeAt !== undefined && item.status === 'deleted') {
       // Undo a forget.
-      return store.patch(id, { status: 'active', noticePending: false });
+      return store.patch(id, { status: 'active', noticeAt: null });
     }
     throw new BizziError('conflict', `knowledge item ${id} is not in the inbox (status ${item.status})`);
   });

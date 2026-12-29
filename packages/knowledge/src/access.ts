@@ -107,12 +107,18 @@ export function listForSession(store: KnowledgeStore, ctx: KnowledgeContext, fil
 
 // ---- history ------------------------------------------------------------------------------------
 
+/** The dates agents see: when it was first saved and, once edited, when this version was written. */
+export function itemDates(i: KnowledgeItem): { savedAt: string; editedAt?: string } {
+  return { savedAt: i.firstSavedAt, ...(i.createdAt === i.firstSavedAt ? {} : { editedAt: i.createdAt }) };
+}
+
 export interface HistoryEntry {
   id: string;
   status: KnowledgeStatus;
   title: string;
   scope: KnowledgeItem['scope'];
-  updatedAt: string;
+  /** When that version was written. */
+  savedAt: string;
   /** `earlier`: a version this one replaced; `later`: a version that replaced this one. */
   relation: 'earlier' | 'later';
   /** A pending or applied request to forget, rather than an edit. */
@@ -140,7 +146,7 @@ export function getWithHistory(store: KnowledgeStore, id: string, ctx: Knowledge
     status: i.status,
     title: i.title,
     scope: i.scope,
-    updatedAt: i.updatedAt,
+    savedAt: i.createdAt,
     relation,
     ...(isForget(i) ? { forgetRequest: true } : {}),
   });

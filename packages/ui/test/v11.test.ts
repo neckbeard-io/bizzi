@@ -80,6 +80,7 @@ test('routes round-trip, including v1.1 screens', () => {
     { name: 'machine', machineId: 'm_server' },
     { name: 'login', sessionId: 's_login' },
     { name: 'knowledge' },
+    { name: 'knowledge', tab: 'changes' },
     { name: 'settings', section: 'general' },
     { name: 'settings', section: 'devices' },
     { name: 'settings', section: 'knowledge' },

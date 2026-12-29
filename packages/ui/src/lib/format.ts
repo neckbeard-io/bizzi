@@ -52,6 +52,14 @@ export function formatRelative(iso: string | undefined, now: number = Date.now()
   return new Date(t).toISOString().slice(0, 10);
 }
 
+/** The date and time in the reader's locale and time zone: "Dec 29, 2026, 2:05 PM". '' when unknown. */
+export function formatDateTime(iso: string | undefined, locale?: string, timeZone?: string): string {
+  if (!iso) return '';
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return '';
+  return new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', ...(timeZone ? { timeZone } : {}) }).format(t);
+}
+
 /** A compact age for tight rows: "now", "4m", "2h", "3d", "5w", "1y". '' when unknown. */
 export function formatAgeShort(iso: string | undefined, now: number = Date.now()): string {
   if (!iso) return '';

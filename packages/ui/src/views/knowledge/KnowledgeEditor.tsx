@@ -9,7 +9,7 @@ import { Button, Checkbox, ErrorText, Field, Input, Modal, Segmented, Select, Te
 import { KNOWLEDGE_AGENTS, MEMORY_KINDS, SCOPE_HELP, SCOPE_LEVELS, knownTags, parseTags, projectOptions, scopeComplete } from '../../lib/knowledge.ts';
 import type { ScopeContext } from '../../lib/knowledge.ts';
 
-export type EditorTarget = { mode: 'new'; type: 'rule' | 'memory' } | { mode: 'edit'; item: KnowledgeItemInfo };
+export type EditorTarget = { mode: 'new'; type: 'rule' | 'memory' } | { mode: 'edit'; item: KnowledgeItemInfo; /** The machine that holds it; without one, the selected machine. */ machineId?: string };
 
 /** The store slices scope pickers and labels need. */
 export function useScopeContext(): ScopeContext {
@@ -22,6 +22,7 @@ export function KnowledgeEditor(props: { target: EditorTarget; onClose: () => vo
   const ctx = useScopeContext();
   const machineId = useTargetMachineId();
   const editing = props.target.mode === 'edit' ? props.target.item : null;
+  const home = props.target.mode === 'edit' ? props.target.machineId : undefined;
   const [type, setType] = useState<'rule' | 'memory'>(editing?.type ?? (props.target.mode === 'new' ? props.target.type : 'rule'));
   const [title, setTitle] = useState(editing?.title ?? '');
   const [body, setBody] = useState(editing?.body ?? '');
@@ -62,7 +63,7 @@ export function KnowledgeEditor(props: { target: EditorTarget; onClose: () => vo
     const reserved = (editing?.tags ?? []).filter((t) => isReservedKnowledgeTag(t) && t !== KNOWLEDGE_ALL_MACHINES_TAG);
     const shared = level === 'global' && allMachines ? [KNOWLEDGE_ALL_MACHINES_TAG] : [];
     const common = { title: title.trim(), body, scope, appliesTo, tags: [...parseTags(tags).filter((t) => !isReservedKnowledgeTag(t)), ...reserved, ...shared] };
-    if (editing) await store.updateKnowledge({ id: editing.id, ...common });
+    if (editing) await store.updateKnowledge({ ...(home ? { machineId: home } : {}), id: editing.id, ...common });
     else {
       const params: Parameters<typeof store.addKnowledge>[0] = { type, ...common };
       if (type === 'memory' && kind) params.kind = kind;

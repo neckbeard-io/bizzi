@@ -88,7 +88,15 @@ export interface KnowledgeItem {
   noticePending?: boolean;
   /** sha256 over normalized type/title/body; used for dedupe. */
   contentHash: string;
+  /** When its change went live with a notice; kept once seen, so it can still be listed and undone. */
+  noticeAt?: string;
+  /** When the user marked that change as seen. */
+  seenAt?: string;
+  /** When this version was written. */
   createdAt: string;
+  /** When the first version was written, carried through edits. The date something was saved. */
+  firstSavedAt: string;
+  /** When the record last changed in any way, bookkeeping included; never a date to show or rank by. */
   updatedAt: string;
   /** Hybrid logical clock timestamp of the last change (replication order). */
   hlc: string;

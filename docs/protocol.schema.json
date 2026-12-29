@@ -615,6 +615,15 @@
         "$ref": "#/$defs/result:knowledge.inbox"
       }
     },
+    "knowledge.changes": {
+      "description": "Agents' live changes, newest first: every one not seen yet, and the seen ones of the last 30 days. `knowledge.reject` undoes either.",
+      "params": {
+        "$ref": "#/$defs/params:knowledge.changes"
+      },
+      "result": {
+        "$ref": "#/$defs/result:knowledge.changes"
+      }
+    },
     "knowledge.accept": {
       "params": {
         "$ref": "#/$defs/params:knowledge.accept"
@@ -3863,6 +3872,40 @@
         "background"
       ]
     },
+    "KnowledgeChange": {
+      "description": "A change an agent made that went live (or forgot something) with a notice: you can look at it and undo it.",
+      "type": "object",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/KnowledgeItemInfo"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "added",
+            "updated",
+            "forgot"
+          ]
+        },
+        "at": {
+          "description": "When the change went live.",
+          "type": "string"
+        },
+        "seenAt": {
+          "description": "When you marked it as seen; absent while it's new.",
+          "type": "string"
+        },
+        "previous": {
+          "description": "`updated`: the version it replaced, which an undo brings back.",
+          "$ref": "#/$defs/KnowledgeItemInfo"
+        }
+      },
+      "required": [
+        "item",
+        "action",
+        "at"
+      ]
+    },
     "KnowledgeInboxCard": {
       "type": "object",
       "properties": {
@@ -3968,9 +4011,15 @@
           }
         },
         "createdAt": {
+          "description": "When this version was written: an edit writes a new version.",
+          "type": "string"
+        },
+        "firstSavedAt": {
+          "description": "When the first version was written, kept through edits (`createdAt` is later once edited). Show this as the date something was saved. Absent from older nodes.",
           "type": "string"
         },
         "updatedAt": {
+          "description": "When the record last changed in any way, bookkeeping included (marking a change as seen). Not a date to show.",
           "type": "string"
         }
       },
@@ -4785,6 +4834,7 @@
         "knowledge.update",
         "knowledge.forget",
         "knowledge.inbox",
+        "knowledge.changes",
         "knowledge.accept",
         "knowledge.reject",
         "knowledge.settings.get",
@@ -6862,6 +6912,25 @@
             },
             "params": {
               "$ref": "#/$defs/params:knowledge.inbox"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "knowledge.changes"
+            },
+            "params": {
+              "$ref": "#/$defs/params:knowledge.changes"
             }
           }
         },
@@ -11434,6 +11503,9 @@
         }
       ]
     },
+    "params:knowledge.changes": {
+      "$ref": "#/$defs/MachineTarget"
+    },
     "params:knowledge.forget": {
       "allOf": [
         {
@@ -13424,6 +13496,20 @@
       },
       "required": [
         "item"
+      ]
+    },
+    "result:knowledge.changes": {
+      "type": "object",
+      "properties": {
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KnowledgeChange"
+          }
+        }
+      },
+      "required": [
+        "changes"
       ]
     },
     "result:knowledge.forget": {

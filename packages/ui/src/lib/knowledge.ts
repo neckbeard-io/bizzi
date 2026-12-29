@@ -158,38 +158,67 @@ export function cardSummary(card: Pick<KnowledgeInboxCard, 'items'>): string {
   return parts.map(([n, word], i) => `${n} ${i === 0 ? 'suggested ' : ''}${word}`).join(', ');
 }
 
-/** A change that is already live (or already forgotten) and can still be undone, with where it came from. */
-export interface KnowledgeNotice {
-  item: KnowledgeItemInfo;
-  /** The machine that holds it. */
-  machineId: string;
-  sessionId?: string;
-  agent?: AgentKind;
+/** The cards with only what waits for a decision; changes that are already live are listed under Knowledge › Changes. */
+export function suggestionCards(cards: readonly MachineInboxCard[]): MachineInboxCard[] {
+  return cards.map((c) => ({ ...c, items: c.items.filter((i) => i.status === 'suggested') })).filter((c) => c.items.length > 0);
 }
 
-/**
- * What waits on you about knowledge is two different things: suggestions waiting for a decision, and changes agents
- * already made (because you asked or your policy allows it) that you can dismiss or undo.
- */
-export function splitInbox(cards: readonly MachineInboxCard[]): { suggestions: MachineInboxCard[]; notices: KnowledgeNotice[] } {
-  const suggestions: MachineInboxCard[] = [];
-  const notices: KnowledgeNotice[] = [];
-  for (const c of cards) {
-    const pending = c.items.filter((i) => i.status === 'suggested');
-    if (pending.length > 0) suggestions.push({ ...c, items: pending });
-    for (const item of c.items) {
-      if (item.status === 'suggested') continue;
-      notices.push({ item, machineId: c.machineId, ...(c.sessionId !== undefined ? { sessionId: c.sessionId } : {}), ...(c.agent !== undefined ? { agent: c.agent } : {}) });
+/** When an item was first saved and, if it was edited since, when this version was written. */
+export function itemDates(item: Pick<KnowledgeItemInfo, 'createdAt' | 'firstSavedAt'>): { saved: string; edited?: string } {
+  const saved = item.firstSavedAt ?? item.createdAt;
+  return item.createdAt > saved ? { saved, edited: item.createdAt } : { saved };
+}
+
+export interface TextChange {
+  type: 'same' | 'add' | 'del';
+  text: string;
+}
+
+/** Above this many word pairs, the texts are shown whole instead of compared. */
+const MAX_DIFF_CELLS = 2_000_000;
+
+/** What changed between two texts, word by word (rules are often one long line, so lines say too little). */
+export function wordDiff(before: string, after: string): TextChange[] {
+  const out: TextChange[] = [];
+  const push = (type: TextChange['type'], text: string): void => {
+    if (!text) return;
+    const last = out[out.length - 1];
+    if (last?.type === type) last.text += text;
+    else out.push({ type, text });
+  };
+  const a = before.match(/\s+|\S+/g) ?? [];
+  const b = after.match(/\s+|\S+/g) ?? [];
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  push('same', a.slice(0, start).join(''));
+  const x = a.slice(start, a.length - end);
+  const y = b.slice(start, b.length - end);
+  if (x.length * y.length > MAX_DIFF_CELLS) {
+    push('del', x.join(''));
+    push('add', y.join(''));
+  } else {
+    // Longest common subsequence, from the end so it can be walked forwards.
+    const w = y.length + 1;
+    const len = new Uint32Array((x.length + 1) * w);
+    for (let i = x.length - 1; i >= 0; i--) {
+      for (let j = y.length - 1; j >= 0; j--) {
+        len[i * w + j] = x[i] === y[j] ? len[(i + 1) * w + j + 1]! + 1 : Math.max(len[(i + 1) * w + j]!, len[i * w + j + 1]!);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < x.length || j < y.length) {
+      if (i < x.length && j < y.length && x[i] === y[j]) {
+        push('same', x[i++]!);
+        j++;
+      } else if (i < x.length && (j >= y.length || len[(i + 1) * w + j]! >= len[i * w + j + 1]!)) push('del', x[i++]!);
+      else push('add', y[j++]!);
     }
   }
-  notices.sort((a, b) => (a.item.updatedAt < b.item.updatedAt ? 1 : a.item.updatedAt > b.item.updatedAt ? -1 : 0));
-  return { suggestions, notices };
-}
-
-/** What a live change did: added a new item, replaced an older version, or forgot one. */
-export function noticeAction(item: KnowledgeItemInfo): 'added' | 'updated' | 'forgot' {
-  if (item.status === 'deleted') return 'forgot';
-  return item.supersedes && item.supersedes.length > 0 ? 'updated' : 'added';
+  push('same', a.slice(a.length - end).join(''));
+  return out;
 }
 
 /** "a, b ,, c" → ["a", "b", "c"] (deduplicated, trimmed). */

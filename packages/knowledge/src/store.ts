@@ -45,7 +45,11 @@ export interface ItemPatch {
   /** `null` or `[]` = all agents. */
   appliesTo?: AgentKind[] | null;
   status?: KnowledgeStatus;
+  /** `true` also stamps `noticeAt` (a new, unseen change). */
   noticePending?: boolean;
+  /** `null` drops the change from the history: it can't be undone any more. */
+  noticeAt?: null;
+  seenAt?: string;
   supersedes?: string[];
 }
 
@@ -57,6 +61,8 @@ export interface ListFilter {
   /** Items written by this session (source.sessionId). */
   sourceSessionId?: string;
   noticePending?: boolean;
+  /** Items whose change went live with a notice, seen or not. */
+  noticed?: boolean;
   limit?: number;
 }
 
@@ -94,7 +100,7 @@ export interface KnowledgeStoreOptions {
   disableFts?: boolean;
 }
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -121,7 +127,10 @@ CREATE TABLE IF NOT EXISTS items (
   content_hash TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  hlc TEXT NOT NULL
+  hlc TEXT NOT NULL,
+  first_saved_at TEXT,
+  notice_at TEXT,
+  seen_at TEXT
 );
 CREATE INDEX IF NOT EXISTS items_status_type ON items(status, type);
 CREATE INDEX IF NOT EXISTS items_scope ON items(scope_level, project_id, workspace_id, machine_id, session_id);
@@ -296,9 +305,10 @@ export class KnowledgeStore {
         source: input.source,
         status: input.status,
         ...(input.supersedes && input.supersedes.length > 0 ? { supersedes: [...input.supersedes] } : {}),
-        ...(input.noticePending ? { noticePending: true } : {}),
+        ...(input.noticePending ? { noticePending: true, noticeAt: now } : {}),
         contentHash: contentHash(input.type, input.title, input.body),
         createdAt: input.createdAt ?? now,
+        firstSavedAt: this.#firstSaved(input.supersedes ?? [], input.createdAt ?? now),
         updatedAt: now,
         hlc: this.#tick(),
       };
@@ -337,8 +347,17 @@ export class KnowledgeStore {
       }
       if (patch.status !== undefined) next.status = patch.status;
       if (patch.noticePending !== undefined) {
-        if (patch.noticePending) next.noticePending = true;
-        else delete next.noticePending;
+        if (patch.noticePending) {
+          next.noticePending = true;
+          next.noticeAt = this.nowIso();
+          delete next.seenAt;
+        } else delete next.noticePending;
+      }
+      if (patch.seenAt !== undefined) next.seenAt = patch.seenAt;
+      if (patch.noticeAt === null) {
+        delete next.noticePending;
+        delete next.noticeAt;
+        delete next.seenAt;
       }
       if (patch.supersedes !== undefined) {
         if (patch.supersedes.length === 0) delete next.supersedes;
@@ -385,6 +404,7 @@ export class KnowledgeStore {
       where.push('notice_pending = ?');
       params.push(filter.noticePending ? 1 : 0);
     }
+    if (filter.noticed !== undefined) where.push(filter.noticed ? '(notice_at IS NOT NULL OR notice_pending = 1)' : '(notice_at IS NULL AND notice_pending = 0)');
     let sql = 'SELECT * FROM items';
     if (where.length) sql += ` WHERE ${where.join(' AND ')}`;
     sql += ' ORDER BY hlc ASC';
@@ -509,7 +529,14 @@ export class KnowledgeStore {
       this.#clock.update(item.hlc);
       const cur = this.get(item.id);
       if (cur && compareHlc(cur.hlc, item.hlc) >= 0) return false;
-      const next = { ...item, scope: normalizeScope(item.scope), contentHash: contentHash(item.type, item.title, item.body) };
+      // A machine on an older version sends no first-saved date of its own: keep the earliest one known here.
+      const known = [item.firstSavedAt, cur?.firstSavedAt, this.#firstSaved(item.supersedes ?? [], item.createdAt)];
+      const next = {
+        ...item,
+        scope: normalizeScope(item.scope),
+        contentHash: contentHash(item.type, item.title, item.body),
+        firstSavedAt: known.reduce((a: string, b) => (b !== undefined && b < a ? b : a), item.createdAt),
+      };
       this.#write(next, cur ? 'update' : 'insert');
       return true;
     });
@@ -581,6 +608,33 @@ export class KnowledgeStore {
     const cols = new Set((this.#db.prepare('PRAGMA table_info(items)').all() as Row[]).map((r) => String(r.name)));
     // v2: `tag` scope.
     if (!cols.has('machine_tag')) this.#db.exec('ALTER TABLE items ADD COLUMN machine_tag TEXT');
+    // v3: dates of their own, apart from the updated_at every write bumps. Local only (no HLC change):
+    // each machine fills them in the same way from what it has.
+    if (!cols.has('first_saved_at')) {
+      this.transaction(() => {
+        // Checked again under the lock: another process may have just done it.
+        const now = new Set((this.#db.prepare('PRAGMA table_info(items)').all() as Row[]).map((r) => String(r.name)));
+        if (now.has('first_saved_at')) return;
+        for (const c of ['first_saved_at', 'notice_at', 'seen_at']) if (!now.has(c)) this.#db.exec(`ALTER TABLE items ADD COLUMN ${c} TEXT`);
+        this.#db.exec("UPDATE items SET notice_at = CASE status WHEN 'deleted' THEN updated_at ELSE created_at END WHERE notice_pending = 1");
+        const set = this.#db.prepare('UPDATE items SET first_saved_at = ? WHERE id = ?');
+        // Oldest first, so a version finds the date its predecessor just got.
+        for (const r of this.#db.prepare('SELECT id, created_at, supersedes FROM items ORDER BY created_at ASC, id ASC').all() as Row[]) {
+          const replaced = r.supersedes == null ? [] : (JSON.parse(String(r.supersedes)) as string[]);
+          set.run(this.#firstSaved(replaced, String(r.created_at)), String(r.id));
+        }
+      });
+    }
+  }
+
+  /** The earliest date among the versions replaced and this one's own. */
+  #firstSaved(supersedes: string[], createdAt: string): string {
+    let first = createdAt;
+    for (const id of supersedes) {
+      const prev = this.get(id)?.firstSavedAt;
+      if (prev !== undefined && prev < first) first = prev;
+    }
+    return first;
   }
 
   #syncClock(): void {
@@ -619,14 +673,17 @@ export class KnowledgeStore {
       item.createdAt,
       item.updatedAt,
       item.hlc,
+      item.firstSavedAt,
+      item.noticeAt ?? null,
+      item.seenAt ?? null,
     ];
     if (mode === 'insert') {
       this.#db
         .prepare(
           `INSERT INTO items(type, scope_level, machine_tag, machine_id, project_id, workspace_id, session_id, team_id,
              applies_to, kind, title, body, tags, source, source_session_id, status, supersedes, notice_pending,
-             content_hash, created_at, updated_at, hlc, id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             content_hash, created_at, updated_at, hlc, first_saved_at, notice_at, seen_at, id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(...values, item.id);
     } else {
@@ -634,7 +691,8 @@ export class KnowledgeStore {
         .prepare(
           `UPDATE items SET type = ?, scope_level = ?, machine_tag = ?, machine_id = ?, project_id = ?, workspace_id = ?, session_id = ?,
              team_id = ?, applies_to = ?, kind = ?, title = ?, body = ?, tags = ?, source = ?, source_session_id = ?,
-             status = ?, supersedes = ?, notice_pending = ?, content_hash = ?, created_at = ?, updated_at = ?, hlc = ?
+             status = ?, supersedes = ?, notice_pending = ?, content_hash = ?, created_at = ?, updated_at = ?, hlc = ?,
+             first_saved_at = ?, notice_at = ?, seen_at = ?
            WHERE id = ?`,
         )
         .run(...values, item.id);
@@ -703,12 +761,19 @@ function rowToItem(r: Row): KnowledgeItem {
     status: String(r.status) as KnowledgeStatus,
     contentHash: String(r.content_hash),
     createdAt: String(r.created_at),
+    // Null when a process still on an older version wrote the row.
+    firstSavedAt: String(r.first_saved_at ?? r.created_at),
     updatedAt: String(r.updated_at),
     hlc: String(r.hlc),
   };
   if (r.applies_to != null) item.appliesTo = JSON.parse(String(r.applies_to)) as AgentKind[];
   if (r.kind != null) item.kind = String(r.kind) as MemoryKind;
   if (r.supersedes != null) item.supersedes = JSON.parse(String(r.supersedes)) as string[];
-  if (Number(r.notice_pending) === 1) item.noticePending = true;
+  if (Number(r.notice_pending) === 1) {
+    item.noticePending = true;
+    item.noticeAt = String(r.status === 'deleted' ? r.updated_at : r.created_at);
+  }
+  if (r.notice_at != null) item.noticeAt = String(r.notice_at);
+  if (r.seen_at != null) item.seenAt = String(r.seen_at);
   return item;
 }

@@ -6,6 +6,7 @@ import {
   acceptItems,
   addKnowledge,
   forgetKnowledge,
+  listChanges,
   listInbox,
   originFromContext,
   rejectItem,
@@ -13,7 +14,7 @@ import {
   updateKnowledge,
 } from '../src/index.ts';
 import type { KnowledgeContext } from '../src/index.ts';
-import { CTX, M1, P1, S1, S2, W1, memStore } from './helpers.ts';
+import { CTX, DAY, M1, P1, S1, S2, W1, memStore } from './helpers.ts';
 
 const USER = { via: 'ui' as const, machineId: M1 };
 const OTHER: KnowledgeContext = { ...CTX, agent: 'codex', sessionId: S2 };
@@ -200,4 +201,44 @@ test('inbox: an edited "live + notice" rule shows once, as its newest version', 
   acceptItem(store, v2.id);
   assert.equal(store.get(v1.id)?.noticePending, undefined);
   assert.deepEqual(listInbox(store), []);
+});
+
+test('marking a change as seen keeps its dates, and it stays listed and undoable for 30 days', () => {
+  const { store, clock } = memStore();
+  const asked = { ...originFromContext(CTX), userRequested: true };
+  const saved = store.nowIso();
+  const v1 = addKnowledge(store, { type: 'rule', title: 'Use npm', body: '', scope: 'project' }, asked).item;
+  clock.advance(DAY);
+  const edited = store.nowIso();
+  const v2 = updateKnowledge(store, v1.id, { title: 'Use pnpm' }, asked, { context: CTX }).item;
+  assert.deepEqual(listChanges(store).map((c) => [c.item.id, c.action, c.at, c.seenAt, c.previous?.id]), [[v2.id, 'updated', edited, undefined, v1.id]]);
+
+  clock.advance(DAY);
+  const seen = store.nowIso();
+  acceptItem(store, v2.id);
+  const after = store.require(v2.id);
+  assert.deepEqual([after.firstSavedAt, after.createdAt, after.noticeAt, after.seenAt], [saved, edited, edited, seen]);
+  assert.deepEqual(listInbox(store), []);
+  assert.equal(listChanges(store)[0]?.seenAt, seen);
+
+  clock.advance(30 * DAY);
+  assert.deepEqual(listChanges(store), [], 'seen changes leave the list after 30 days');
+  clock.advance(-10 * DAY);
+  rejectItem(store, v2.id);
+  assert.equal(store.get(v1.id)?.status, 'active', 'a seen edit can still be undone');
+  assert.deepEqual(listChanges(store).map((c) => c.item.id), [v1.id], 'the undone edit is gone from the list');
+});
+
+test('forgets: an agent\'s is a change you can undo once seen; your own is not a change', () => {
+  const { store } = memStore();
+  const asked = { ...originFromContext(CTX), userRequested: true };
+  const a = addKnowledge(store, { type: 'rule', title: 'Rule A', body: '', scope: 'project' }, asked).item;
+  const b = addKnowledge(store, { type: 'rule', title: 'Rule B', body: '', scope: 'project' }, asked).item;
+  forgetKnowledge(store, a.id, asked, { context: CTX });
+  forgetKnowledge(store, b.id, USER);
+  assert.deepEqual(listChanges(store).map((c) => [c.item.id, c.action]), [[a.id, 'forgot']]);
+  acceptItem(store, a.id);
+  rejectItem(store, a.id);
+  assert.equal(store.get(a.id)?.status, 'active');
+  assert.deepEqual(listChanges(store), []);
 });

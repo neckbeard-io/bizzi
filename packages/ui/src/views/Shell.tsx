@@ -207,7 +207,7 @@ function RouteView(props: { route: Route }): ReactNode {
     case 'more':
       return <MoreView />;
     case 'knowledge':
-      return <KnowledgeView />;
+      return <KnowledgeView tab={r.tab ?? 'library'} />;
     case 'settings':
       return <SettingsView section={r.section} />;
     case 'ask':
