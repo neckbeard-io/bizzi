@@ -1,11 +1,11 @@
 // The model dropdown: the agent's own list (`agents.models`, loaded once per machine and agent),
 // with "Agent default" first and "Other…" for an id the list doesn't have.
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { modelsKey } from '@bizzi/client';
 import type { AgentKind, ModelOption } from '@bizzi/protocol';
 import { useBizzi, useStore } from '../app/context.tsx';
-import { defaultModelHint, findModel, modelName } from '../lib/models.ts';
+import { defaultModelHint, effortsFor, findModel, modelName } from '../lib/models.ts';
 import { ChipSelect, IconButton, Input, Select, Spinner, cx } from './ui.tsx';
 
 const OTHER = '\u0000other';
@@ -36,6 +36,16 @@ export function useAgentModels(machineId: string | null | undefined, agent: Agen
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   return { models, loading: loading || (!!key && models === undefined), refresh: () => load(true) };
+}
+
+/** The effort levels a session can switch to: those of the model it runs. */
+export function useSessionEfforts(sessionId: string | undefined): readonly string[] {
+  const session = useBizzi((s) => (sessionId ? s.sessions[sessionId] : undefined));
+  const agentEfforts = useBizzi((s) => (sessionId ? s.capabilities[sessionId]?.effort : undefined));
+  const some = session?.mode === 'structured' && !!agentEfforts?.length;
+  const { models } = useAgentModels(session?.machineId, some ? session.agent : '');
+  const model = session?.model ?? '';
+  return useMemo(() => (some ? effortsFor(models, model, agentEfforts) : []), [some, models, model, agentEfforts]);
 }
 
 /** A model's name as the picker shows it, with the exact id on hover. */

@@ -7,16 +7,15 @@ import { useHasKeyboard } from '../../app/device.ts';
 import { useAction, useFocusOnOpen } from '../../app/hooks.ts';
 import { usePane } from '../../app/panes.ts';
 import { CompletionMenu } from '../../components/CompletionMenu.tsx';
-import { ModelPicker, useAgentModels } from '../../components/ModelPicker.tsx';
+import { ModelPicker, useSessionEfforts } from '../../components/ModelPicker.tsx';
 import { VoiceButton } from '../../components/Voice.tsx';
 import { insertAt } from '../../lib/attachments.ts';
-import { effortsFor } from '../../lib/models.ts';
 import { Button, ChipSelect, ErrorText, Spinner, cx } from '../../components/ui.tsx';
 import { fitTextarea } from '../../lib/autoGrow.ts';
 import { useDraft } from '../../lib/drafts.ts';
 import { formatCost, formatTokens, isBusy } from '../../lib/format.ts';
 import { isStopKey } from '../../lib/hotkeys.ts';
-import { applyCommand, builtinCommand, commandDetail, matchCommands, sessionCommands, slashQuery } from '../../lib/slash.ts';
+import { applyCommand, builtinCommand, commandDetail, effortCommand, effortQuery, effortRefusal, effortStart, matchCommands, matchEfforts, sessionCommands, slashQuery } from '../../lib/slash.ts';
 import type { SlashCommand } from '../../lib/slash.ts';
 import { AttachImageButton, AttachmentTray, useDraftAttachments } from './Attachments.tsx';
 import { McpServersModal } from './McpChip.tsx';
@@ -36,7 +35,8 @@ export function Composer(props: { sessionId: string }): ReactNode {
   // Unsent text survives reloads and app restarts.
   const [text, setText] = useDraft(sessionId);
   const [caret, setCaret] = useState(0);
-  const [menuIndex, setMenuIndex] = useState(0);
+  // null until moved: the menu picks where it starts.
+  const [menuAt, setMenuIndex] = useState<number | null>(null);
   const [menuClosed, setMenuClosed] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   const pendingCaret = useRef<number | null>(null);
@@ -49,11 +49,14 @@ export function Composer(props: { sessionId: string }): ReactNode {
     setText(value);
     setCaret(pos);
     setMenuClosed(false);
-    setMenuIndex(0);
+    setMenuIndex(null);
   };
   const draft = useDraftAttachments({ id: sessionId, text, onChange: edit, textarea: ref, images: caps?.images ?? true });
 
-  const builtins = useMemo(() => ({ mcp: hasMcpList }), [hasMcpList]);
+  const efforts = useSessionEfforts(sessionId);
+  const effort = useBizzi((s) => s.sessions[sessionId]?.effort);
+  const hasEfforts = efforts.length > 0;
+  const builtins = useMemo(() => ({ mcp: hasMcpList, effort: hasEfforts }), [hasMcpList, hasEfforts]);
   const commands = useMemo(() => sessionCommands(advertised, builtins), [advertised, builtins]);
   const machineId = useBizzi((s) => s.sessions[sessionId]?.machineId ?? null);
   const workspaceId = useBizzi((s) => s.sessions[sessionId]?.workspaceId);
@@ -73,6 +76,12 @@ export function Composer(props: { sessionId: string }): ReactNode {
           })),
     [commands, query],
   );
+  // After `/effort `, the levels of the model the session runs.
+  const levelQuery = menuClosed ? null : effortQuery(text, caret);
+  const levels = useMemo(() => (levelQuery === null ? [] : matchEfforts(efforts, levelQuery)), [efforts, levelQuery]);
+  const levelMenu = levels.map((l) => ({ key: l, label: l, ...(l === effort ? { detail: 'current' } : {}) }));
+  const menuSize = menu.length || levels.length;
+  const menuIndex = Math.min(menuAt ?? effortStart(levels, levelQuery ?? '', effort), Math.max(0, menuSize - 1));
 
   const busy = activeTurn !== null || isBusy(status);
   // Only a closed session is read-only: after a crash ('failed') the next message starts the agent again.
@@ -82,6 +91,10 @@ export function Composer(props: { sessionId: string }): ReactNode {
   // Opening a session (new or switched to) puts the caret here; waits until the box takes input.
   useFocusOnOpen(ref, !closed);
 
+  const setEffort = useAction(async (level: string) => {
+    await store.setSession(sessionId, { effort: level });
+    setText('');
+  });
   const send = useAction(async () => {
     const builtin = builtinCommand(text, builtins);
     if (builtin === 'mcp') {
@@ -89,6 +102,19 @@ export function Composer(props: { sessionId: string }): ReactNode {
       setText('');
       return;
     }
+    if (builtin === 'effort') {
+      // No level yet: list them.
+      if (text !== '/effort ') pendingCaret.current = '/effort '.length;
+      edit('/effort ', '/effort '.length);
+      return;
+    }
+    const level = effortCommand(text, efforts);
+    if (level) {
+      await setEffort.run(level);
+      return;
+    }
+    const refused = effortRefusal(text, efforts, advertised);
+    if (refused) throw new Error(refused);
     if (builtin === 'clear') {
       if (busy) throw new Error('The agent is working: wait for it or stop it before clearing.');
       await store.clearSession(sessionId);
@@ -165,20 +191,28 @@ export function Composer(props: { sessionId: string }): ReactNode {
     pendingCaret.current = next.caret;
     setText(next.text);
     setCaret(next.caret);
-    setMenuIndex(0);
+    setMenuIndex(null);
   };
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (menu.length > 0) {
-      const c = menu[Math.min(menuIndex, menu.length - 1)]!;
+    if (menuSize > 0) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         const d = e.key === 'ArrowDown' ? 1 : -1;
-        setMenuIndex((i) => (i + d + menu.length) % menu.length);
+        setMenuIndex((menuIndex + d + menuSize) % menuSize);
         return;
       }
-      // Tab completes; Enter completes too, unless the command is already typed out (then it runs).
-      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && query !== c.name)) {
+      const l = levels[menuIndex];
+      // Tab fills the level in; Enter sets it.
+      if (l && (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing))) {
+        e.preventDefault();
+        if (e.key === 'Enter') void setEffort.run(l);
+        else edit(`/effort ${l}`, `/effort ${l}`.length);
+        return;
+      }
+      const c = menu[menuIndex];
+      // Tab completes; Enter completes too, unless the command is already typed out (then it runs; /effort lists its levels).
+      if (c && (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && (query !== c.name || (c.builtin && c.name === 'effort'))))) {
         e.preventDefault();
         pick(c);
         return;
@@ -215,9 +249,10 @@ export function Composer(props: { sessionId: string }): ReactNode {
       {mcpOpen ? <McpServersModal sessionId={sessionId} onClose={() => setMcpOpen(false)} /> : null}
       <div className="mx-auto max-w-3xl px-3 pt-2 pb-2 md:px-5">
         <LoginEndsNotice sessionId={sessionId} />
-        <ErrorText error={send.error ?? interrupt.error ?? draft.error ?? draft.blocked} />
+        <ErrorText error={send.error ?? setEffort.error ?? interrupt.error ?? draft.error ?? draft.blocked} />
         <div className="relative">
-          {menu.length > 0 ? <CompletionMenu title="Commands" items={menu} index={Math.min(menuIndex, menu.length - 1)} onPick={pick} onHover={setMenuIndex} /> : null}
+          {menu.length > 0 ? <CompletionMenu title="Commands" items={menu} index={menuIndex} onPick={pick} onHover={setMenuIndex} /> : null}
+          {levelMenu.length > 0 ? <CompletionMenu title="Effort" items={levelMenu} index={menuIndex} onPick={(l) => void setEffort.run(l.key)} onHover={setMenuIndex} /> : null}
           <div
             className={cx('rounded-xl border border-border bg-bg px-2 py-1.5 focus-within:border-accent', disabled && 'opacity-70')}
             onDragOver={closed ? undefined : draft.onDragOver}
@@ -271,10 +306,9 @@ function SessionChips(props: { sessionId: string; disabled: boolean }): ReactNod
   const set = useAction((patch: { model?: string; effort?: string }) => store.setSession(sessionId, patch));
   const [draft, setDraft] = useState<string | null>(null);
   const canModel = !!caps && !!session && session.mode === 'structured' && caps.setModelMidSession && (caps.models === 'dynamic' || caps.models.length > 0);
-  const { models } = useAgentModels(session?.machineId, canModel ? session?.agent : '');
+  const efforts = useSessionEfforts(sessionId);
   if (!caps || !session || session.mode !== 'structured') return null;
   const model = session.model ?? '';
-  const efforts = effortsFor(models, model, caps.effort ?? undefined);
   const error = set.error ? (set.error instanceof Error ? set.error.message : String(set.error)) : undefined;
   return (
     <div className={cx('flex min-w-0 items-center', props.disabled && 'pointer-events-none opacity-60')}>

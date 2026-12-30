@@ -7,6 +7,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 ## Unreleased
 
 ### Added
+- **/effort completes its levels**: type **/effort** in a message box and pick from the levels the session's model really has, with the current one marked. Enter or a click switches at once. It works with every agent that has effort levels, and models without any (Haiku 4.5) no longer offer them.
 - **Links tab beside the conversation**: every pull request, issue, web page and HTML file the agent linked to in a session, newest first, so you don't have to scroll up to find one. Click to open it, or use the button next to it to jump to where it was mentioned. It's the first tab of the panel on the right, and a tab above the conversation on narrow windows and phones.
 - **Knowledge has a Changes tab**: what agents saved, edited or forgot because you asked. Click a change to read it in full, see what an edit changed word by word, open the session it came from, edit it or undo it. **Mark all as seen** clears the count, and seen changes can still be undone for 30 days.
 - **bizzi asks you before an agent starts a session on another of your machines**, whatever the agent's permission mode. The card shows the machine, the agent and its prompt: allow it once, allow that session to start more on that machine, or decline. It's on by default; switch it off under **Settings → Agents**. Machines need this version to ask, and an updated machine refuses sessions that agents on an older one try to start.

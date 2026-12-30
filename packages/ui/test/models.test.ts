@@ -42,4 +42,5 @@ test('efforts follow the model behind a full id', () => {
   assert.deepEqual(effortsFor(MODELS, 'claude-opus-5-6', ['x']), ['low', 'high', 'max']);
   assert.deepEqual(effortsFor(MODELS, '', ['x']), ['low', 'high']);
   assert.deepEqual(effortsFor(MODELS, 'claude-opus-5-5', ['x']), ['x']);
+  assert.deepEqual(effortsFor([{ id: 'claude-haiku-4-5', efforts: [] }], 'claude-haiku-4-5', ['x']), [], 'a model without effort offers none');
 });

@@ -20,8 +20,8 @@ test('listModels reads supportedModels from a process that never gets a prompt, 
   const adapter = new ClaudeAdapter({ claudePath: null, queryFn: fq.queryFn, hasTranscript: async () => true });
   assert.deepEqual(await adapter.listModels(), [
     { id: 'default', label: 'Default (recommended)', description: 'Opus · everyday', isDefault: true, efforts: ['low', 'high'] },
-    { id: 'haiku', resolvesTo: 'claude-haiku-5-5', label: 'Haiku 5.5', description: 'Fastest' },
-    { id: 'claude-x' },
+    { id: 'haiku', resolvesTo: 'claude-haiku-5-5', label: 'Haiku 5.5', description: 'Fastest', efforts: [] },
+    { id: 'claude-x', efforts: [] },
   ]);
   const q = fq.last();
   assert.equal(q.received.length, 0, 'no prompt was sent');
