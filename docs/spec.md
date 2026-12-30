@@ -661,6 +661,14 @@ Status: built 2026-12-19. Agents often answer with a file to look at (a report, 
 
 Open: should other files an agent names (images, PDFs, source) open too, in the Files tab or the default app?
 
+**The Links tab.** Status: built 2026-12-30. The first tab of a session's side panel (a tab above the chat on narrow windows) lists what the agent's replies link to, so nothing has to be scrolled back to.
+
+- **What's in it:** pull requests and issues (GitHub, GitLab), HTML files, and other web links, in that order; in each group the latest mentioned comes first and each target appears once. A web address in inline code counts, code blocks don't. Subagents' messages, tool output and your own messages are left out.
+- **Row:** a click opens it as in the reply (files by the rules above). A button jumps to its latest mention in the conversation.
+- **Where it comes from:** the client reads the timeline it already has (`lib/sessionLinks.ts`), so it covers old sessions too and needs nothing from the node. Terminal sessions have no replies, so no tab.
+
+**Later:** showing an artifact in the panel itself, and a pull request's title and state.
+
 ### 11.6 Voice input
 
 Status: built 2026-12-23. Tap the microphone in a message box, talk, tap again; the text lands at the caret, to edit and send. Nothing is sent by itself.

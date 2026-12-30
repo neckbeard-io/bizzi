@@ -21,6 +21,7 @@ import { Composer } from './Composer.tsx';
 import { ForkToMachine } from './ForkToMachine.tsx';
 import { sessionMenu } from '../menus.ts';
 import { HelperTree } from './HelperTree.tsx';
+import { LinksPanel, useSessionLinks } from './LinksPanel.tsx';
 import { PlanPanel } from './PlanPanel.tsx';
 import { SessionControls } from './SessionControls.tsx';
 import { SessionHeaderBar } from './SessionHeaderBar.tsx';
@@ -90,6 +91,7 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
   const workspace = useBizzi((s) => (session ? (s.workspaces?.[session.workspaceId] ?? null) : null));
   const planCount = useBizzi((s) => s.timelines[sessionId]?.plan?.filter((p) => p.status !== 'completed').length ?? 0);
   const fileCount = useBizzi((s) => Object.keys(s.timelines[sessionId]?.files ?? {}).length);
+  const links = useSessionLinks(sessionId);
   // The side panel beside the chat: by the pane's width when panes are open, else the window's.
   const split = usePaneAtLeast(840, useMediaQuery('(min-width: 1100px)'));
   const condensed = useCondensed();
@@ -97,7 +99,7 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
   const [showControls, setShowControls] = useState(false);
   const [showForkTo, setShowForkTo] = useState(false);
   const isHub = useIsHub();
-  const [sideTab, setSideTab] = useState<SideTab>(props.tab === 'chat' ? 'plan' : props.tab);
+  const [sideTab, setSideTab] = useState<SideTab>(props.tab === 'chat' ? 'links' : props.tab);
   const fork = useAction(async () => {
     const s = await store.forkSession(sessionId);
     navigate({ name: 'session', sessionId: s.id, tab: 'chat' });
@@ -147,9 +149,12 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
   }
 
   const terminal = session.mode === 'terminal';
+  const shownTab = <T extends SessionTab>(tab: T): T | 'plan' => (terminal && tab === 'links' ? 'plan' : tab);
   const setTab = (tab: SessionTab): void => navigate({ name: 'session', sessionId, tab }, { replace: true });
   const tabs: { value: SessionTab; label: string; badge?: ReactNode }[] = [
     { value: 'chat', label: terminal ? 'Terminal' : 'Chat' },
+    // A terminal has no replies to take links from.
+    ...(terminal ? [] : [{ value: 'links' as const, label: 'Links', badge: links?.length ? <Count n={links.length} /> : undefined }]),
     { value: 'plan', label: 'Plan', badge: planCount ? <Count n={planCount} /> : undefined },
     { value: 'files', label: 'Files' },
     { value: 'changes', label: 'Changes', badge: fileCount ? <Count n={fileCount} /> : undefined },
@@ -170,7 +175,7 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
 
   const side = (tab: SideTab): ReactNode => (
     <Suspense fallback={<Loading />}>
-      {tab === 'plan' ? <PlanPanel sessionId={sessionId} /> : tab === 'files' ? <FilesPanel workspaceId={session.workspaceId} /> : <GitPanel workspaceId={session.workspaceId} />}
+      {tab === 'links' ? <LinksPanel sessionId={sessionId} links={links} /> : tab === 'plan' ? <PlanPanel sessionId={sessionId} /> : tab === 'files' ? <FilesPanel workspaceId={session.workspaceId} /> : <GitPanel workspaceId={session.workspaceId} />}
     </Suspense>
   );
 
@@ -277,14 +282,14 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
         <div className="flex min-h-0 flex-1">
           <section className="min-w-0 flex-1">{main}</section>
           <aside className="flex w-[380px] shrink-0 flex-col border-l border-border bg-panel">
-            <Tabs<SideTab> className="shrink-0 border-b border-border px-2 py-1.5" value={sideTab} onChange={setSideTab} items={tabs.filter((t): t is { value: SideTab; label: string; badge?: ReactNode } => t.value !== 'chat')} />
-            <div className="min-h-0 flex-1">{side(sideTab)}</div>
+            <Tabs<SideTab> className="shrink-0 border-b border-border px-2 py-1.5" value={shownTab(sideTab)} onChange={setSideTab} items={tabs.filter((t): t is { value: SideTab; label: string; badge?: ReactNode } => t.value !== 'chat')} />
+            <div className="min-h-0 flex-1">{side(shownTab(sideTab))}</div>
           </aside>
         </div>
       ) : (
         <>
-          <Tabs<SessionTab> className="shrink-0 border-b border-border bg-panel px-2 py-1" value={props.tab} onChange={setTab} items={tabs} />
-          <div className="min-h-0 flex-1">{props.tab === 'chat' ? main : side(props.tab)}</div>
+          <Tabs<SessionTab> className="shrink-0 border-b border-border bg-panel px-2 py-1" value={shownTab(props.tab)} onChange={setTab} items={tabs} />
+          <div className="min-h-0 flex-1">{props.tab === 'chat' ? main : side(shownTab(props.tab) as SideTab)}</div>
         </>
       )}
     </div>

@@ -6,6 +6,7 @@ import type { SteerItem } from '@bizzi/client';
 import { useCondensed } from '../../app/condensed.ts';
 import { useBizzi, useStore } from '../../app/context.tsx';
 import { useAction } from '../../app/hooks.ts';
+import { useJumpRequests } from '../../app/jump.ts';
 import { Icon } from '../../components/icons.tsx';
 import { Empty, Spinner, cx } from '../../components/ui.tsx';
 import { timelineRows } from '../../lib/condense.ts';
@@ -240,6 +241,8 @@ export function Timeline(props: { sessionId: string }): ReactNode {
   const jumpRef = useRef(jumpInItem);
   jumpRef.current = jumpInItem;
   const cardJump = useCallback((id: string, selector: string) => jumpRef.current(id, selector), []);
+  // From outside the timeline: the Links tab shows where a link was mentioned.
+  useJumpRequests(sessionId, cardJump);
 
   if (order.length === 0) {
     return (

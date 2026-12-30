@@ -1,6 +1,6 @@
 // Hash routes, so the app works from file:// (Electron), Capacitor and any hub sub-path.
 
-export type SessionTab = 'chat' | 'plan' | 'files' | 'changes';
+export type SessionTab = 'chat' | 'links' | 'plan' | 'files' | 'changes';
 /** Global (app-level) settings; `general` is Appearance. Machine-scoped settings live on the machine page. */
 export type SettingsSection = 'general' | 'hotkeys' | 'agents' | 'knowledge' | 'permissions' | 'devices' | 'fleet' | 'updates' | 'connection';
 
@@ -29,7 +29,7 @@ export type Route =
   /** One-pane mode (spec §11.2): one composer that routes the prompt; with `sessionId`, follow-ups continue it. */
   | { name: 'ask'; sessionId?: string };
 
-const TABS: readonly SessionTab[] = ['chat', 'plan', 'files', 'changes'];
+const TABS: readonly SessionTab[] = ['chat', 'links', 'plan', 'files', 'changes'];
 const SECTIONS: readonly SettingsSection[] = ['general', 'hotkeys', 'agents', 'knowledge', 'permissions', 'devices', 'fleet', 'updates', 'connection'];
 
 export function parseHash(hash: string): Route {
