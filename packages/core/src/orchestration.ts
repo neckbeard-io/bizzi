@@ -19,6 +19,7 @@ import {
   type ApprovalRequest,
   type ChannelEvent,
   type HelperChangedFile,
+  type HelperModels,
   type HelperParent,
   type HelperPendingItem,
   type HelperReadResult,
@@ -29,6 +30,7 @@ import {
   type HelperWorkspaceRequest,
   type HelperWorkspaceResult,
   type InputBlock,
+  type ModelOption,
   type NativeSession,
   type Logger,
   type MachineInfo,
@@ -50,6 +52,7 @@ import type { EventBus } from './bus.ts';
 import { normalizeRemoteUrl, originUrl } from './git.ts';
 import { HiveWaker } from './hive.ts';
 import type { HubPort } from './hub-port.ts';
+import { listedModel, resolveModelChoice, runsModel, type ModelChoice } from './model-choice.ts';
 import type { Sessions } from './sessions.ts';
 import type { Store } from './store.ts';
 import { gitDiff } from './tools.ts';
@@ -392,7 +395,17 @@ const TERMINAL: readonly SessionStatus[] = ['ended', 'failed'];
 /** Extra time a cross-machine call gets on top of the work it asks for (hub + two links). */
 const REMOTE_MARGIN_MS = 30_000;
 const REMOTE_START_TIMEOUT_MS = 120_000;
+const REMOTE_MODELS_TIMEOUT_MS = 45_000;
 const REMOTE_HELPERS_KEY = 'orchestration.remoteHelpers';
+
+/** The model and effort a helper was asked to run, to say so when the agent reports another. */
+interface Asked extends ModelChoice {
+  /** What the parent was last told it runs instead. */
+  told?: string;
+}
+
+/** Effort levels as they end a model name ("gemini-4-carbon-high"). */
+const NAMES_EFFORT = /[-#](none|minimal|low|medium|high|xhigh|max)$/;
 
 interface Queued {
   sessionId: string;
@@ -479,6 +492,7 @@ export class Orchestrator {
   readonly #offHub: () => void;
   readonly #remote = new Map<string, RemoteHelper>();
   readonly #asked = new Set<AskedStart>();
+  readonly #choices = new Map<string, Asked>();
   /** Wakes a hive when its helpers finish (spec §12.6). */
   readonly hive: HiveWaker;
 
@@ -490,8 +504,10 @@ export class Orchestrator {
     this.#loadRemote();
     this.#off = deps.bus.on(GLOBAL_CHANNEL, (ev) => {
       if (this.#queue.length > 0 && (ev.type === 'session.updated' || ev.type === 'session.removed')) setImmediate(() => this.#pump());
-      if (ev.type === 'session.removed') this.#reported.delete(ev.data.sessionId);
-      else if (ev.type === 'session.updated' && TERMINAL.includes(ev.data.session.status)) this.#reported.delete(ev.data.session.id);
+      if (ev.type === 'session.removed') {
+        this.#reported.delete(ev.data.sessionId);
+        this.#choices.delete(ev.data.sessionId);
+      } else if (ev.type === 'session.updated' && TERMINAL.includes(ev.data.session.status)) this.#reported.delete(ev.data.session.id);
       if (this.#remote.size === 0) return;
       // Helpers stop when their parent is closed, not when its agent crashed (that session resumes).
       if (ev.type === 'session.updated' && ev.data.session.status === 'ended') this.#parentGone(ev.data.session.id, false);
@@ -572,6 +588,7 @@ export class Orchestrator {
       settings,
       workspace,
       req,
+      { model: !request.model, effort: !request.effort },
     );
   }
 
@@ -795,7 +812,14 @@ export class Orchestrator {
   // --- internals -------------------------------------------------------------------------------------
 
   /** Everything after the parent is known and the workspace resolved: the shared guardrails and the start. */
-  async #launch(parent: ParentFacts, settings: OrchestrationSettings, base: WorkspaceInfo, req: StartHelperRequest): Promise<StartHelperResult> {
+  async #launch(
+    parent: ParentFacts,
+    settings: OrchestrationSettings,
+    base: WorkspaceInfo,
+    req: StartHelperRequest,
+    /** Filled in from the user's settings rather than asked for: an outdated one doesn't stop the start. */
+    defaulted: { model?: boolean; effort?: boolean } = {},
+  ): Promise<StartHelperResult> {
     const sessions = this.#d.sessions;
     const depth = parent.depth + 1;
     const scope = req.scope ?? 'child';
@@ -824,6 +848,9 @@ export class Orchestrator {
       throw new BizziError('bad_request', 'worktree must be a branch name');
     }
 
+    // Before anything is created: a model the agent doesn't have is refused, not replaced by its default.
+    const choice = await this.#chooseModel(req, mode, base, defaulted, notes);
+
     // Concurrency (spec §12.2): live helpers per parent and per machine. Checked before the worktree is
     // made, so a refused start leaves no worktree or workspace behind.
     const limit = this.#limitReached(parent.id, settings);
@@ -837,9 +864,9 @@ export class Orchestrator {
     }
 
     const params: Parameters<Sessions['create']>[0] = { workspaceId: workspace.id, agent: req.agent, mode };
-    if (req.model) params.model = req.model;
+    if (choice.model) params.model = choice.model;
     if (clamp.permissionMode) params.permissionMode = clamp.permissionMode;
-    if (req.effort) params.effort = req.effort;
+    if (choice.effort) params.effort = choice.effort;
     params.title = req.title?.trim() || titleFromText(req.prompt) || titleFrom(req.prompt);
     if (req.budget) params.budget = req.budget;
     if (req.resumeRef) params.resumeRef = req.resumeRef;
@@ -853,6 +880,7 @@ export class Orchestrator {
       ...(settings.parentAnswersApprovals ? { parentAnswersApprovals: true } : {}),
       ...(parent.remote ? { remoteParent: { machineId: parent.remote.machineId, agent: parent.agent, ...(parent.permissionMode ? { permissionMode: parent.permissionMode } : {}) } } : {}),
     }, req.title?.trim() ? undefined : { autoTitle: true });
+    if (choice.model || choice.effort) this.#choices.set(session.id, choice);
     if (queued) {
       this.#queue.push({ sessionId: session.id, parentId: parent.id, prompt: req.prompt });
     } else {
@@ -862,6 +890,7 @@ export class Orchestrator {
         notes.push(`the prompt could not be sent: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
+    notes.push(...this.#modelNotes(session.id));
     this.#log.log('info', 'helper started', {
       parentId: parent.id,
       sessionId: session.id,
@@ -872,6 +901,87 @@ export class Orchestrator {
       ...(parent.remote ? { parentMachineId: parent.remote.machineId } : {}),
     });
     return { session: sessions.get(session.id).session, workspace, queued, notes };
+  }
+
+  /** The model and effort to start a helper with, checked against what the agent offers (model-choice.ts). */
+  async #chooseModel(req: StartHelperRequest, mode: SessionMode, base: WorkspaceInfo, defaulted: { model?: boolean; effort?: boolean }, notes: string[]): Promise<Asked> {
+    const asIs: Asked = { ...(req.model ? { model: req.model } : {}), ...(req.effort ? { effort: req.effort } : {}) };
+    if (!req.model && !req.effort) return asIs;
+    const unchecked = (why: string): Asked => {
+      notes.push(`bizzi could not check the ${req.model ? `model "${req.model}"` : `effort "${req.effort}"`}: ${why}`);
+      return asIs;
+    };
+    // The lists are this machine's structured agents': a terminal or a container may have others.
+    if (mode !== 'structured') return unchecked(`${req.agent} runs in a terminal here`);
+    if (base.kind === 'container') return unchecked('the workspace is a container with its own agents');
+    const { models, efforts } = await this.agentModels(req.agent);
+    if (req.model && models.length === 0) return unchecked(`${req.agent} did not list its models`);
+    // The user's own default model may be one the agent doesn't list; it is theirs to choose.
+    if (defaulted.model && req.model && !listedModel(models, req.model)) return asIs;
+    const own = { ...asIs };
+    if (defaulted.effort) delete own.effort;
+    let choice: Asked;
+    try {
+      choice = resolveModelChoice(req.agent, models, efforts, own);
+    } catch {
+      // The list is cached: a model that just came out may be missing from it.
+      const fresh = (await this.agentModels(req.agent, true)).models;
+      // API providers that can't be reached are missing from the list; the adapter checks the provider itself.
+      if (req.agent === 'api' && req.model && !listedModel(fresh, req.model)) return unchecked('its provider did not list it');
+      choice = resolveModelChoice(req.agent, fresh, efforts, own);
+    }
+    if (defaulted.effort && req.effort && !choice.effort) {
+      const levels = choice.row?.efforts ?? efforts;
+      if (!levels || levels.includes(req.effort)) choice.effort = req.effort;
+      else notes.push(`left out the default effort "${req.effort}": ${choice.model ?? req.agent} does not have it`);
+    }
+    return choice;
+  }
+
+  /** The models an agent offers on this machine, and the effort levels of those that don't list their own. */
+  async agentModels(agent: AgentKind, refresh = false): Promise<HelperModels> {
+    if (!AGENT_KINDS.includes(agent)) throw new BizziError('bad_request', `unknown agent ${String(agent)}`);
+    const models = await this.#d.registry.models(agent, refresh);
+    let efforts: string[] | null = null;
+    try {
+      efforts = this.#d.registry.select(agent, 'structured')?.capabilities('structured').effort ?? null;
+    } catch {
+      // No levels known.
+    }
+    return { agent, models, efforts };
+  }
+
+  /** `agent_models`: what session_start takes as `model` and `effort`, on this machine or on `machine`. */
+  async modelsOn(agent: AgentKind, machine?: string): Promise<HelperModels> {
+    const target = machine ? await this.#resolveMachine(machine) : undefined;
+    if (!target) return this.agentModels(agent);
+    try {
+      return await this.#d.hub!.request<HelperModels>('helper.models', { machineId: target.id, agent }, { timeoutMs: REMOTE_MODELS_TIMEOUT_MS });
+    } catch (err) {
+      // A hub or machine from before helper.models refuses the method.
+      if (!(err instanceof BizziError) || !['unauthorized', 'unsupported', 'bad_request'].includes(err.code)) throw err;
+      throw new BizziError('unsupported', `${target.name} or the hub runs a bizzi too old to list models. session_start there still works; check the model it reports`);
+    }
+  }
+
+  /** `helper.models`: the same for a session on `caller`'s machine. */
+  async modelsForRemote(caller: NodeCaller | undefined, agent: AgentKind): Promise<HelperModels> {
+    callerMachine(caller);
+    return this.agentModels(agent);
+  }
+
+  /** What to tell the parent when the agent reports another model or effort than asked; once per change. */
+  #modelNotes(helperId: string): string[] {
+    const asked = this.#choices.get(helperId);
+    if (!asked || !this.#d.sessions.has(helperId)) return [];
+    const s = this.#d.sessions.get(helperId).session;
+    const wrong: string[] = [];
+    if (asked.model && s.model && !runsModel(asked.model, asked.row, s.model)) wrong.push(`model ${s.model}, not ${asked.model}`);
+    if (asked.effort && s.effort && s.effort !== asked.effort) wrong.push(`effort ${s.effort}, not ${asked.effort}`);
+    const now = wrong.join(' and ');
+    if (now === (asked.told ?? '')) return [];
+    asked.told = now;
+    return now ? [`the helper runs ${now} as asked for`] : [];
   }
 
   /** `UserPrefs.askCrossMachine`: on unless the user switched it off. */
@@ -1134,7 +1244,8 @@ export class Orchestrator {
     const effort = (same ? (parent.hive?.helperEffort ?? settings.hiveHelperEffort) : undefined) || profile?.effort;
     const out = { ...req };
     if (!out.model && model) out.model = model;
-    if (!out.effort && effort) out.effort = effort;
+    // "gemini-4-carbon-high" already names the effort.
+    if (!out.effort && effort && !NAMES_EFFORT.test(req.model ?? '')) out.effort = effort;
     return out;
   }
 
@@ -1359,6 +1470,8 @@ export class Orchestrator {
       }
     }
     out.changedFiles = [...files].map(([path, change]) => ({ path, change, diffRef: path }));
+    if (info.model) out.model = info.model;
+    if (info.effort) out.effort = info.effort;
     if (pending.approvals.length || pending.questions.length || pending.budget) {
       const items = parentId ? this.pendingFor(parentId, helperId) : undefined;
       out.waitingOn = {
@@ -1540,6 +1653,8 @@ export class Orchestrator {
 
   /** Attach pending items and remember them as reported to the parent. */
   #withPending(r: WaitResult, items: PendingItem[] | undefined): WaitResult {
+    const notes = this.#modelNotes(r.sessionId);
+    if (notes.length) r = { ...r, notes };
     if (!items?.length) return r;
     let seen = this.#reported.get(r.sessionId);
     if (!seen) this.#reported.set(r.sessionId, (seen = new Set()));

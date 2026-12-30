@@ -851,6 +851,15 @@
         "$ref": "#/$defs/result:helper.workspace"
       }
     },
+    "helper.models": {
+      "description": "Node-to-node, through the hub: the models and effort levels an agent takes here (the `agent_models` tool).",
+      "params": {
+        "$ref": "#/$defs/params:helper.models"
+      },
+      "result": {
+        "$ref": "#/$defs/result:helper.models"
+      }
+    },
     "helper.send": {
       "description": "The other helper tools for a cross-machine helper; only its parent (`parentId` on `caller`) may use them.",
       "params": {
@@ -3120,6 +3129,40 @@
         "diffRef"
       ]
     },
+    "HelperModels": {
+      "description": "What `session_start` takes as `model` and `effort` for an agent on one machine (the `agent_models` tool).",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentKind"
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelOption"
+          }
+        },
+        "efforts": {
+          "description": "Effort levels of models that don't list their own; null when the agent has none.",
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "agent",
+        "models",
+        "efforts"
+      ]
+    },
     "HelperParent": {
       "description": "What the target machine needs to know about a parent on another machine (`helper.start`).",
       "type": "object",
@@ -3223,6 +3266,13 @@
         },
         "state": {
           "$ref": "#/$defs/SessionStatus"
+        },
+        "model": {
+          "description": "The model and effort it runs, as the agent reports them.",
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
         },
         "cursor": {
           "description": "Pass as `since` next time to read only what's new.",
@@ -3457,6 +3507,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/HelperPendingItem"
+          }
+        },
+        "notes": {
+          "description": "Something the parent should know, e.g. the agent reports another model than asked for.",
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         }
       },
@@ -4861,6 +4918,7 @@
         "session.forkTo",
         "helper.start",
         "helper.workspace",
+        "helper.models",
         "helper.send",
         "helper.interrupt",
         "helper.stop",
@@ -7425,6 +7483,25 @@
             },
             "params": {
               "$ref": "#/$defs/params:helper.workspace"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "method": {
+              "const": "helper.models"
+            },
+            "params": {
+              "$ref": "#/$defs/params:helper.models"
             }
           }
         },
@@ -11181,6 +11258,27 @@
         }
       ]
     },
+    "params:helper.models": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/MachineTarget"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "caller": {
+              "$ref": "#/$defs/NodeCaller"
+            },
+            "agent": {
+              "$ref": "#/$defs/AgentKind"
+            }
+          },
+          "required": [
+            "agent"
+          ]
+        }
+      ]
+    },
     "params:helper.read": {
       "allOf": [
         {
@@ -13414,6 +13512,9 @@
     },
     "result:helper.interrupt": {
       "$ref": "#/$defs/Empty"
+    },
+    "result:helper.models": {
+      "$ref": "#/$defs/HelperModels"
     },
     "result:helper.read": {
       "$ref": "#/$defs/HelperReadResult"

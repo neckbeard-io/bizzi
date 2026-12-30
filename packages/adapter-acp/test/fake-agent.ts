@@ -33,19 +33,22 @@ function configOptions(s: { mode: string; model: string; effort: string }): acp.
       options: [
         { value: 'fast-1', name: 'Fast One' },
         { value: 'smart-2', name: 'Smart Two' },
+        { value: 'plain-3', name: 'Plain Three' },
       ],
     },
-    {
+    // Like agy: the levels are the current model's, and a model without any has no such option.
+    ...(s.model === 'plain-3' ? [] : [{
       id: 'thought_level',
       name: 'Thinking Level',
       category: 'thought_level',
-      type: 'select',
+      type: 'select' as const,
       currentValue: s.effort,
       options: [
         { value: 'low', name: 'Low' },
         { value: 'high', name: 'High' },
+        ...(s.model === 'smart-2' ? [{ value: 'xhigh', name: 'XHigh' }] : []),
       ],
-    },
+    }]),
     {
       id: 'mode',
       name: 'Mode',

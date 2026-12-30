@@ -287,6 +287,7 @@ const MACHINE_TARGET_METHODS: ReadonlySet<string> = new Set([
   'helper.wait',
   'helper.read',
   'helper.workspace',
+  'helper.models',
   'fork.prepare',
   'fork.receive',
 ] satisfies DispatchMethod[]);
@@ -1071,6 +1072,7 @@ class Node implements BizziNode {
         return this.orchestration.remoteRead(p.caller as NodeCaller, reqString(p, 'parentId'), reqString(p, 'sessionId'), opts);
       },
       'helper.workspace': (p) => this.orchestration.addWorkspaceForRemote(p.caller as NodeCaller, p.parent as HelperParent, p.request as HelperWorkspaceRequest),
+      'helper.models': (p) => this.orchestration.modelsForRemote(p.caller as NodeCaller, reqString(p, 'agent') as AgentKind),
       'fork.prepare': (p) => this.forks.prepare(p.caller as NodeCaller, p as unknown as MethodParams<'fork.prepare'>),
       'fork.receive': (p) => this.forks.receive(p.caller as NodeCaller, p as unknown as MethodParams<'fork.receive'>),
 

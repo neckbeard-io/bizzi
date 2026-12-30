@@ -17,6 +17,7 @@ import type {
   ForkSource,
   ForkTarget,
   ForkTransfer,
+  HelperModels,
   HelperParent,
   HelperReadResult,
   HelperStartRequest,
@@ -625,6 +626,11 @@ export interface Methods {
   'helper.workspace': {
     params: MachineTarget & { caller?: NodeCaller; parent: HelperParent; request: HelperWorkspaceRequest };
     result: HelperWorkspaceResult;
+  };
+  /** Node-to-node, through the hub: the models and effort levels an agent takes here (the `agent_models` tool). */
+  'helper.models': {
+    params: MachineTarget & { caller?: NodeCaller; agent: AgentKind };
+    result: HelperModels;
   };
   /** The other helper tools for a cross-machine helper; only its parent (`parentId` on `caller`) may use them. */
   'helper.send': {

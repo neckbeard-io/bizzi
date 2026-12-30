@@ -8,6 +8,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 
 ### Added
 - **/effort completes its levels**: type **/effort** in a message box and pick from the levels the session's model really has, with the current one marked. Enter or a click switches at once. It works with every agent that has effort levels, and models without any (Haiku 4.5) no longer offer them.
+- Agents can look up which models and effort levels each agent offers, here or on another machine, before they start a helper (`agent_models`).
 - **Links tab beside the conversation**: every pull request, issue, web page and HTML file the agent linked to in a session, newest first, so you don't have to scroll up to find one. Click to open it, or use the button next to it to jump to where it was mentioned. It's the first tab of the panel on the right, and a tab above the conversation on narrow windows and phones.
 - **Knowledge has a Changes tab**: what agents saved, edited or forgot because you asked. Click a change to read it in full, see what an edit changed word by word, open the session it came from, edit it or undo it. **Mark all as seen** clears the count, and seen changes can still be undone for 30 days.
 - **bizzi asks you before an agent starts a session on another of your machines**, whatever the agent's permission mode. The card shows the machine, the agent and its prompt: allow it once, allow that session to start more on that machine, or decline. It's on by default; switch it off under **Settings → Agents**. Machines need this version to ask, and an updated machine refuses sessions that agents on an older one try to start.
@@ -64,6 +65,8 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - The hub's log now records who asked for each pairing code (device, kind and name, never the code) and, for every newly paired device or machine, whose code it used and where it connected from. So you can trace any machine on your hub back to the device that let it in.
 
 ### Fixed
+- An agent that starts a helper with a model or effort level the helper's agent doesn't have is told so, with the valid names, instead of the helper quietly running its default model. agy's own names with the effort at the end (`gemini-4-carbon-high`) work too, and if a helper still ends up on another model than asked, the agent that started it is told.
+- The effort levels offered for an agy model are the ones that model really has: no `xhigh` on Gemini Carbon, for example.
 - Dismissing knowledge changes no longer makes every one of them look saved a moment ago; the ones it already happened to show their real dates again.
 - Question cards no longer show only the tail of a question, such as "Yes?" or "Want me to go ahead?": the title says what is being asked, with the text around it underneath, and the sidebar, the Now page and notifications name it too.
 - The model shown is the one that runs. A new Claude Code session says its exact model before the first message, following your Claude settings, and "Opus" always comes with its version.

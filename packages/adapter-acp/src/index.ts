@@ -5,7 +5,7 @@ export {
   approvalOptions,
   formContent,
   formQuestions,
-  modelsFromConfig,
+  mergeModels, modelsFromConfig,
   optionFor,
   toAcpMcpServers,
   toContentBlocks,

@@ -81,7 +81,7 @@ export interface FleetHandler {
   isPublisher(device: DeviceRow): boolean;
 }
 /** Hub-side forwarding timeouts for node-to-node work that can take a while. */
-const RELAY_TIMEOUT_MS: Record<string, number> = { 'helper.start': 120_000, 'fork.prepare': 60_000, 'fork.receive': 300_000 };
+const RELAY_TIMEOUT_MS: Record<string, number> = { 'helper.start': 120_000, 'helper.models': 45_000, 'fork.prepare': 60_000, 'fork.receive': 300_000 };
 /** Device requests that take a while: a macOS prompt is answered by a person at the machine (spec §8.2), a long recording is transcribed. */
 const DEVICE_RELAY_TIMEOUT_MS: Record<string, number> = { 'machine.permission.request': 200_000, 'voice.transcribe': 120_000 };
 /** helper.wait: the wait itself plus this margin. */

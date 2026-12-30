@@ -319,19 +319,36 @@ export function currentValue(options: readonly acp.SessionConfigOption[] | null 
   return o ? String(o.currentValue) : undefined;
 }
 
-/** The model picker list from a session's config options; efforts from its thinking-level option. */
+/**
+ * The model picker list from a session's config options. The thinking levels an agent reports are those of
+ * the session's current model (agy's Carbon has no "xhigh", its orchestrators no levels at all), so only
+ * that row gets `efforts`.
+ */
 export function modelsFromConfig(options: readonly acp.SessionConfigOption[] | null | undefined): ModelOption[] {
   const model = configOption(options, 'model');
   if (!model) return [];
   const effort = configOption(options, 'thought_level');
-  const efforts = effort ? selectValues(effort).map((v) => String(v.value)) : undefined;
   return selectValues(model).map((v) => {
     const m: ModelOption = { id: String(v.value) };
     if (v.name && v.name !== m.id) m.label = v.name;
     if (v.description) m.description = v.description;
-    if (String(model.currentValue) === m.id) m.isDefault = true;
-    if (efforts?.length) m.efforts = efforts;
+    if (String(model.currentValue) === m.id) {
+      m.isDefault = true;
+      if (effort) m.efforts = selectValues(effort).map((x) => String(x.value));
+    }
     return m;
+  });
+}
+
+/**
+ * The full list with what a live session reports: its models, and its current model's levels. Which model is
+ * the default stays as listed, since a session may run another one.
+ */
+export function mergeModels(listed: readonly ModelOption[], reported: readonly ModelOption[]): ModelOption[] {
+  return reported.map(({ isDefault: _current, ...m }) => {
+    const was = listed.find((x) => x.id === m.id);
+    const efforts = m.efforts ?? was?.efforts;
+    return { ...m, ...(efforts ? { efforts } : {}), ...(was?.isDefault ? { isDefault: true } : {}) };
   });
 }
 
