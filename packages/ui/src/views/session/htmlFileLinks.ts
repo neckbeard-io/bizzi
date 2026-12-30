@@ -93,6 +93,36 @@ async function openPlanned(client: BizziClient, p: Planned): Promise<void> {
 
 const fail = (e: unknown): void => showToast(e instanceof Error ? e.message : String(e), 'err');
 
+/** Opens the HTML file at `path` (as the agent wrote it), or says why it can't be. */
+export function openHtmlFile(store: BizziStore, client: BizziClient, sessionId: string, path: string): void {
+  void planFor(store, sessionId, path)
+    .then((p) => p && openPlanned(client, p))
+    .catch(fail);
+}
+
+/** The menu of an HTML file; `extra` goes at its end. */
+export function openHtmlFileMenu(store: BizziStore, client: BizziClient, sessionId: string, path: string, at: { x: number; y: number }, extra: MenuItem[] = []): void {
+  void planFor(store, sessionId, path)
+    .then((p) => {
+      if (!p) return;
+      const { plan } = p;
+      const items: MenuItem[] = [];
+      if (plan.kind !== 'copy') items.push({ label: plan.kind === 'local' ? 'Open' : 'Open a copy', icon: 'file', onSelect: () => openPlanned(client, p) });
+      items.push({ label: 'Copy path', icon: 'copy', onSelect: () => copyText(plan.path, 'path') });
+      if (plan.kind === 'local')
+        items.push({
+          label: revealLabel(window.bizzi?.platform),
+          icon: 'folder',
+          onSelect: async () => {
+            const r = await window.bizzi?.htmlFiles?.reveal({ machineId: p.machineId, path: plan.path });
+            if (r) report(plan.path, r);
+          },
+        });
+      openMenu({ ...at, title: fileName(plan.path), items: [...items, ...extra] });
+    })
+    .catch(fail);
+}
+
 /** Handlers for the element around a rendered reply. */
 export function useHtmlFileLinks(sessionId: string): {
   onClick: (e: MouseEvent) => void;
@@ -103,47 +133,23 @@ export function useHtmlFileLinks(sessionId: string): {
   return useMemo(() => {
     const pathAt = (e: { target: EventTarget }): string | null =>
       e.target instanceof Element ? (e.target.closest(`[${HTML_FILE_ATTR}]`)?.getAttribute(HTML_FILE_ATTR) ?? null) : null;
-    const open = (path: string): void =>
-      void planFor(store, sessionId, path)
-        .then((p) => p && openPlanned(client, p))
-        .catch(fail);
-    const menu = (path: string, x: number, y: number): void =>
-      void planFor(store, sessionId, path)
-        .then((p) => {
-          if (!p) return;
-          const { plan } = p;
-          const items: MenuItem[] = [];
-          if (plan.kind !== 'copy') items.push({ label: plan.kind === 'local' ? 'Open' : 'Open a copy', icon: 'file', onSelect: () => openPlanned(client, p) });
-          items.push({ label: 'Copy path', icon: 'copy', onSelect: () => copyText(plan.path, 'path') });
-          if (plan.kind === 'local')
-            items.push({
-              label: revealLabel(window.bizzi?.platform),
-              icon: 'folder',
-              onSelect: async () => {
-                const r = await window.bizzi?.htmlFiles?.reveal({ machineId: p.machineId, path: plan.path });
-                if (r) report(plan.path, r);
-              },
-            });
-          openMenu({ x, y, title: fileName(plan.path), items });
-        })
-        .catch(fail);
     return {
       onClick: (e) => {
         const path = pathAt(e);
         // Dragging over a link to select its text isn't a click on it.
-        if (path && (window.getSelection()?.isCollapsed ?? true)) open(path);
+        if (path && (window.getSelection()?.isCollapsed ?? true)) openHtmlFile(store, client, sessionId, path);
       },
       onKeyDown: (e) => {
         const path = e.key === 'Enter' ? pathAt(e) : null;
         if (!path) return;
         e.preventDefault();
-        open(path);
+        openHtmlFile(store, client, sessionId, path);
       },
       onContextMenu: (e) => {
         const path = pathAt(e);
         if (!path) return;
         e.preventDefault();
-        menu(path, e.clientX, e.clientY);
+        openHtmlFileMenu(store, client, sessionId, path, { x: e.clientX, y: e.clientY });
       },
     };
   }, [store, client, sessionId]);

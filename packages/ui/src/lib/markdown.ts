@@ -2,6 +2,7 @@
 import { Marked } from 'marked';
 import type { Token, Tokens } from 'marked';
 import { HTML_FILE_ATTR, htmlPathInCode, htmlPathInHref, splitHtmlPaths } from './htmlFiles.ts';
+import type { TextPiece } from './htmlFiles.ts';
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
@@ -52,20 +53,29 @@ function noteLinked(tokens: readonly Token[]): void {
   }
 }
 
+/** Notes on a token's children, taken before they're looked at. */
+function noteChildren(token: Token): void {
+  if (token.type === 'link') noteLinked((token as Tokens.Link).tokens);
+  else if (token.type === 'table') for (const c of [...(token as Tokens.Table).header, ...(token as Tokens.Table).rows.flat()]) noteInline(c.tokens);
+  else if ('tokens' in token && token.tokens) noteInline(token.tokens);
+}
+
+/** The pieces of a text token when it names an HTML file outside a link, else null. */
+function htmlPieces(token: Tokens.Text | Tokens.Escape): TextPiece[] | null {
+  if (token.type !== 'text' || ('tokens' in token && token.tokens) || token.escaped || inLink.has(token)) return null;
+  const pieces = splitHtmlPaths(token.text, glued.get(token));
+  return pieces.some((p) => p.path) ? pieces : null;
+}
+
 const marked = new Marked({
   gfm: true,
   breaks: false,
   async: false,
-  walkTokens(token: Token): void {
-    if (token.type === 'link') noteLinked((token as Tokens.Link).tokens);
-    else if (token.type === 'table') for (const c of [...(token as Tokens.Table).header, ...(token as Tokens.Table).rows.flat()]) noteInline(c.tokens);
-    else if ('tokens' in token && token.tokens) noteInline(token.tokens);
-  },
+  walkTokens: noteChildren,
   renderer: {
     text(token: Tokens.Text | Tokens.Escape): string | false {
-      if (token.type !== 'text' || ('tokens' in token && token.tokens) || token.escaped || inLink.has(token)) return false;
-      const pieces = splitHtmlPaths(token.text, glued.get(token));
-      if (!pieces.some((p) => p.path)) return false;
+      const pieces = htmlPieces(token);
+      if (!pieces) return false;
       return pieces.map((p) => (p.path ? htmlFileLink(p.path, escapeText(p.text)) : escapeText(p.text))).join('');
     },
     codespan(token: Tokens.Codespan): string | false {
@@ -101,4 +111,42 @@ const marked = new Marked({
 
 export function renderMarkdown(text: string): string {
   return marked.parse(text, { async: false }) as string;
+}
+
+/** Something a reply links to: a web address, or the path of an HTML file as the agent wrote it. */
+export interface MarkdownRef {
+  kind: 'url' | 'file';
+  target: string;
+  /** The link's own text; for a bare address or path, the same as `target`. */
+  text: string;
+}
+
+function plainText(tokens: readonly Token[]): string {
+  return tokens.map((t) => ('tokens' in t && t.tokens ? plainText(t.tokens) : 'text' in t && typeof t.text === 'string' ? t.text : '')).join('');
+}
+
+/**
+ * What `text` links to, in order: the links `renderMarkdown` makes, plus web addresses in inline code, which
+ * it leaves as code. Code blocks don't count.
+ */
+export function markdownRefs(text: string): MarkdownRef[] {
+  const out: MarkdownRef[] = [];
+  marked.walkTokens(marked.lexer(text), (token) => {
+    noteChildren(token);
+    if (token.type === 'link' || token.type === 'image') {
+      const link = token as Tokens.Link | Tokens.Image;
+      const file = link.type === 'link' ? htmlPathInHref(link.href) : null;
+      const label = link.type === 'link' ? plainText(link.tokens) : link.text;
+      if (file) out.push({ kind: 'file', target: file, text: label });
+      else if (/^https?:\/\//i.test(link.href)) out.push({ kind: 'url', target: link.href, text: label });
+    } else if (token.type === 'codespan' && !inLink.has(token)) {
+      const code = (token as Tokens.Codespan).text.trim();
+      const file = htmlPathInCode(code);
+      if (file) out.push({ kind: 'file', target: file, text: code });
+      else if (/^https?:\/\/[^\s<>{}$*`\u2026]+$/i.test(code) && !code.includes('...')) out.push({ kind: 'url', target: code, text: code });
+    } else if (token.type === 'text') {
+      for (const p of htmlPieces(token as Tokens.Text) ?? []) if (p.path) out.push({ kind: 'file', target: p.path, text: p.text });
+    }
+  });
+  return out;
 }
