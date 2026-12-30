@@ -51,7 +51,7 @@ import type { AdapterRegistry } from './agents.ts';
 import { parseBudget, type Spent } from './budget.ts';
 import type { EventBus } from './bus.ts';
 import { normalizeRemoteUrl, originUrl } from './git.ts';
-import { HiveWaker } from './hive.ts';
+import { HelperWaker, isWoken } from './wake.ts';
 import type { HubPort } from './hub-port.ts';
 import { listedModel, resolveModelChoice, runsModel, type ModelChoice } from './model-choice.ts';
 import { HelperOutbox } from './outbox.ts';
@@ -473,8 +473,8 @@ export interface OrchestratorDeps {
   hub?: HubPort;
   /** The user's prefs (agent profiles), for a hive's helper defaults (spec §12.6). */
   prefs?: () => UserPrefs;
-  /** HiveWaker batch window and wakes in a row (tests shorten them). */
-  hiveWake?: { batchMs?: number; maxWakes?: number };
+  /** HelperWaker batch window and wakes in a row (tests shorten them). */
+  helperWake?: { batchMs?: number; maxWakes?: number };
 }
 
 /**
@@ -495,8 +495,8 @@ export class Orchestrator {
   readonly #remote = new Map<string, RemoteHelper>();
   readonly #asked = new Set<AskedStart>();
   readonly #choices = new Map<string, Asked>();
-  /** Wakes a hive when its helpers finish (spec §12.6). */
-  readonly hive: HiveWaker;
+  /** Tells parents when their helpers finish, fail or need the user (spec §12.5). */
+  readonly waker: HelperWaker;
   /** Messages waiting for a helper's turn to end. */
   readonly #outbox: HelperOutbox;
 
@@ -504,7 +504,7 @@ export class Orchestrator {
     this.#d = deps;
     this.settings = deps.settings;
     this.#log = deps.logger.child({ component: 'orchestration' });
-    this.hive = new HiveWaker({ sessions: deps.sessions, bus: deps.bus, logger: deps.logger, ...deps.hiveWake });
+    this.waker = new HelperWaker({ sessions: deps.sessions, bus: deps.bus, logger: deps.logger, ...(deps.store ? { store: deps.store } : {}), held: (id) => this.#outbox.has(id), ...deps.helperWake });
     this.#outbox = new HelperOutbox({ sessions: deps.sessions, bus: deps.bus, logger: this.#log, ...(deps.store ? { store: deps.store } : {}) });
     this.#loadRemote();
     this.#off = deps.bus.on(GLOBAL_CHANNEL, (ev) => {
@@ -526,7 +526,7 @@ export class Orchestrator {
   close(): void {
     this.#off();
     this.#offHub();
-    this.hive.close();
+    this.waker.close();
     this.#outbox.close();
     this.#queue.length = 0;
     this.#reported.clear();
@@ -691,7 +691,7 @@ export class Orchestrator {
       return;
     }
     this.assertHelper(parentId, helperId);
-    await this.#d.sessions.interrupt(helperId);
+    await this.waker.interrupting(helperId, () => this.#d.sessions.interrupt(helperId));
   }
 
   async stop(parentId: string, helperId: string): Promise<void> {
@@ -707,6 +707,7 @@ export class Orchestrator {
     this.#dequeue(helperId);
     this.#outbox.drop(helperId);
     await this.#d.sessions.stop(helperId);
+    this.waker.seen(helperId);
   }
 
   /** Wait until the helper reaches `until` or `timeoutMs` passes. Returns the state and a one-line reason. */
@@ -717,7 +718,7 @@ export class Orchestrator {
     if (remote) return this.#remoteWait(remote, until, ms, signal);
     this.assertHelper(parentId, helperId);
     const r = await this.#waitFor(helperId, until, ms, signal, parentId);
-    this.hive.seen(helperId);
+    this.waker.seen(helperId);
     return r;
   }
 
@@ -731,7 +732,7 @@ export class Orchestrator {
     }
     const info = this.assertHelper(parentId, helperId);
     const r = await this.#readFor(info, opts, parentId);
-    this.hive.seen(helperId);
+    this.waker.seen(helperId);
     return r;
   }
 
@@ -932,7 +933,9 @@ export class Orchestrator {
       queued,
       ...(parent.remote ? { parentMachineId: parent.remote.machineId } : {}),
     });
-    return { session: sessions.get(session.id).session, workspace, queued, notes };
+    const started = sessions.get(session.id).session;
+    const notify = !parent.remote && sessions.has(parent.id) && isWoken(sessions.get(parent.id).session, started);
+    return { session: started, workspace, queued, notes, notify };
   }
 
   /** The model and effort to start a helper with, checked against what the agent offers (model-choice.ts). */

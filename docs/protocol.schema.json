@@ -3492,6 +3492,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "notify": {
+          "description": "bizzi messages the parent when the helper finishes, fails or needs the user; else it has to session_wait.",
+          "type": "boolean"
         }
       },
       "required": [

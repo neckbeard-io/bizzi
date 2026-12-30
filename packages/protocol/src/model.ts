@@ -1431,6 +1431,8 @@ export interface HelperStartResult {
   workspace: WorkspaceInfo;
   queued: boolean;
   notes: string[];
+  /** bizzi messages the parent when the helper finishes, fails or needs the user; else it has to session_wait. */
+  notify?: boolean;
 }
 
 /** What `session_start` takes as `model` and `effort` for an agent on one machine (the `agent_models` tool). */

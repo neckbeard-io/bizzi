@@ -522,3 +522,18 @@ test('session_send says whether a mid-turn message was steered or queued', async
   assert.deepEqual(queued.structuredContent, { delivery: 'queued' });
   assert.match(textOf(queued), /as soon as its turn ends/);
 });
+
+test('session_start says whether bizzi will message the caller or it has to wait', async (t) => {
+  const h = await harness(t);
+  const { client, workspace } = await parentWithClient(t, h);
+  const child = await call(client, 'session_start', { agent: 'claude', prompt: 'hi' });
+  assert.equal(child.structuredContent!.notify, true);
+  assert.match(textOf(child), /bizzi messages you when it finishes, fails or needs the user/);
+  const handed = await call(client, 'session_start', { agent: 'claude', prompt: 'hi', scope: 'detached' });
+  assert.equal(handed.structuredContent!.notify, false);
+  assert.match(textOf(handed), /not told how it ends/);
+  const stage = await parentWithClient(t, h, { group: 'pl_1', workspaceId: workspace.id });
+  const s = await call(stage.client, 'session_start', { agent: 'claude', prompt: 'hi' });
+  assert.equal(s.structuredContent!.notify, false);
+  assert.match(textOf(s), /Next: session_wait/);
+});

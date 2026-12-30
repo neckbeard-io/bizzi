@@ -8,7 +8,7 @@ import { z } from 'zod';
 import type { BizziNode } from '@bizzi/core';
 import { DEFAULT_READ_TOKENS, DEFAULT_WAIT_MS, MAX_READ_TOKENS, MAX_WAIT_MS, WAIT_UNTIL, type WaitUntil } from '@bizzi/core';
 import { OVERVIEW_DEFAULT_LIMIT, OVERVIEW_MAX_LIMIT, type OverviewResult } from '@bizzi/core';
-import { AGENT_KINDS, BizziError, type AgentKind, type HelperModels, type SessionInfo, type SessionStatus } from '@bizzi/protocol';
+import { AGENT_KINDS, BizziError, type AgentKind, type HelperModels, type HelperStartResult, type SessionInfo, type SessionStatus } from '@bizzi/protocol';
 
 /** machines_list: how bizzi runs on each machine (MachineInfo.install). */
 const INSTALL_LABEL = { desktop: 'desktop app', host: 'host install', container: 'container' } as const;
@@ -28,9 +28,12 @@ export const SERVER_INSTRUCTIONS = [
     'machine, or on another of the user\'s machines, that the user can watch, steer and stop. Use one to get a second ' +
     'opinion (e.g. ask Codex to review your change), to run independent work in parallel, ideally in its own worktree, ' +
     'or to use another machine (machines_list shows them: a Mac for Xcode builds and screenshots, a server for long runs).',
-  'Typical flow: session_start with a self-contained prompt (the helper does not see your conversation) → ' +
-    'session_wait until "done" → session_read for a structured summary (final message, changed files, tool counts, ' +
+  'Typical flow: session_start with a self-contained prompt (the helper does not see your conversation), carry on or end ' +
+    'your turn, and bizzi messages you when the helper finishes, fails or needs the user → session_read for a structured summary (final message, changed files, tool counts, ' +
     'stop reason). Ask session_read for detail "diff" (one file) or "full" only when the summary is not enough.',
+  'bizzi cannot message you about a helper on another machine, or when you are a pipeline stage: use session_wait for ' +
+    'those (session_start says which it is). If you are a helper yourself, session_wait too: ending your turn tells ' +
+    'whoever started you that you are done. You are not messaged about a helper you already waited on, read or stopped.',
   'To pick a model or effort for a helper, take the names from agent_models; leave them out for the agent\'s default.',
   'Helpers count against limits (depth, concurrency, budget). Stop helpers you no longer need with session_stop. ' +
     "A helper's approvals and questions go to the user; session_wait tells you when it is waiting on them. If the user " +
@@ -55,7 +58,8 @@ export const TOOLS_NOTE =
   'session_send, session_answer, session_stop, sessions_list, agent_models, machines_list, workspace_add): any installed agent on this ' +
   'machine, optionally in a git worktree (`worktree: "<branch>"`), in another folder you register with workspace_add, or ' +
   'on another online machine (`machine: "<name>"`). Give helpers ' +
-  'self-contained prompts, read their structured results instead of asking for transcripts, and stop them when done. ' +
+  'self-contained prompts, read their structured results instead of asking for transcripts, and stop them when done. bizzi messages you when one ' +
+  'finishes, fails or needs the user, so end your turn instead of waiting, unless session_start says otherwise. ' +
   'sessions_overview and session_peek show every other session on this machine (read-only), e.g. to check that nothing ' +
   'is left uncommitted or waiting on the user. native_sessions_list plus session_start `resume` pick up an earlier ' +
   'conversation of an agent, including one started outside bizzi.';
@@ -152,7 +156,8 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
       title: 'Start a helper session',
       description:
         'Start a helper session with any agent installed on this machine (or on `machine`) and send it `prompt`. Returns ' +
-        'its sessionId right away; use session_wait / session_read for the result. The helper starts fresh: put ' +
+        'its sessionId right away. bizzi messages you when it finishes, fails or needs the user, so you can end your turn ' +
+        'meanwhile (`notify` in the result; when false, use session_wait); session_read gives the result. The helper starts fresh: put ' +
         'everything it needs in the prompt. `worktree: "<branch>"` runs it in a git worktree of the workspace (created ' +
         'if needed) so its edits stay separate. `scope: "child"` (default) is a helper of yours: listed under you, and ' +
         'it stops when you stop. "detached" hands the work off: it outlives you and the user finds it as a session of ' +
@@ -213,12 +218,13 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
         const runs = [s.agent, ...(s.model ? [s.effort ? `${s.model} at ${s.effort} effort` : s.model] : []), s.scope].join(', ');
         const lines = [`Started helper ${s.id} (${runs}) in ${where}${r.queued ? ' — queued until a helper slot frees up' : ''}.`];
         for (const n of r.notes) lines.push(`Note: ${n}`);
-        lines.push('Next: session_wait { sessionId, until: "done" }, then session_read.');
+        lines.push(nextStep(r, node.machine.id));
         return text(lines.join('\n'), {
           ...helperSummary(s),
           workspacePath: r.workspace.path,
           ...(r.workspace.branch ? { branch: r.workspace.branch } : {}),
           queued: r.queued,
+          notify: r.notify === true,
           notes: r.notes,
         });
       } catch (err) {
@@ -275,7 +281,9 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
     {
       title: 'Wait for a helper',
       description:
-        'Block until a helper reaches a state, then return only the state and a one-line reason. until: "done" = its ' +
+        'You rarely need this: bizzi messages you when a helper finishes, fails or needs the user (unless session_start ' +
+        'said `notify: false`, as for one on another machine). Use it when you cannot go on without the result, or are a ' +
+        'helper yourself. Block until a helper reaches a state, then return only the state and a one-line reason. until: "done" = its ' +
         'turn finished or it ended (keeps waiting while the user answers its approvals); "idle" = it stopped working ' +
         '(finished, or waiting on the user); "waiting" = it needs the user (approval, question, budget); "ended". ' +
         'When you may answer its approvals (parentAnswersApprovals), "done" also returns for a new one you may answer, ' +
@@ -601,6 +609,16 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
   );
 
   return server;
+}
+
+/** What the caller does after session_start: carry on and be told, or wait. */
+function nextStep(r: HelperStartResult, self: string): string {
+  const s = r.session;
+  const wait = 'session_wait { sessionId, until: "done" }, then session_read.';
+  if (s.scope === 'detached' && !r.notify) return 'It carries on without you, and you are not told how it ends.';
+  if (!r.notify) return `Next: ${wait} bizzi can't message you about it${s.machineId !== self ? ' (it runs on another machine)' : ''}.`;
+  if ((s.depth ?? 1) > 1) return `Next: ${wait} You are a helper yourself, so don't end your turn before you have its result.`;
+  return 'bizzi messages you when it finishes, fails or needs the user: carry on, or end your turn. session_wait only if you need the result before you can go on.';
 }
 
 /** One line per model: its id, what an alias stands for, its name and its effort levels. */

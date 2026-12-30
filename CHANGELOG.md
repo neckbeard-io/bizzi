@@ -8,6 +8,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 
 ### Added
 - **/effort completes its levels**: type **/effort** in a message box and pick from the levels the session's model really has, with the current one marked. Enter or a click switches at once. It works with every agent that has effort levels, and models without any (Haiku 4.5) no longer offer them.
+- An agent is told when a helper it started finishes, fails or needs you: bizzi sends it a short message once its own turn is over, so it can end its turn instead of sitting in a wait. It isn't told about helpers it already checked on or stopped, or about sessions it handed off. Helpers on another machine still have to be waited for.
 - Agents can look up which models and effort levels each agent offers, here or on another machine, before they start a helper (`agent_models`).
 - **Links tab beside the conversation**: every pull request, issue, web page and HTML file the agent linked to in a session, newest first, so you don't have to scroll up to find one. Click to open it, or use the button next to it to jump to where it was mentioned. It's the first tab of the panel on the right, and a tab above the conversation on narrow windows and phones.
 - **Knowledge has a Changes tab**: what agents saved, edited or forgot because you asked. Click a change to read it in full, see what an edit changed word by word, open the session it came from, edit it or undo it. **Mark all as seen** clears the count, and seen changes can still be undone for 30 days.

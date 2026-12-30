@@ -86,7 +86,7 @@ export {
   type WaitResult,
   type WaitUntil,
 } from './orchestration.ts';
-export { HIVE_BATCH_MS, HIVE_MAX_WAKES, HiveWaker, hiveChange, type HiveChange } from './hive.ts';
+export { WAKE_BATCH_MS, MAX_WAKES, HelperWaker, helperChange, type HelperChange } from './wake.ts';
 export { addTurn, budgetReached, parseBudget, type Spent } from './budget.ts';
 export { buildMachineInfo, detectContainer, detectHeadful, detectInstall } from './machine.ts';
 export { BUILD_STAMP_FILE, CORE_ID_FILE, DESKTOP_BUILD_FILE, hashTree, machineBuild, readBuildStamp, readCoreId, readDesktopBuild } from './build.ts';

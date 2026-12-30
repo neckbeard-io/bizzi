@@ -112,7 +112,7 @@ export interface NodeOptions {
   /** Grace period for adapters to confirm an interrupt (default 15 s). */
   interruptGraceMs?: number;
   /** Waking a hive (spec §12.6): batch window and wakes in a row (tests shorten them). */
-  hiveWake?: { batchMs?: number; maxWakes?: number };
+  helperWake?: { batchMs?: number; maxWakes?: number };
   /** Service extensions (provisioning, knowledge, secrets…); started in order, stopped in reverse. */
   extensions?: NodeExtension[];
   /** Workspace picker (fs.browse / fs.complete / fs.suggest) overrides; tests set `home` and `caseInsensitive`. */
@@ -463,7 +463,7 @@ export async function createNode(opts: NodeOptions): Promise<BizziNode> {
       machine,
       hub,
       prefs: () => readPrefs(),
-      ...(opts.hiveWake ? { hiveWake: opts.hiveWake } : {}),
+      ...(opts.helperWake ? { helperWake: opts.helperWake } : {}),
     });
     const restarts = new Restarts({ sessions, registry, bus, logger });
     for (const ext of opts.extensions ?? []) if (ext.prepareStart) startHooks.push(ext.prepareStart);
