@@ -509,3 +509,16 @@ test('session_start checks model and effort, and agent_models lists what it take
   const start = (await client.listTools()).tools.find((x) => x.name === 'session_start')!;
   assert.match(start.description!, /agent_models/);
 });
+
+test('session_send says whether a mid-turn message was steered or queued', async (t) => {
+  const h = await harness(t);
+  const { client } = await parentWithClient(t, h);
+  const start = async () => (await call(client, 'session_start', { agent: 'codex', prompt: '/slow 250' })).structuredContent!.sessionId as string;
+  const steered = await call(client, 'session_send', { sessionId: await start(), text: 'wider' });
+  assert.equal(steered.structuredContent!.delivery, 'steered', textOf(steered));
+  assert.match(textOf(steered), /into the running turn/);
+  h.codex.options.capabilities = { ...h.codex.options.capabilities, steer: false };
+  const queued = await call(client, 'session_send', { sessionId: await start(), text: 'wider' });
+  assert.deepEqual(queued.structuredContent, { delivery: 'queued' });
+  assert.match(textOf(queued), /as soon as its turn ends/);
+});

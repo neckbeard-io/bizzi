@@ -20,6 +20,7 @@ import type {
   HelperModels,
   HelperParent,
   HelperReadResult,
+  HelperSendResult,
   HelperStartRequest,
   HelperStartResult,
   HelperWaitResult,
@@ -635,7 +636,7 @@ export interface Methods {
   /** The other helper tools for a cross-machine helper; only its parent (`parentId` on `caller`) may use them. */
   'helper.send': {
     params: MachineTarget & { caller?: NodeCaller; sessionId: string; parentId: string; input: InputBlock[] };
-    result: { turnId: string };
+    result: HelperSendResult;
   };
   'helper.interrupt': { params: MachineTarget & { caller?: NodeCaller; sessionId: string; parentId: string }; result: Empty };
   'helper.stop': { params: MachineTarget & { caller?: NodeCaller; sessionId: string; parentId: string }; result: Empty };

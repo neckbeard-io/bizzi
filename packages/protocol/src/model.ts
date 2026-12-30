@@ -1441,6 +1441,14 @@ export interface HelperModels {
   efforts: string[] | null;
 }
 
+/** What became of a `session_send` message. */
+export interface HelperSendResult {
+  /** The turn it is in; absent while it is queued. */
+  turnId?: string;
+  /** started: a new turn · steered: added to the running turn · queued: sent when that turn ends. Absent from older machines (started). */
+  delivery?: 'started' | 'steered' | 'queued';
+}
+
 export type HelperWaitUntil = 'idle' | 'waiting' | 'done' | 'ended';
 
 /** A pending approval or question of a helper, as its parent sees it. */

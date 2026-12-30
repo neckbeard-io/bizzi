@@ -231,13 +231,22 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
     'session_send',
     {
       title: 'Send a helper a message',
-      description: 'Start a new turn in one of your helpers (it must not be mid-turn; check with session_wait first).',
+      description:
+        'Send one of your helpers a message, at any time. Between turns it starts a new one. Mid-turn it goes into the ' +
+        "running turn, so the helper takes it into account as it works (Claude, Codex, OpenCode and agy all do); when an " +
+        'agent can\'t take it then, it is queued and sent as soon as the turn ends. `delivery` says which: "started", ' +
+        '"steered" or "queued". To make it drop what it is doing, use session_interrupt first.',
       inputSchema: { sessionId: sessionIdSchema, text: z.string().min(1) },
     },
     async (args) => {
       try {
         const r = await orch.send(callerId, args.sessionId, [{ type: 'text', text: args.text }]);
-        return text(`Sent; turn ${r.turnId} started.`, { turnId: r.turnId });
+        const said = {
+          started: `Sent; turn ${r.turnId} started.`,
+          steered: `Sent into the running turn ${r.turnId}; the helper picks it up as it works.`,
+          queued: "Queued: the helper can't take a message mid-turn, so it gets this one as soon as its turn ends.",
+        }[r.delivery ?? 'started'];
+        return text(said, { ...r });
       } catch (err) {
         return errorResult(err);
       }

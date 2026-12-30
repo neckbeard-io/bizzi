@@ -23,6 +23,7 @@ import {
   type HelperParent,
   type HelperPendingItem,
   type HelperReadResult,
+  type HelperSendResult,
   type HelperStartRequest,
   type HelperStartResult,
   type HelperWaitResult,
@@ -53,6 +54,7 @@ import { normalizeRemoteUrl, originUrl } from './git.ts';
 import { HiveWaker } from './hive.ts';
 import type { HubPort } from './hub-port.ts';
 import { listedModel, resolveModelChoice, runsModel, type ModelChoice } from './model-choice.ts';
+import { HelperOutbox } from './outbox.ts';
 import type { Sessions } from './sessions.ts';
 import type { Store } from './store.ts';
 import { gitDiff } from './tools.ts';
@@ -495,12 +497,15 @@ export class Orchestrator {
   readonly #choices = new Map<string, Asked>();
   /** Wakes a hive when its helpers finish (spec §12.6). */
   readonly hive: HiveWaker;
+  /** Messages waiting for a helper's turn to end. */
+  readonly #outbox: HelperOutbox;
 
   constructor(deps: OrchestratorDeps) {
     this.#d = deps;
     this.settings = deps.settings;
     this.#log = deps.logger.child({ component: 'orchestration' });
     this.hive = new HiveWaker({ sessions: deps.sessions, bus: deps.bus, logger: deps.logger, ...deps.hiveWake });
+    this.#outbox = new HelperOutbox({ sessions: deps.sessions, bus: deps.bus, logger: this.#log, ...(deps.store ? { store: deps.store } : {}) });
     this.#loadRemote();
     this.#off = deps.bus.on(GLOBAL_CHANNEL, (ev) => {
       if (this.#queue.length > 0 && (ev.type === 'session.updated' || ev.type === 'session.removed')) setImmediate(() => this.#pump());
@@ -522,6 +527,7 @@ export class Orchestrator {
     this.#off();
     this.#offHub();
     this.hive.close();
+    this.#outbox.close();
     this.#queue.length = 0;
     this.#reported.clear();
     this.#asked.clear();
@@ -647,11 +653,35 @@ export class Orchestrator {
     return { workspace, sessions: await this.#d.sessions.native(workspace.id, opts.agent, opts.limit) };
   }
 
-  async send(parentId: string, helperId: string, input: InputBlock[]): Promise<{ turnId: string }> {
+  /** `session_send`: into the running turn when the agent takes that, else as the next one. */
+  async send(parentId: string, helperId: string, input: InputBlock[]): Promise<HelperSendResult> {
     const remote = this.#remoteFor(parentId, helperId);
-    if (remote) return this.#hubCall<{ turnId: string }>(remote, 'helper.send', { input });
+    if (remote) return this.#hubCall<HelperSendResult>(remote, 'helper.send', { input });
     this.assertHelper(parentId, helperId);
-    return this.#d.sessions.send(helperId, input);
+    return this.#deliver(helperId, input);
+  }
+
+  /**
+   * The way the app's message box sends: a new turn when the helper is between turns, else steered into the
+   * running one. What the agent won't take mid-turn is held until the turn ends (outbox.ts).
+   */
+  async #deliver(helperId: string, input: InputBlock[]): Promise<HelperSendResult> {
+    const sessions = this.#d.sessions;
+    // Twice: the turn can end, or start, between looking and sending.
+    for (let i = 0; i < 2 && !this.#outbox.has(helperId); i++) {
+      try {
+        if (!sessions.inTurn(helperId)) return { ...(await sessions.send(helperId, input)), delivery: 'started' };
+        return { turnId: await sessions.steer(helperId, input), delivery: 'steered' };
+      } catch (err) {
+        const code = err instanceof BizziError ? err.code : undefined;
+        if (code === 'unsupported') break;
+        // Not mid-turn and refused all the same (over budget, ended, shutting down): the caller has to know.
+        if (code !== 'conflict' || (!sessions.inTurn(helperId) && i > 0) || sessions.draining) throw err;
+      }
+    }
+    if (sessions.get(helperId).session.status === 'ended') throw new BizziError('conflict', 'session has ended');
+    this.#outbox.hold(helperId, input);
+    return { delivery: 'queued' };
   }
 
   async interrupt(parentId: string, helperId: string): Promise<void> {
@@ -675,6 +705,7 @@ export class Orchestrator {
     }
     this.assertHelper(parentId, helperId);
     this.#dequeue(helperId);
+    this.#outbox.drop(helperId);
     await this.#d.sessions.stop(helperId);
   }
 
@@ -780,9 +811,9 @@ export class Orchestrator {
     return r;
   }
 
-  async remoteSend(caller: NodeCaller | undefined, parentId: string, helperId: string, input: InputBlock[]): Promise<{ turnId: string }> {
+  async remoteSend(caller: NodeCaller | undefined, parentId: string, helperId: string, input: InputBlock[]): Promise<HelperSendResult> {
     this.#assertLocal(parentId, helperId, callerMachine(caller));
-    return this.#d.sessions.send(helperId, input);
+    return this.#deliver(helperId, input);
   }
 
   async remoteInterrupt(caller: NodeCaller | undefined, parentId: string, helperId: string): Promise<void> {
@@ -793,6 +824,7 @@ export class Orchestrator {
   async remoteStop(caller: NodeCaller | undefined, parentId: string, helperId: string): Promise<void> {
     this.#assertLocal(parentId, helperId, callerMachine(caller));
     this.#dequeue(helperId);
+    this.#outbox.drop(helperId);
     await this.#d.sessions.stop(helperId);
   }
 
@@ -1748,7 +1780,8 @@ export class Orchestrator {
     const busy = this.#d.sessions.isBusy(id);
     const terminal = TERMINAL.includes(s.status);
     const waiting = s.status === 'waiting_input' || s.status === 'waiting_approval';
-    const quiet = s.status === 'idle' && !busy;
+    // A message still waiting for it is a turn to come.
+    const quiet = s.status === 'idle' && !busy && !this.#outbox.has(id);
     const budget = Boolean(this.#d.sessions.pending(id).budget);
     switch (until) {
       case 'idle':

@@ -3382,6 +3382,25 @@
         "truncated"
       ]
     },
+    "HelperSendResult": {
+      "description": "What became of a `session_send` message.",
+      "type": "object",
+      "properties": {
+        "turnId": {
+          "description": "The turn it is in; absent while it is queued.",
+          "type": "string"
+        },
+        "delivery": {
+          "description": "started: a new turn · steered: added to the running turn · queued: sent when that turn ends. Absent from older machines (started).",
+          "type": "string",
+          "enum": [
+            "started",
+            "steered",
+            "queued"
+          ]
+        }
+      }
+    },
     "HelperSpent": {
       "description": "Spend of a helper and every helper below it (usage.md §2): usd counts metered billing only.",
       "type": "object",
@@ -13520,15 +13539,7 @@
       "$ref": "#/$defs/HelperReadResult"
     },
     "result:helper.send": {
-      "type": "object",
-      "properties": {
-        "turnId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "turnId"
-      ]
+      "$ref": "#/$defs/HelperSendResult"
     },
     "result:helper.start": {
       "$ref": "#/$defs/HelperStartResult"

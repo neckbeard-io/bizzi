@@ -42,6 +42,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - Docker installs can add the optional **bizzi-updater** sidecar (`COMPOSE_PROFILES=updater`, see deploy/README.md). When a release needs a newer image, the hub can ask it to pull that image and recreate the hub and node containers with the same settings. If a new container doesn't come up healthy, the updater switches back to the old one. Only the sidecar gets the Docker socket, never the node your agents run in.
 
 ### Changed
+- An agent can message a helper while it is working: the message goes into the running turn, as when you type into a working session, or waits for the end of the turn when the helper's agent can't take it, and the agent is told which. Before, it had to wait for the helper to finish.
 - Recent knowledge changes no longer push your rules and memories down the Knowledge page or sit in the middle of the Now page: Knowledge opens on your library, and Now has one line at the bottom when there are changes to review.
 - Rules and memories show the date and time they were saved, and when they were last edited, instead of "3 min ago".
 - A machine's page shows the usage of every login used on it, with the same meters as the bottom bar. Meter widgets there, such as gateway spend, now use the same colors too.

@@ -596,6 +596,17 @@ export class Sessions {
     return Boolean(rt.state.currentTurnId || rt.reservedTurn || rt.starting || rt.state.queued);
   }
 
+  /** A turn runs or is about to, or the helper waits for a slot: `send` refuses, `steer` may work. */
+  inTurn(id: string): boolean {
+    const rt = this.#get(id);
+    return Boolean(rt.state.currentTurnId || rt.reservedTurn || rt.state.queued);
+  }
+
+  /** A restart cut its turn off and resumeInterrupted hasn't continued it yet. */
+  isInterrupted(id: string): boolean {
+    return Boolean(this.#get(id).state.interruptedTurn);
+  }
+
   isQueued(id: string): boolean {
     return Boolean(this.#byId.get(id)?.state.queued);
   }
@@ -1302,7 +1313,8 @@ export class Sessions {
     return { turnId };
   }
 
-  async steer(id: string, input: InputBlock[]): Promise<void> {
+  /** Returns the turn it went into. */
+  async steer(id: string, input: InputBlock[]): Promise<string> {
     const rt = this.#get(id);
     validateInput(input);
     this.#assertOpen(rt);
@@ -1323,6 +1335,7 @@ export class Sessions {
     steering.delete(steerId);
     this.#append(rt, { type: 'turn.steered', data: { turnId, input, steerId } });
     if (delivered) this.#append(rt, { type: 'turn.steer.delivered', data: { steerId } });
+    return turnId;
   }
 
   async interrupt(id: string): Promise<void> {
