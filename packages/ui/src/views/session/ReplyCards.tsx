@@ -10,20 +10,16 @@ import { useThemeState } from '../../app/theme.ts';
 import { Icon } from '../../components/icons.tsx';
 import { KIND_LOOK, NeedPill } from '../../components/needKinds.tsx';
 import { cx } from '../../components/ui.tsx';
-import { CARD_ATTR, cardsItemId, composeAnswer, placeAnswer, replyCards } from '../../lib/cards.ts';
+import { CARD_ATTR, cardsItemId, placeAnswer, replyCards, standingPicks } from '../../lib/cards.ts';
 import { useHasKeyboard } from '../../app/device.ts';
 import { editDraft, useDraft } from '../../lib/drafts.ts';
 
 /** Scrolls the timeline to an element inside an item's row and flashes it; provided by the Timeline. */
 export const CardJumpContext = createContext<(itemId: string, selector: string) => void>(() => {});
 
-/** Answers picked on a reply's cards, and the message text they made. Kept while the row is unmounted by scrolling. */
-interface Picked {
-  picks: ReadonlyMap<number, string>;
-  text: string;
-}
-const picked = new Map<string, Picked>();
-const NONE: Picked = { picks: new Map(), text: '' };
+/** Answers picked on a reply's cards, by reply and card index. Kept while the row is unmounted by scrolling. */
+const picked = new Map<string, ReadonlyMap<number, string>>();
+const NONE: ReadonlyMap<number, string> = new Map();
 
 /**
  * The cards of one reply (spec §11.4): together after it, or, with `slots`, each in the place its quote was
@@ -69,15 +65,15 @@ function LiveCards(props: { sessionId: string; itemId: string; cards: readonly R
   const store = useStore();
   const keyboard = useHasKeyboard();
   const [draft] = useDraft(sessionId);
-  const [state, setState] = useState<Picked>(() => picked.get(itemId) ?? NONE);
-  // Deleted or rewritten in the message box: nothing is picked any more.
-  const chosen = state.text && draft.includes(state.text) ? state.picks : NONE.picks;
+  const [state, setState] = useState<ReadonlyMap<number, string>>(() => picked.get(itemId) ?? NONE);
+  // An answer deleted or rewritten in the message box isn't picked any more.
+  const chosen = standingPicks(draft, cards, state);
   const onPick = (index: number, option: string): void => {
-    const picks = new Map(chosen);
-    if (picks.get(index) === option) picks.delete(index);
-    else picks.set(index, option);
-    const next: Picked = { picks, text: composeAnswer(cards, picks) };
-    editDraft(sessionId, (t) => placeAnswer(t, chosen.size > 0 ? state.text : '', next.text));
+    const answer = chosen.get(index) === option ? undefined : option;
+    const next = new Map(chosen);
+    if (answer === undefined) next.delete(index);
+    else next.set(index, answer);
+    editDraft(sessionId, (t) => placeAnswer(t, cards, chosen, index, answer));
     picked.set(itemId, next);
     setState(next);
     if (keyboard) [...document.querySelectorAll<HTMLElement>('[data-message-box]')].find((el) => el.dataset.messageBox === sessionId)?.focus();
