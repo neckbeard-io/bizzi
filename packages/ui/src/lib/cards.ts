@@ -144,25 +144,76 @@ export function markCards(root: HTMLElement, cards: readonly ReplyCard[], slots:
   return out;
 }
 
-/**
- * The message the picked options make, by card index: the option alone when only one card takes an answer, else
- * one numbered line per answered card, with its title so the agent knows which is which.
- */
-export function composeAnswer(cards: readonly ReplyCard[], picks: ReadonlyMap<number, string>): string {
-  const asking = cards.flatMap((c, i) => (c.kind === 'answer' ? [] : [i]));
-  const answered = asking.filter((i) => picks.has(i));
-  if (asking.length <= 1) return answered.map((i) => picks.get(i)!).join('');
-  return answered
-    .map((i, n) => {
-      const { title } = cards[i]!;
-      return `${n + 1}. ${title}${/[?.!:]$/.test(title) ? '' : ':'} ${picks.get(i)!}`;
-    })
-    .join('\n');
+/** Where one card's answer stands in the message box text. */
+interface PlacedAnswer {
+  index: number;
+  start: number;
+  end: number;
 }
 
-/** Puts `next` where the last composed answer `prev` stands in the message box text, else after what's there. */
-export function placeAnswer(text: string, prev: string, next: string): string {
-  if (prev && text.includes(prev)) return text.replace(prev, () => next);
-  if (!next) return text;
-  return text.trim() ? `${text.trimEnd()}\n\n${next}` : next;
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** With one card to answer the option stands alone; with several, each answer is a numbered line with its card's title. */
+const isNumbered = (cards: readonly ReplyCard[]): boolean => cards.filter((c) => c.kind !== 'answer').length > 1;
+
+function answerText(card: ReplyCard, option: string, numbered: boolean): string {
+  return numbered ? `${card.title}${/[?.!:]$/.test(card.title) ? '' : ':'} ${option}` : option;
+}
+
+/** The picked answers still in the text, in card order. One that was deleted or rewritten is left out. */
+function findAnswers(text: string, cards: readonly ReplyCard[], picks: ReadonlyMap<number, string>): PlacedAnswer[] {
+  const numbered = isNumbered(cards);
+  const out: PlacedAnswer[] = [];
+  let from = 0;
+  cards.forEach((card, index) => {
+    const option = picks.get(index);
+    if (option === undefined) return;
+    const re = new RegExp((numbered ? '^\\d+\\. ' : '') + escapeRe(answerText(card, option, numbered)), 'gm');
+    re.lastIndex = from;
+    const m = re.exec(text);
+    if (!m) return;
+    from = m.index + m[0].length;
+    out.push({ index, start: m.index, end: from });
+  });
+  return out;
+}
+
+/** The picks whose answers still stand in the message box text, by card index. */
+export function standingPicks(text: string, cards: readonly ReplyCard[], picks: ReadonlyMap<number, string>): ReadonlyMap<number, string> {
+  return new Map(findAnswers(text, cards, picks).map(({ index }) => [index, picks.get(index)!]));
+}
+
+/**
+ * The message box text with card `index` answered by `option` (undefined takes its answer out). `picks` are the
+ * answers picked before. Only that answer changes, so text typed after another answer stays with it; numbered
+ * answers keep the cards' order and are renumbered.
+ */
+export function placeAnswer(text: string, cards: readonly ReplyCard[], picks: ReadonlyMap<number, string>, index: number, option: string | undefined): string {
+  const numbered = isNumbered(cards);
+  const placed = findAnswers(text, cards, picks);
+  const own = placed.find((p) => p.index === index);
+  const answer = option === undefined ? '' : (numbered ? '1. ' : '') + answerText(cards[index]!, option, numbered);
+  let out = text;
+  if (own) {
+    const before = text.slice(0, own.start);
+    const after = text.slice(own.end);
+    if (answer) out = before + answer + after;
+    else if (after.trim()) out = before + after.replace(/^(?:[ \t]*\n|[ \t]+)/, '');
+    else out = before.trimEnd();
+  } else if (answer) {
+    const next = placed.find((p) => p.index > index);
+    if (next) out = `${text.slice(0, next.start)}${answer}\n${text.slice(next.start)}`;
+    else out = text.trim() ? `${text.trimEnd()}${placed.length > 0 ? '\n' : '\n\n'}${answer}` : answer;
+  }
+  if (!numbered) return out;
+  const now = new Map(placed.map((p) => [p.index, picks.get(p.index)!]));
+  if (option === undefined) now.delete(index);
+  else now.set(index, option);
+  // From the last one back, so the earlier positions still hold.
+  const standing = findAnswers(out, cards, now);
+  for (let n = standing.length; n > 0; n--) {
+    const { start } = standing[n - 1]!;
+    out = out.slice(0, start) + out.slice(start).replace(/^\d+/, String(n));
+  }
+  return out;
 }
