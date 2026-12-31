@@ -186,7 +186,7 @@ export class ClaudeAdapter implements AgentAdapter {
         Promise.all([q.supportedModels(), Promise.resolve(q.getSettings?.()).catch(() => undefined), this.#gateway.offered(env)]),
         timeout,
       ]);
-      return accurateModels(models.map((m) => toModelOption(m)), settings?.applied?.model || undefined, offered);
+      return accurateModels(toModelOptions(models), settings?.applied?.model || undefined, offered);
     } finally {
       clearTimeout(timer);
       abort.abort();
@@ -367,6 +367,15 @@ export function toModelOption(m: ModelInfo): ModelOption {
   if (m.value === 'default') out.isDefault = true;
   if (m.supportedEffortLevels?.length) out.efforts = [...m.supportedEffortLevels];
   return out;
+}
+
+/**
+ * The SDK's rows. It leaves the levels out for a model without effort (Haiku 4.5), so once any row has some,
+ * a row without them has none; a CLI too old to list levels at all leaves them unknown.
+ */
+export function toModelOptions(rows: readonly ModelInfo[]): ModelOption[] {
+  const out = rows.map((m) => toModelOption(m));
+  return out.some((m) => m.efforts) ? out.map((m) => (m.efforts ? m : { ...m, efforts: [] })) : out;
 }
 
 async function loadSdkQuery(): Promise<QueryFn> {

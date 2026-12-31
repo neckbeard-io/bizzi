@@ -23,10 +23,10 @@ export function modelName(models: readonly ModelOption[] | undefined, id: string
   return m?.label ?? readableId(id);
 }
 
-/** Effort levels to offer for a model: the model's own when the agent says, else the agent's. */
+/** Effort levels to offer for a model: the model's own when the agent says (none for a model without effort), else the agent's. */
 export function effortsFor(models: readonly ModelOption[] | undefined, model: string, agentEfforts: readonly string[] | undefined): readonly string[] {
   const m = model ? findModel(models, model) : models?.find((x) => x.isDefault);
-  return m?.efforts?.length ? m.efforts : (agentEfforts ?? []);
+  return m?.efforts ?? agentEfforts ?? [];
 }
 
 /**

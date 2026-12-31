@@ -882,7 +882,7 @@ export interface ModelOption {
   description?: string;
   /** The model the agent uses when none is given. */
   isDefault?: boolean;
-  /** Effort levels this model accepts, when the agent says (a subset of the capability's `effort`). */
+  /** Effort levels this model accepts, when the agent says (a subset of the capability's `effort`); empty = the model has none. */
   efforts?: string[];
 }
 

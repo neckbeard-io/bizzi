@@ -4918,7 +4918,7 @@
           "type": "boolean"
         },
         "efforts": {
-          "description": "Effort levels this model accepts, when the agent says (a subset of the capability's `effort`).",
+          "description": "Effort levels this model accepts, when the agent says (a subset of the capability's `effort`); empty = the model has none.",
           "type": "array",
           "items": {
             "type": "string"
