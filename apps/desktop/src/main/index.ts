@@ -99,6 +99,7 @@ const uiHost: UiLayerHost | null =
         store: new UiLayerStore({ dataDir, shellApi: SHELL_API, appVersion: app.getVersion() }),
         bundledDir: ui.dir,
         reloadWindow: () => reloadWindow(),
+        appUpdateTo: () => updates.appUpdateTo(),
         log: (level, msg, fields) => log.log(level, msg, { component: 'ui-layer', ...fields }),
         onChange: (active) => {
           log.log('info', 'active ui', { uiId: active?.id ?? 'bundled' });
@@ -211,6 +212,7 @@ const updates = new UpdateController({
   log: (level, msg, fields) => log.log(level, msg, { component: 'update', ...fields }),
   // On a hub that runs fleet updates the core says which version to catch up to (§6.1 of fleet-updates.md).
   policy: () => readFleetPolicy(join(dataDir, FLEET_POLICY_FILE)),
+  onGiveUp: () => uiHost?.releaseHeld(),
 });
 
 registerAppScheme();

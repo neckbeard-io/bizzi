@@ -142,7 +142,7 @@ function memoryPrefs(initial: Partial<UpdatePrefs> = {}): PrefsStore & { saved: 
   return { saved, load: () => initial, save: (p) => saved.push(p) };
 }
 
-function harness(o: { arch?: string; current?: string; releases?: () => Promise<GitHubRelease[]>; prefs?: PrefsStore; target?: InstallTarget; install?: (f: string) => Promise<'quit' | 'manual'>; policy?: () => FleetPolicy | undefined } = {}) {
+function harness(o: { arch?: string; current?: string; releases?: () => Promise<GitHubRelease[]>; prefs?: PrefsStore; target?: InstallTarget; install?: (f: string) => Promise<'quit' | 'manual'>; policy?: () => FleetPolicy | undefined; onGiveUp?: () => void } = {}) {
   const states: UpdateState[] = [];
   const installs: string[] = [];
   let releases = o.releases ?? (async () => RELEASES);
@@ -160,6 +160,7 @@ function harness(o: { arch?: string; current?: string; releases?: () => Promise<
     download: async ({ asset }) => `/tmp/${asset.name}`,
     setTimer: () => ({ cancel() {} }),
     ...(o.policy ? { policy: o.policy } : {}),
+    ...(o.onGiveUp ? { onGiveUp: o.onGiveUp } : {}),
   });
   return { c, states, installs, setReleases: (f: () => Promise<GitHubRelease[]>) => (releases = f) };
 }
@@ -309,4 +310,34 @@ test('controller on a fleet hub in Fast mode: a background check installs withou
   await h.c.check({ silent: true });
   for (let i = 0; i < 20 && h.installs.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
   assert.deepEqual(h.installs, ['/tmp/bizzi-0.2.0-dev.2-macos-arm64.zip']);
+});
+
+test('controller on a fleet hub: says which version it is about to install by itself, and when it gives up', async () => {
+  let policy: FleetPolicy = { track: 'dev', mode: 'now', coreVersion: '0.2.0-dev.2', coreSource: 'ci', updatedAt: '' };
+  let gaveUp = 0;
+  const o = { policy: () => policy, onGiveUp: () => void gaveUp++ };
+  const h = harness(o);
+  assert.equal(h.c.appUpdateTo(), '0.2.0-dev.2');
+  await h.c.check({ silent: true });
+  for (let i = 0; i < 20 && h.installs.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(h.installs.length, 1);
+  assert.equal(gaveUp, 0);
+
+  policy = { ...policy, mode: 'ask' };
+  assert.equal(h.c.appUpdateTo(), null, 'only with a click');
+  policy = { ...policy, mode: 'now', coreSource: 'fast' };
+  assert.equal(h.c.appUpdateTo(), null, 'fast builds have no app');
+  policy = { ...policy, coreSource: 'ci' };
+  assert.equal(harness({ ...o, current: '0.2.0-dev.2' }).c.appUpdateTo(), null, 'already on it');
+  assert.equal(harness({ ...o, target: { method: 'deb', label: '.deb package' } }).c.appUpdateTo(), null, 'needs a hand');
+
+  const offline = harness({ ...o, releases: async () => { throw new Error('fetch failed'); } });
+  await offline.c.check({ silent: true });
+  assert.equal(gaveUp, 1, 'the check failed');
+  assert.equal(offline.c.appUpdateTo(), null, 'and it no longer counts on it');
+
+  const broken = harness({ ...o, install: async () => { throw new Error('codesign failed'); } });
+  await broken.c.check({ silent: true });
+  for (let i = 0; i < 20 && gaveUp < 2; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(gaveUp, 2, 'the install failed');
 });

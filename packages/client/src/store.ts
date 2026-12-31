@@ -255,6 +255,9 @@ const REPLAY_SUPERSEDED: ReadonlySet<GlobalEvent['type']> = new Set<GlobalEvent[
   'knowledge.changed',
 ]);
 
+/** `onUpdatesChanged` tells about events this close together once. */
+const UPDATES_BURST_MS = 250;
+
 function toErrorObject(e: unknown): ErrorObject {
   if (e instanceof BizziError) return e.toObject();
   return { code: 'internal', message: e instanceof Error ? e.message : String(e) };
@@ -1663,6 +1666,28 @@ export class BizziStore {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Calls `cb` when the hub's builds, targets or rollouts changed (one of `types`), so it can ask again with
+   * `listUpdates`. A burst of events is told once, and so is everything the hub replays: a fresh window gets
+   * every rollout event there ever was, and asking again for each one made the hub drop the connection as
+   * too slow to read all the answers.
+   */
+  onUpdatesChanged(types: readonly ('rollout.updated' | 'updates.changed')[], cb: () => void): () => void {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tell = (): void => {
+      timer = undefined;
+      if (this.client.catchingUp(GLOBAL_CHANNEL)) timer = setTimeout(tell, UPDATES_BURST_MS);
+      else cb();
+    };
+    const off = this.client.onEvent((ev) => {
+      if ((types as readonly string[]).includes(ev.type)) timer ??= setTimeout(tell, UPDATES_BURST_MS);
+    });
+    return () => {
+      off();
+      clearTimeout(timer);
+    };
   }
 
   /**

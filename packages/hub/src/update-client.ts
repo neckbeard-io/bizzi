@@ -487,6 +487,7 @@ export class UpdateClient {
       if (this.#closed) return undefined;
       this.#log.log(r.outcome === 'failed' ? 'warn' : 'info', 'ui layer', { version: m.version, ...r });
       if (r.outcome === 'failed') return `the new ui didn't load (${r.reason}); the app shows its own`;
+      if (r.outcome === 'held') return `the app is updating itself to ${r.version}, which brings the new ui`;
       return r.outcome === 'pending' ? 'the new ui shows when the app next opens' : undefined;
     } catch (err) {
       this.#log.log('warn', 'could not activate the ui layer', { err: errText(err) });

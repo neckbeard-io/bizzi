@@ -67,6 +67,9 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - The hub's log now records who asked for each pairing code (device, kind and name, never the code) and, for every newly paired device or machine, whose code it used and where it connected from. So you can trace any machine on your hub back to the device that let it in.
 
 ### Fixed
+- The window no longer loses its connection to the hub several times in a row each time it opens or reloads. It asked the hub for the list of updates once for every past update event, until the hub cut it off.
+- A lost connection no longer pushes the page up and down. A short drop shows only as an orange dot in the sidebar; after a few seconds a small notice floats over the page. The "machine is offline" bars also wait until a machine has been gone longer than a restart takes.
+- With **Fast** updates, the desktop window no longer goes blank and comes back just before the app restarts itself onto the same update: it now restarts once.
 - In **Add workspace**, the folder suggestions scroll along when you move through them with ↑ and ↓; the highlighted folder used to disappear off the end of the list.
 - OpenCode's model list no longer sometimes leaves out models from providers you set up yourself, such as local ones, right after its server starts.
 - An agent that starts a helper with a model or effort level the helper's agent doesn't have is told so, with the valid names, instead of the helper quietly running its default model. agy's own names with the effort at the end (`gemini-4-carbon-high`) work too, and if a helper still ends up on another model than asked, the agent that started it is told.

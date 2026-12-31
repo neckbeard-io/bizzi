@@ -251,8 +251,9 @@ function host(t: { after: (fn: () => void) => void }, o: { shellApi?: number } =
   const changes: (string | null)[] = [];
   const timers = new Map<number, () => void>();
   let next = 1;
-  const mk = () =>
+  const mk = (over: { appUpdateTo?: () => string | null } = {}) =>
     new UiLayerHost({
+      ...over,
       store: s,
       bundledDir: bundled,
       reloadWindow: () => reloads.push(1),
@@ -392,4 +393,52 @@ test('host: request.json activates or reverts; refusals are logged', (t) => {
   writeFileSync(join(ui.root, UI_REQUEST_FILE), JSON.stringify({ action: 'revert' }));
   ui.checkRequest();
   assert.equal(ui.activeUiId(), null);
+});
+
+test('host: a ui the app is about to bring itself is held, and shown only if that update fails', (t) => {
+  const h = host(t);
+  const a = layer(h.d, UI_FILES, 'a');
+  let to: string | null = '9.0.0';
+  const ui = h.mk({ appUpdateTo: () => to });
+  ui.stageUi(a.id, a.file);
+  const ask = () => {
+    writeFileSync(join(ui.root, UI_REQUEST_FILE), JSON.stringify({ action: 'activate', id: a.id }));
+    ui.checkRequest();
+  };
+  ask();
+  assert.equal(h.reloads.length, 0, 'the window stays as it is');
+  assert.equal(ui.activeUiId(), null);
+  assert.deepEqual(h.s.readState().held, { id: a.id, version: '9.0.0' });
+  assert.deepEqual(ui.pruneUis(), [], 'a held ui is kept');
+
+  // The app's update failed.
+  to = null;
+  ui.releaseHeld();
+  assert.equal(ui.activeUiId(), a.id);
+  assert.equal(h.reloads.length, 1);
+  assert.equal(h.s.readState().held, undefined);
+  ui.releaseHeld();
+  assert.equal(h.reloads.length, 1, 'nothing left to show');
+  ui.revertUi();
+
+  // Nobody said so: it shows after a while anyway.
+  to = '9.0.0';
+  ask();
+  assert.equal(ui.activeUiId(), null);
+  h.fire();
+  assert.equal(ui.activeUiId(), a.id);
+});
+
+test('host: at launch a held ui is dropped by the app that brings it, and shown by one that never updated', (t) => {
+  const h = host(t);
+  const a = layer(h.d, UI_FILES, 'a');
+  h.mk().stageUi(a.id, a.file);
+  h.s.hold(a.id, '9.0.0');
+  assert.equal(h.mk().activeUiId(), a.id, 'the update never happened');
+  assert.equal(h.reloads.length, 0, 'there is no window yet');
+  h.s.revert();
+
+  h.s.hold(a.id, h.s.appVersion);
+  assert.equal(h.mk().activeUiId(), null, 'the updated app shows its own');
+  assert.equal(h.s.readState().held, undefined);
 });

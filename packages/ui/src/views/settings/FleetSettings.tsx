@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { MACHINE_TRACKS } from '@bizzi/protocol';
 import type { MachineInfo, MachineUpdatePrefs, MethodResult, UpdateMode, UpdateTrack } from '@bizzi/protocol';
-import { useBizzi, useBizziContext, useStore } from '../../app/context.tsx';
+import { useBizzi, useStore } from '../../app/context.tsx';
 import { navigate, useAction, useNow } from '../../app/hooks.ts';
 import { SectionTitle } from '../../components/layout.tsx';
 import { Badge, Button, Card, Empty, ErrorText, Select, Spinner, cx } from '../../components/ui.tsx';
@@ -23,15 +23,12 @@ export function FleetSettings(): ReactNode {
   const machinesById = useBizzi((s) => s.machines);
   const hubMachine = useBizzi((s) => (s.role === 'hub' ? s.machine : null));
   const [updates, setUpdates] = useState<MethodResult<'updates.list'> | null | undefined>(undefined);
-  const { client } = useBizziContext();
   const load = useCallback(async () => setUpdates(await store.listUpdates()), [store]);
   const reload = useAction(load);
   useEffect(() => {
     void load();
-    return client.onEvent((ev) => {
-      if (ev.type === 'rollout.updated' || ev.type === 'updates.changed') void load();
-    });
-  }, [load, client]);
+    return store.onUpdatesChanged(['rollout.updated', 'updates.changed'], () => void load());
+  }, [load, store]);
   const waiting = useMemo(() => waitingUpdates(updates?.rollouts ?? []), [updates]);
 
   const machines = useMemo(() => fleetMachines(machinesById, hubMachine), [machinesById, hubMachine]);
