@@ -67,6 +67,7 @@ Entries are added with the change, not reconstructed at release time; the rules 
 - The hub's log now records who asked for each pairing code (device, kind and name, never the code) and, for every newly paired device or machine, whose code it used and where it connected from. So you can trace any machine on your hub back to the device that let it in.
 
 ### Fixed
+- OpenCode's model list no longer sometimes leaves out models from providers you set up yourself, such as local ones, right after its server starts.
 - An agent that starts a helper with a model or effort level the helper's agent doesn't have is told so, with the valid names, instead of the helper quietly running its default model. agy's own names with the effort at the end (`gemini-4-carbon-high`) work too, and if a helper still ends up on another model than asked, the agent that started it is told.
 - The effort levels offered for an agy model are the ones that model really has: no `xhigh` on Gemini Carbon, for example.
 - Dismissing knowledge changes no longer makes every one of them look saved a moment ago; the ones it already happened to show their real dates again.

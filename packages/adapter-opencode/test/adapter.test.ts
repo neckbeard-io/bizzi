@@ -60,6 +60,22 @@ describe('discovery and capabilities', () => {
     ]);
   });
 
+  test('listModels waits for the providers a fresh server adds after its first models', async () => {
+    const fresh = new OpenCodeAdapter({ serverUrl: fake.url, serverPassword: PASSWORD, healthIntervalMs: 0, modelListRetryMs: [1, 1, 1, 1, 1] });
+    const lists = () => reqs('GET', /^\/api\/model$/).length;
+    try {
+      fake.catalogStages = [0, 1, 2];
+      assert.deepEqual((await fresh.listModels()).map((m) => m.id), ['fake/fake-model', 'fake/other']);
+      assert.equal(lists(), 4);
+      // The same number again: no second look.
+      await fresh.listModels();
+      assert.equal(lists(), 5);
+    } finally {
+      fake.catalogStages = [];
+      await fresh.dispose();
+    }
+  });
+
   test('terminal mode is rejected', async () => {
     await assert.rejects(adapter.start(opts({ mode: 'terminal' }), () => {}, ctx), (e: unknown) => e instanceof BizziError && e.code === 'unsupported');
   });
