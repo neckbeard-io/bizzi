@@ -66,6 +66,9 @@ export function WorkspacePicker(props: { machineId: string | null; initialPath?:
 
   const inputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  /** The selection last moved by key, so the list scrolls to it (hovering a row must not scroll). */
+  const keyMoved = useRef(false);
   const completeSeq = useRef(0);
   const browseSeq = useRef(0);
   /** Next input change comes from navigation (no debounce, dropdown stays closed). */
@@ -166,6 +169,12 @@ export function WorkspacePicker(props: { machineId: string | null; initialPath?:
   const shownName = nameTouched ? name : defaultName;
   const dropdownOpen = open && focused && entries.length > 0 && (partial !== '' || forced);
 
+  useEffect(() => {
+    if (!keyMoved.current) return;
+    keyMoved.current = false;
+    if (dropdownOpen && selected >= 0) listRef.current?.children[selected]?.scrollIntoView({ block: 'nearest' });
+  }, [selected, dropdownOpen]);
+
   const setPath = (absPath: string): void => {
     navigating.current = true;
     setOpen(false);
@@ -202,6 +211,7 @@ export function WorkspacePicker(props: { machineId: string | null; initialPath?:
         setOpen(out.state.open);
         setForced(out.state.open);
         setSelected(out.state.selected);
+        keyMoved.current = true;
         return;
       case 'input':
         e.preventDefault();
@@ -296,7 +306,7 @@ export function WorkspacePicker(props: { machineId: string | null; initialPath?:
               aria-activedescendant={dropdownOpen && selected >= 0 ? `wp-c-${selected}` : undefined}
             />
             {dropdownOpen ? (
-              <ul id="wp-completions" role="listbox" className="absolute inset-x-0 top-full z-10 mt-1 max-h-64 overflow-y-auto rounded-md border border-border bg-panel py-1 shadow-lg">
+              <ul ref={listRef} id="wp-completions" role="listbox" className="absolute inset-x-0 top-full z-10 mt-1 max-h-64 overflow-y-auto rounded-md border border-border bg-panel py-1 shadow-lg">
                 {entries.map((c, i) => (
                   <li
                     key={c.path}
@@ -304,7 +314,8 @@ export function WorkspacePicker(props: { machineId: string | null; initialPath?:
                     role="option"
                     aria-selected={i === selected}
                     onMouseDown={(e) => e.preventDefault()}
-                    onMouseEnter={() => setSelected(i)}
+                    // Not onMouseEnter: that also fires when the list scrolls under a resting pointer.
+                    onMouseMove={() => setSelected(i)}
                     onClick={() => {
                       setInput(`${fresh?.base ?? splitInput(input).base}${c.name}/`);
                       setSelected(-1);
