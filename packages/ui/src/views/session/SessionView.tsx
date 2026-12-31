@@ -8,7 +8,7 @@ import { navigate, useAction, useMediaQuery } from '../../app/hooks.ts';
 import { usePaneAtLeast } from '../../app/panes.ts';
 import { menuButtonHandler } from '../../app/contextMenu.ts';
 import { reopenSessionFlow } from '../../app/sessionActions.ts';
-import { useIsHub, useMachine, useMachineOnline, useShowMachine } from '../../app/machine.ts';
+import { useIsHub, useMachine, useMachineGone, useMachineOnline, useShowMachine } from '../../app/machine.ts';
 import { Icon } from '../../components/icons.tsx';
 import { MachineChip, WorkspaceTile, stripeStyle } from '../../components/labels.tsx';
 import { PageHeader } from '../../components/layout.tsx';
@@ -87,6 +87,7 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
   const isLogin = useBizzi((s) => s.timelines[sessionId]?.login != null);
   const machine = useMachine(session?.machineId);
   const online = useMachineOnline(session?.machineId);
+  const gone = useMachineGone(session?.machineId);
   const showMachine = useShowMachine(machine);
   const workspace = useBizzi((s) => (session ? (s.workspaces?.[session.workspaceId] ?? null) : null));
   const planCount = useBizzi((s) => s.timelines[sessionId]?.plan?.filter((p) => p.status !== 'completed').length ?? 0);
@@ -253,7 +254,7 @@ export function SessionView(props: { sessionId: string; tab: SessionTab }): Reac
           <ForkToMachine session={session} onDone={() => setShowForkTo(false)} />
         </div>
       ) : null}
-      {!online ? (
+      {gone ? (
         <div className="flex shrink-0 items-center gap-2 border-b border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-warn md:px-5" role="status">
           <Icon name="wifiOff" size={14} className="shrink-0" />
           <span className="min-w-0 flex-1">

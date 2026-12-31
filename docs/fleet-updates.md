@@ -404,6 +404,11 @@ and asks for it through `ui/request.json` (§5.1). Code: `apps/desktop/src/ui-la
   (`{ "action": "activate", "id": … }` or `{ "action": "revert" }`) to a temp file and rename it into
   place. The app watches the dir, consumes the file, and the outcome shows in `state.json`.
   `apps/desktop/scripts/ui-layer.ts` does all of this by hand (`stage`, `activate`, `request`, `state`).
+- **Held while the app updates itself.** In Fast mode a CI build brings a new app right after the core. A ui
+  requested then isn't shown first (the reload would blank the window seconds before the app quits anyway):
+  the app keeps it as `held: { id, version }` in `state.json`, and the core reports that the app brings it.
+  The updated app drops it at launch. If the app's check, download or install fails, or 10 minutes pass, or
+  the old version starts again, the held ui is shown after all (`UpdateController.appUpdateTo`, `onGiveUp`).
 - **Serving.** `app://bizzi` reads the active dir on every request. The window moves with a reload of
   the same URL, so the hash route stays, and drafts stay because localStorage belongs to the
   `app://bizzi` origin whichever dir serves it. `BIZZI_UI_URL` and `BIZZI_UI_DIR` turn layers off.

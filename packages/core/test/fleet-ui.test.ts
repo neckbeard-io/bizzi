@@ -77,6 +77,18 @@ test("a ui that doesn't load, one the app refuses, and no app at all", async (t)
   assert.equal(refused.outcome, 'failed');
 });
 
+test('a ui the app holds because it is updating itself answers at once', async (t) => {
+  const { dir, id, tar, store } = setup(t);
+  const layers = new DesktopUiLayers(dir, { pollMs: 20 });
+  await layers.stage(id, tar, 1);
+  const app = setInterval(() => {
+    const req = store.takeRequest();
+    if (req?.action === 'activate') store.hold(req.id, '1.1.0');
+  }, 20);
+  t.after(() => clearInterval(app));
+  assert.deepEqual(await layers.activate(id, 5000), { outcome: 'held', version: '1.1.0' });
+});
+
 test('a layer without index.html is not staged', async (t) => {
   const { dir } = setup(t);
   const { bytes } = packLayer([{ path: 'other.html', mode: 0o644, data: Buffer.from('x') }]);

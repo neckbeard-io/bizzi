@@ -6,7 +6,7 @@ import type { AgentCapabilities, AgentKind, AgentListing, AgentRemedy, LabelColo
 import { openAddWorkspace } from '../app/addWorkspace.ts';
 import { useBizzi, useStore } from '../app/context.tsx';
 import { navigate, useAction } from '../app/hooks.ts';
-import { useIsHub, useMachine, useMachineOnline, useTargetMachineId } from '../app/machine.ts';
+import { useIsHub, useMachine, useMachineGone, useMachineOnline, useTargetMachineId } from '../app/machine.ts';
 import { Icon } from '../components/icons.tsx';
 import { LabelColorField, LabelDot, stripeStyle } from '../components/labels.tsx';
 import { PresenceDot } from '../components/MachineSwitcher.tsx';
@@ -40,6 +40,7 @@ export function MachineView(props: { machineId?: string }): ReactNode {
   const machineId = props.machineId ?? target;
   const machine = useMachine(machineId);
   const online = useMachineOnline(machineId);
+  const gone = useMachineGone(machineId);
   const agents = useBizzi((s) => selectAgents(s, machineId));
   const loadError = useBizzi((s) => (machineId ? (s.machineErrors[machineId] ?? null) : null));
   const serverVersion = useBizzi((s) => s.connection.serverVersion);
@@ -85,7 +86,7 @@ export function MachineView(props: { machineId?: string }): ReactNode {
         />
       }
     >
-      {!online && machine ? <OfflineBanner machine={machine} /> : null}
+      {gone && machine ? <OfflineBanner machine={machine} /> : null}
       {agents ? <UnsupportedBanner agents={agents} machineName={name} /> : null}
       {machine ? <MachineCard machine={machine} online={online} /> : null}
       <MachineUsage machineId={machineId} />

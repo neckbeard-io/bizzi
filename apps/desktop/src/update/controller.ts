@@ -74,6 +74,8 @@ export interface UpdateControllerOptions {
   download?: typeof downloadAsset;
   /** The core's fleet policy (`<dataDir>/updates/policy.json`), read at every check; undefined off a fleet hub. */
   policy?: () => FleetPolicy | undefined;
+  /** The app won't install `appUpdateTo()` by itself after all (the check, the download or the install failed). */
+  onGiveUp?: () => void;
 }
 
 export class UpdateController {
@@ -84,6 +86,8 @@ export class UpdateController {
   #abort: AbortController | null = null;
   #timer: { cancel(): void } | null = null;
   #checking = false;
+  /** The core's version this app tried to follow by itself and couldn't. */
+  #gaveUpOn: string | null = null;
 
   constructor(o: UpdateControllerOptions) {
     this.#o = o;
@@ -103,6 +107,25 @@ export class UpdateController {
 
   get state(): UpdateState {
     return this.#state;
+  }
+
+  /**
+   * The version this app is about to install over itself without asking (Fast mode on a fleet hub, once the
+   * core moved to a CI build newer than the app), or null.
+   */
+  appUpdateTo(): string | null {
+    const p = this.#o.policy?.();
+    const v = p?.coreVersion;
+    if (!p || p.mode !== 'now' || p.coreSource !== 'ci' || !v || v === this.#gaveUpOn) return null;
+    if (this.#o.target.method === 'unsupported' || this.#o.target.method === 'deb') return null;
+    return compareSemver(v, this.#o.currentVersion) > 0 ? v : null;
+  }
+
+  #giveUp(): void {
+    const v = this.appUpdateTo();
+    if (!v) return;
+    this.#gaveUpOn = v;
+    this.#o.onGiveUp?.();
   }
 
   /**
@@ -173,11 +196,13 @@ export class UpdateController {
       if (!found || compareSemver(found.release.tag_name, this.#o.currentVersion) <= 0) {
         this.#asset = null;
         this.#set({ stage: 'up-to-date', lastCheckedAt, error: undefined, asset: undefined, progress: undefined, latest: found ? this.#release(found.release, found.notes) : undefined });
+        this.#giveUp();
         return;
       }
       const latest = this.#release(found.release, found.notes);
       if (opts.silent && this.#state.skippedVersion === latest.version) {
         this.#set({ stage: 'idle', lastCheckedAt, error: undefined, latest });
+        this.#giveUp();
         return;
       }
       const asset = matchAsset(found.release, this.#o.target.method, this.#o.arch);
@@ -192,6 +217,7 @@ export class UpdateController {
         asset: asset ? { name: asset.name, size: asset.size } : undefined,
         ...(changed ? { progress: undefined } : {}),
       });
+      if (!asset) this.#giveUp();
       // Fast mode on a hub: no pill, the app updates itself (the core is already on this version).
       if (opts.silent && policy?.mode === 'now' && asset) void this.download().then(() => (this.#state.stage === 'ready' ? this.install() : undefined));
     } catch (err) {
@@ -199,6 +225,7 @@ export class UpdateController {
       if (this.#downloadStarted()) return;
       if (opts.silent) this.#set({ stage: before.stage, error: before.error });
       else this.#set({ stage: 'error', error: describeFailure(err) });
+      this.#giveUp();
     } finally {
       this.#checking = false;
     }
@@ -243,6 +270,7 @@ export class UpdateController {
         this.#o.log('warn', 'update download failed', { error: String(err) });
         this.#set({ stage: 'error', error: `Download failed: ${describeFailure(err)}` });
       }
+      this.#giveUp();
     } finally {
       if (current()) this.#abort = null;
     }
@@ -253,6 +281,7 @@ export class UpdateController {
     this.#abort?.abort();
     this.#abort = null;
     this.#set({ stage: 'available', progress: undefined });
+    this.#giveUp();
   }
 
   async install(): Promise<void> {
@@ -264,6 +293,7 @@ export class UpdateController {
     } catch (err) {
       this.#o.log('warn', 'update install failed', { error: String(err) });
       this.#set({ stage: 'error', error: `Install failed: ${err instanceof Error ? err.message : String(err)}` });
+      this.#giveUp();
     }
   }
 

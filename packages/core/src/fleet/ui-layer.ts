@@ -14,6 +14,8 @@ export type UiActivation =
   | { outcome: 'active' }
   /** The app fell back to its bundled ui; `reason` is the app's. */
   | { outcome: 'failed'; reason: string }
+  /** The app is about to update itself to `version`, which brings this ui; it shows then. */
+  | { outcome: 'held'; version: string }
   /** The app hasn't taken the request (it isn't running, or it's slow). */
   | { outcome: 'pending' };
 
@@ -31,6 +33,7 @@ export interface UiLayerTarget {
 interface StateFile {
   current?: { id?: unknown } | null;
   lastFailure?: { id?: unknown; reason?: unknown; at?: unknown } | null;
+  held?: { id?: unknown; version?: unknown } | null;
 }
 
 /** The desktop app's `<dataDir>/ui/`. */
@@ -92,6 +95,7 @@ export class DesktopUiLayers implements UiLayerTarget {
       if (f && f.id === id && typeof f.at === 'string' && Date.parse(f.at) >= since) {
         return { outcome: 'failed', reason: typeof f.reason === 'string' ? f.reason : 'the ui did not load' };
       }
+      if (!existsSync(file) && s?.held?.id === id) return { outcome: 'held', version: String(s.held.version) };
       if (!existsSync(file) && s?.current?.id === id) taken = true;
       else if (!existsSync(file) && taken) return { outcome: 'failed', reason: 'the app went back to another ui' };
       if (Date.now() >= until) return taken ? { outcome: 'active' } : existsSync(file) ? { outcome: 'pending' } : { outcome: 'failed', reason: 'the app refused the ui' };

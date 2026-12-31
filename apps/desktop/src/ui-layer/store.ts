@@ -46,6 +46,11 @@ export interface UiLayerState {
   appVersion?: string;
   /** The last ui that failed to load and why; the app fell back to the bundled ui. */
   lastFailure: UiFailure | null;
+  /**
+   * A ui asked for while the app was about to update itself to `version`, which brings the same ui: the
+   * window doesn't reload onto it first. It is shown after all when that update doesn't happen.
+   */
+  held?: { id: string; version: string };
   updatedAt: string;
 }
 
@@ -180,6 +185,23 @@ export class UiLayerStore {
     return this.writeState({ current: ref, previous: s.current, appVersion: this.appVersion, lastFailure: s.lastFailure });
   }
 
+  /** Keep `id` for later instead of showing it now (`UiLayerState.held`). Throws like `activate`. */
+  hold(id: string, version: string): UiLayerState {
+    const hex = normalizeUiId(id);
+    if (!hex) throw new UiLayerError('bad-id', `not a ui layer id: ${String(id)}`);
+    const refused = this.refusal(this.staged(hex) ?? { id: hex, shellApi: 0 });
+    if (refused) throw refused;
+    return this.writeState({ ...this.readState(), held: { id: hex, version } });
+  }
+
+  /** The held ui, which is no longer held; null when there is none. */
+  takeHeld(): { id: string; version: string } | null {
+    const { held, ...s } = this.readState();
+    if (!held) return null;
+    this.writeState(s);
+    return held;
+  }
+
   /** Back to `previous` (the bundled ui when there is none, or it can no longer be served). */
   revert(): UiLayerState {
     const s = this.readState();
@@ -191,7 +213,7 @@ export class UiLayerStore {
   fail(id: string, reason: string): UiLayerState {
     const s = this.readState();
     const lastFailure = { id, reason, at: this.now().toISOString() };
-    return this.writeState({ current: s.current?.id === id ? null : s.current, previous: s.previous, appVersion: this.appVersion, lastFailure });
+    return this.writeState({ current: s.current?.id === id ? null : s.current, previous: s.previous, appVersion: this.appVersion, lastFailure, ...(s.held ? { held: s.held } : {}) });
   }
 
   /**
@@ -203,7 +225,7 @@ export class UiLayerStore {
     const s = this.readState();
     if (!s.current) return null;
     if (s.appVersion !== undefined && s.appVersion !== this.appVersion) {
-      this.writeState({ current: null, previous: null, lastFailure: s.lastFailure });
+      this.writeState({ current: null, previous: null, lastFailure: s.lastFailure, ...(s.held ? { held: s.held } : {}) });
       return null;
     }
     const refused = this.refusal(s.current);
@@ -214,10 +236,10 @@ export class UiLayerStore {
     return s.current;
   }
 
-  /** Remove every staged ui but `current` and `previous`, and stale staging dirs. Returns what it removed. */
+  /** Remove every staged ui but `current`, `previous` and `held`, and stale staging dirs. Returns what it removed. */
   prune(): string[] {
     const s = this.readState();
-    const keep = new Set([s.current?.id, s.previous?.id].filter((x): x is string => !!x));
+    const keep = new Set([s.current?.id, s.previous?.id, s.held?.id].filter((x): x is string => !!x));
     const removed: string[] = [];
     let names: string[];
     try {
@@ -295,5 +317,8 @@ function parseState(v: unknown): UiLayerState {
     updatedAt: typeof r['updatedAt'] === 'string' ? r['updatedAt'] : EMPTY.updatedAt,
   };
   if (typeof r['appVersion'] === 'string') state.appVersion = r['appVersion'];
+  const h = r['held'] as Record<string, unknown> | null | undefined;
+  const heldId = h && typeof h === 'object' ? normalizeUiId(h['id']) : null;
+  if (heldId && typeof h!['version'] === 'string') state.held = { id: heldId, version: h!['version'] };
   return state;
 }

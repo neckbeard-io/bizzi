@@ -671,7 +671,7 @@ export class BizziClient {
         from: before.state,
         url: c.url ? urlHost(c.url) : null,
         ...(c.attempt ? { attempt: c.attempt } : {}),
-        ...(c.lastError && c.state !== 'open' ? { error: c.lastError.code } : {}),
+        ...(c.lastError && c.state !== 'open' ? { error: c.lastError.code, reason: c.lastError.message } : {}),
       });
     }
     for (const l of this.connListeners) this.safe(() => l(c));

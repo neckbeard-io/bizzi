@@ -10,11 +10,18 @@
 // The window moves with a reload of the same URL, so the hash route stays; drafts live in localStorage,
 // which belongs to the `app://bizzi` origin whichever dir serves it.
 //
+// When the app is about to update itself to the build the ui belongs to (`appUpdateTo`), a requested ui is
+// held instead: the new app brings it, so reloading the window first would only blank it a moment before
+// it closes anyway. If that update doesn't happen, the held ui is shown (`releaseHeld`).
+//
 // Electron-free: main/index.ts passes in the window operations.
 
+import { compareSemver } from '../update/semver.ts';
 import type { UiLayerState, UiLayerStore, UiRef, UiRequest } from './store.ts';
 
 export const DEFAULT_READY_TIMEOUT_MS = 20_000;
+/** A held ui is shown after this long even if nobody said the app's update failed. */
+export const HOLD_MAX_MS = 10 * 60_000;
 
 export interface UiLayerHostOptions {
   store: UiLayerStore;
@@ -25,6 +32,8 @@ export interface UiLayerHostOptions {
   log: (level: 'info' | 'warn' | 'error', msg: string, fields?: Record<string, unknown>) => void;
   /** The active ui changed (activate, revert, fallback): e.g. tell the core the new ui id. */
   onChange?: (active: UiRef | null, state: UiLayerState) => void;
+  /** The version the app is about to install over itself without asking, or null. */
+  appUpdateTo?: () => string | null;
   readyTimeoutMs?: number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (t: unknown) => void;
@@ -50,9 +59,11 @@ export class UiLayerHost implements UiLayerApi {
   private active: UiRef | null;
   private trial: unknown = null;
   private trialId: string | null = null;
+  private holdTimer: unknown = null;
 
   constructor(o: UiLayerHostOptions) {
     this.o = o;
+    this.settleHeld();
     this.active = o.store.resolve();
     const s = o.store.readState();
     if (this.active) o.log('info', 'serving a downloaded ui', { uiId: this.active.id });
@@ -150,11 +161,56 @@ export class UiLayerHost implements UiLayerApi {
   /** Apply a request from another process. Errors are logged, not thrown. */
   applyRequest(req: UiRequest): void {
     try {
-      if (req.action === 'activate') this.activateUi(req.id);
+      const appVersion = req.action === 'activate' ? (this.o.appUpdateTo?.() ?? null) : null;
+      if (req.action === 'activate' && appVersion && req.id !== this.activeUiId()) this.hold(req.id, appVersion);
+      else if (req.action === 'activate') this.activateUi(req.id);
       else this.revertUi();
     } catch (err) {
       this.o.log('warn', 'ui layer request refused', { request: req, error: err instanceof Error ? err.message : String(err), code: (err as { code?: string }).code });
     }
+  }
+
+  /** The app isn't updating itself after all: show the ui that waited for it, if any. */
+  releaseHeld(): void {
+    this.endHold();
+    const held = this.o.store.takeHeld();
+    if (held) this.applyHeld(held.id);
+  }
+
+  private hold(id: string, version: string): void {
+    this.o.store.hold(id, version);
+    this.o.log('info', 'ui held; the app is updating itself and brings it', { uiId: id, version });
+    this.endHold();
+    this.holdTimer = (this.o.setTimer ?? setTimeout)(() => {
+      this.holdTimer = null;
+      this.releaseHeld();
+    }, HOLD_MAX_MS);
+    (this.holdTimer as { unref?: () => void } | null)?.unref?.();
+  }
+
+  /** At launch, before there is a window: the app updated (it brings the ui), or it didn't (show the held one). */
+  private settleHeld(): void {
+    const held = this.o.store.takeHeld();
+    if (!held || compareSemver(this.o.store.appVersion, held.version) >= 0) return;
+    try {
+      this.o.store.activate(held.id);
+    } catch (err) {
+      this.o.log('warn', 'held ui refused', { uiId: held.id, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  private applyHeld(id: string): void {
+    this.o.log('info', 'the app did not update itself; showing the held ui', { uiId: id });
+    try {
+      this.activateUi(id);
+    } catch (err) {
+      this.o.log('warn', 'held ui refused', { uiId: id, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  private endHold(): void {
+    if (this.holdTimer !== null) (this.o.clearTimer ?? ((t: unknown) => clearTimeout(t as NodeJS.Timeout)))(this.holdTimer);
+    this.holdTimer = null;
   }
 
   private fallBack(id: string, reason: string, reload: boolean): void {

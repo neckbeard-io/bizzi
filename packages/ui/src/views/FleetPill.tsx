@@ -24,7 +24,7 @@ function loadLater(): Set<string> {
 
 /** The rollouts on the hub, kept current from `rollout.updated` / `updates.changed`. Empty off a hub. */
 function useRollouts(): RolloutInfo[] {
-  const { client, store } = useBizziContext();
+  const { store } = useBizziContext();
   const hub = useBizzi((s) => s.role === 'hub');
   const open = useBizzi((s) => s.connection.state === 'open');
   const [rollouts, setRollouts] = useState<RolloutInfo[]>([]);
@@ -32,10 +32,8 @@ function useRollouts(): RolloutInfo[] {
   useEffect(() => {
     if (!hub || !open) return;
     void load();
-    return client.onEvent((ev) => {
-      if (ev.type === 'rollout.updated' || ev.type === 'updates.changed') void load();
-    });
-  }, [hub, open, client, load]);
+    return store.onUpdatesChanged(['rollout.updated', 'updates.changed'], () => void load());
+  }, [hub, open, store, load]);
   return hub ? rollouts : [];
 }
 

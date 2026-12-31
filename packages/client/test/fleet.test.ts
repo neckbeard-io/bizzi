@@ -53,3 +53,34 @@ test('store: listUpdates answers null on a node, and when the hub has no updates
   hub.server.handlers.set('updates.list', () => ({ builds: [], targets: { dev: '0.2.1-dev.7' }, rollouts: [] }));
   assert.deepEqual((await hub.store.listUpdates())?.targets, { dev: '0.2.1-dev.7' });
 });
+
+test('store: onUpdatesChanged tells once about everything replayed and once per live burst', async (t) => {
+  const server = await FakeServer.start();
+  server.helloRole = 'hub';
+  const old = (n: number) => ({ type: 'updates.changed', data: { n } }) as unknown as Parameters<FakeServer['push']>[1];
+  for (let i = 0; i < 500; i++) server.push('global', old(i));
+  const client = new BizziClient({ backoff: { baseMs: 10, maxMs: 20 }, requestTimeoutMs: 1000 });
+  const store = new BizziStore(client, { scheduler: createManualScheduler() });
+  t.after(async () => {
+    store.dispose();
+    client.close();
+    await server.stop();
+  });
+  let told = 0;
+  const off = store.onUpdatesChanged(['updates.changed'], () => told++);
+  await client.connect(server.url, 'secret');
+  await waitFor(() => client.lastSeq('global') === 500);
+  await waitFor(() => told > 0);
+  assert.equal(told, 1, 'not once per replayed event');
+
+  for (let i = 0; i < 20; i++) server.push('global', old(i));
+  await waitFor(() => told > 1);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(told, 2);
+
+  server.push('global', old(0));
+  await waitFor(() => client.lastSeq('global') === 521);
+  off();
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(told, 2, 'nothing after unsubscribing');
+});

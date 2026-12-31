@@ -50,6 +50,23 @@ export function useMediaQuery(query: string): boolean {
   return useSyncExternalStore(subscribe, () => window.matchMedia(query).matches, () => false);
 }
 
+/**
+ * Whether `active` has held for `ms` without a break. For notices about something that usually passes in a
+ * moment (a dropped connection, a machine restarting onto an update), so they don't flash in and out.
+ */
+export function useLasting(active: boolean, ms: number): boolean {
+  const [lasted, setLasted] = useState(false);
+  useEffect(() => {
+    if (!active) return;
+    const t = setTimeout(() => setLasted(true), ms);
+    return () => {
+      clearTimeout(t);
+      setLasted(false);
+    };
+  }, [active, ms]);
+  return active && lasted;
+}
+
 /** Desktop layout (multi-pane) vs. phone layout (single column + bottom nav). */
 export function useIsWide(): boolean {
   return useMediaQuery('(min-width: 768px)');

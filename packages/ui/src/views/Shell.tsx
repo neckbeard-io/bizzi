@@ -6,7 +6,7 @@ import { ContextMenuHost, GlobalDialogs, ToastHost } from '../components/Context
 import { useBizzi, useBizziContext } from '../app/context.tsx';
 import { quickSwitchStore } from '../app/find.ts';
 import { isMac, useGlobalHotkeys } from '../app/hotkeys.ts';
-import { navigate, useIsWide, useRoute, useTheme } from '../app/hooks.ts';
+import { navigate, useIsWide, useLasting, useRoute, useTheme } from '../app/hooks.ts';
 import type { ThemePref } from '../app/hooks.ts';
 import { useTargetMachineId } from '../app/machine.ts';
 import { sidebarGroupStore, sidebarStore, useSidebarGroupBy, useSidebarPref } from '../app/sidebar.ts';
@@ -52,7 +52,7 @@ const OnePaneView = lazy(() => import('./onepane/OnePaneView.tsx').then((m) => (
 
 /** The Android app follows an update track on its hub and moves onto new ui builds (lib/phoneUpdates.ts). */
 function usePhoneUpdates(open: boolean): void {
-  const { client, store, target, hubToken } = useBizziContext();
+  const { store, target, hubToken } = useBizziContext();
   const hub = useBizzi((s) => s.role === 'hub');
   // Started once the connection first opens; a reconnect later is no "app start" and must not switch the ui.
   const [ready, setReady] = useState(false);
@@ -67,12 +67,12 @@ function usePhoneUpdates(open: boolean): void {
       listUpdates: () => store.listUpdates(),
       hubBase: hubHttpBase(target.hub.hubUrl),
       token: hubToken,
-      onTargetsChanged: (cb) => client.onEvent((ev) => ev.type === 'updates.changed' && cb()),
+      onTargetsChanged: (cb) => store.onUpdatesChanged(['updates.changed'], cb),
       log: (level, message, fields) => createUiLogger({ component: 'phone-updates' }).log(level, message, fields),
       storage: { load: loadString, save: saveString },
       doc: document,
     });
-  }, [ready, client, store, target, hubToken]);
+  }, [ready, store, target, hubToken]);
 }
 
 export function Shell(props: { onFatal: (message: string) => void }): ReactNode {
@@ -133,9 +133,9 @@ export function Shell(props: { onFatal: (message: string) => void }): ReactNode 
       <div className="flex h-full flex-col">
         <div className="flex min-h-0 flex-1">
           <Sidebar route={shown} />
-          <main className="flex min-w-0 flex-1 flex-col">
+          <main className="relative flex min-w-0 flex-1 flex-col">
             {inset ? null : <TitleBarStrip className="bg-panel" />}
-            <ConnectionBanner />
+            <ConnectionNotice />
             <div className="min-h-0 flex-1">
               <PanesArea focusedRoute={shown} redirect={(r) => desktopRedirect(r, true, target ?? firstMachine)} render={renderRoute} />
             </div>
@@ -150,9 +150,9 @@ export function Shell(props: { onFatal: (message: string) => void }): ReactNode 
     );
   }
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col">
       {inset ? null : <TitleBarStrip className="bg-panel" />}
-      <ConnectionBanner />
+      <ConnectionNotice />
       <div className="min-h-0 flex-1">{main}</div>
       {fullScreen ? null : <BottomNav route={shown} />}
       <AddWorkspaceDialog />
@@ -242,32 +242,35 @@ function WindowSwitch(): ReactNode {
   return null;
 }
 
-function ConnectionBanner(): ReactNode {
+/** A drop shorter than this (the hub restarting, a network change) shows only in the sidebar's status dot. */
+const RECONNECT_GRACE_MS = 4_000;
+
+/** Floats over the page, under its header, so nothing moves when the connection comes and goes. */
+function ConnectionNotice(): ReactNode {
   const { client, target } = useBizziContext();
   const conn = useBizzi((s) => s.connection);
-  const [, tick] = useState(0);
-  useEffect(() => {
-    if (conn.state !== 'reconnecting') return;
-    const t = setInterval(() => tick((n) => n + 1), 1000);
-    return () => clearInterval(t);
-  }, [conn.state]);
-  if (conn.state !== 'reconnecting') return null;
-  const secs = conn.nextRetryAt ? Math.max(0, Math.ceil((conn.nextRetryAt - Date.now()) / 1000)) : 0;
+  const show = useLasting(conn.state === 'reconnecting', RECONNECT_GRACE_MS);
+  if (!show) return null;
+  const link = 'shrink-0 font-medium underline-offset-2 hover:underline';
   return (
-    <div className="flex items-center gap-2 border-b border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-warn">
-      <Spinner size={12} />
-      <span className="min-w-0 flex-1 truncate">
-        {conn.sessions > 0 ? 'Connection lost' : target.hub ? 'Cannot reach the hub' : "Cannot reach this computer's bizzi"}
-        {conn.lastError ? ` (${conn.lastError.message})` : ''}. Retrying{secs > 0 ? ` in ${secs}s` : '…'}
-      </span>
-      <button type="button" className="font-medium underline-offset-2 hover:underline" onClick={() => client.reconnectNow()}>
-        Retry now
-      </button>
-      {target.hub && !target.mock && hasLocalNode() ? (
-        <button type="button" className="font-medium underline-offset-2 hover:underline" onClick={() => switchWindowTo('local')}>
-          Open this computer
+    <div className="pointer-events-none absolute inset-x-0 top-16 z-40 flex justify-center px-3" role="status" aria-live="polite" data-connection-notice>
+      <div
+        className="pointer-events-auto flex max-w-full items-center gap-2.5 rounded-full border border-warn/40 bg-panel px-3.5 py-1.5 text-xs text-warn shadow-lg"
+        title={conn.lastError?.message}
+      >
+        <Spinner size={12} />
+        <span className="min-w-0 truncate">
+          {conn.sessions > 0 ? 'Connection lost' : target.hub ? 'Cannot reach the hub' : "Cannot reach this computer's bizzi"}. Reconnecting…
+        </span>
+        <button type="button" className={link} onClick={() => client.reconnectNow()}>
+          Retry now
         </button>
-      ) : null}
+        {target.hub && !target.mock && hasLocalNode() ? (
+          <button type="button" className={link} onClick={() => switchWindowTo('local')}>
+            Open this computer
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -364,7 +367,9 @@ function Sidebar(props: { route: Route }): ReactNode {
   const activeMachine = props.route.name === 'machine' ? (props.route.machineId ?? selected) : null;
   const activeSession = props.route.name === 'session' ? props.route.sessionId : null;
   const groupBy = useSidebarGroupBy();
-  const status = conn === 'open' ? (target.source === 'mock' ? `mock ${role ?? ''}` : role === 'hub' ? `hub${hubName ? ` · ${hubName}` : ''}` : 'connected') : conn;
+  // A short drop changes only the dot: the text sets the sidebar's automatic width, which would jump with it.
+  const dropped = useLasting(conn === 'reconnecting', RECONNECT_GRACE_MS);
+  const status = conn === 'open' || (conn === 'reconnecting' && !dropped && role !== null) ? (target.source === 'mock' ? `mock ${role ?? ''}` : role === 'hub' ? `hub${hubName ? ` · ${hubName}` : ''}` : 'connected') : conn;
 
   const pref = useSidebarPref();
   const windowWidth = useWindowWidth();
