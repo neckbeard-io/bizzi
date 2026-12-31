@@ -8,7 +8,7 @@ import { z } from 'zod';
 import type { BizziNode } from '@bizzi/core';
 import { DEFAULT_READ_TOKENS, DEFAULT_WAIT_MS, MAX_READ_TOKENS, MAX_WAIT_MS, WAIT_UNTIL, type WaitUntil } from '@bizzi/core';
 import { OVERVIEW_DEFAULT_LIMIT, OVERVIEW_MAX_LIMIT, type OverviewResult } from '@bizzi/core';
-import { AGENT_KINDS, BizziError, type AgentKind, type SessionInfo, type SessionStatus } from '@bizzi/protocol';
+import { AGENT_KINDS, BizziError, type AgentKind, type HelperModels, type HelperStartResult, type SessionInfo, type SessionStatus } from '@bizzi/protocol';
 
 /** machines_list: how bizzi runs on each machine (MachineInfo.install). */
 const INSTALL_LABEL = { desktop: 'desktop app', host: 'host install', container: 'container' } as const;
@@ -28,9 +28,13 @@ export const SERVER_INSTRUCTIONS = [
     'machine, or on another of the user\'s machines, that the user can watch, steer and stop. Use one to get a second ' +
     'opinion (e.g. ask Codex to review your change), to run independent work in parallel, ideally in its own worktree, ' +
     'or to use another machine (machines_list shows them: a Mac for Xcode builds and screenshots, a server for long runs).',
-  'Typical flow: session_start with a self-contained prompt (the helper does not see your conversation) → ' +
-    'session_wait until "done" → session_read for a structured summary (final message, changed files, tool counts, ' +
+  'Typical flow: session_start with a self-contained prompt (the helper does not see your conversation), carry on or end ' +
+    'your turn, and bizzi messages you when the helper finishes, fails or needs the user → session_read for a structured summary (final message, changed files, tool counts, ' +
     'stop reason). Ask session_read for detail "diff" (one file) or "full" only when the summary is not enough.',
+  'bizzi cannot message you about a helper on another machine, or when you are a pipeline stage: use session_wait for ' +
+    'those (session_start says which it is). If you are a helper yourself, session_wait too: ending your turn tells ' +
+    'whoever started you that you are done. You are not messaged about a helper you already waited on, read or stopped.',
+  'To pick a model or effort for a helper, take the names from agent_models; leave them out for the agent\'s default.',
   'Helpers count against limits (depth, concurrency, budget). Stop helpers you no longer need with session_stop. ' +
     "A helper's approvals and questions go to the user; session_wait tells you when it is waiting on them. If the user " +
     'opted in (parentAnswersApprovals), session_wait also lists them with what you may do, and session_answer answers ' +
@@ -51,10 +55,11 @@ export const SERVER_INSTRUCTIONS = [
 /** Short note appended to the system prompt of sessions that get these tools. */
 export const TOOLS_NOTE =
   'You can start helper sessions with the bizzi-agents MCP tools (session_start, session_wait, session_read, ' +
-  'session_send, session_answer, session_stop, sessions_list, machines_list, workspace_add): any installed agent on this ' +
+  'session_send, session_answer, session_stop, sessions_list, agent_models, machines_list, workspace_add): any installed agent on this ' +
   'machine, optionally in a git worktree (`worktree: "<branch>"`), in another folder you register with workspace_add, or ' +
   'on another online machine (`machine: "<name>"`). Give helpers ' +
-  'self-contained prompts, read their structured results instead of asking for transcripts, and stop them when done. ' +
+  'self-contained prompts, read their structured results instead of asking for transcripts, and stop them when done. bizzi messages you when one ' +
+  'finishes, fails or needs the user, so end your turn instead of waiting, unless session_start says otherwise. ' +
   'sessions_overview and session_peek show every other session on this machine (read-only), e.g. to check that nothing ' +
   'is left uncommitted or waiting on the user. native_sessions_list plus session_start `resume` pick up an earlier ' +
   'conversation of an agent, including one started outside bizzi.';
@@ -99,6 +104,7 @@ function helperSummary(s: SessionInfo, self?: string): Record<string, unknown> {
     ...(s.scope ? { scope: s.scope } : {}),
     ...(s.depth !== undefined ? { depth: s.depth } : {}),
     ...(s.model ? { model: s.model } : {}),
+    ...(s.effort ? { effort: s.effort } : {}),
     ...(s.permissionMode ? { permissionMode: s.permissionMode } : {}),
     ...(s.budget ? { budget: s.budget } : {}),
   };
@@ -150,7 +156,8 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
       title: 'Start a helper session',
       description:
         'Start a helper session with any agent installed on this machine (or on `machine`) and send it `prompt`. Returns ' +
-        'its sessionId right away; use session_wait / session_read for the result. The helper starts fresh: put ' +
+        'its sessionId right away. bizzi messages you when it finishes, fails or needs the user, so you can end your turn ' +
+        'meanwhile (`notify` in the result; when false, use session_wait); session_read gives the result. The helper starts fresh: put ' +
         'everything it needs in the prompt. `worktree: "<branch>"` runs it in a git worktree of the workspace (created ' +
         'if needed) so its edits stay separate. `scope: "child"` (default) is a helper of yours: listed under you, and ' +
         'it stops when you stop. "detached" hands the work off: it outlives you and the user finds it as a session of ' +
@@ -158,7 +165,8 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
         'the files (commit and push anything it should see first); an offline machine fails right away. The user is asked first (unless they turned that off): the call waits for ' +
         'their answer, and tells you when they decline. ' +
         '`resume: "<ref>"` continues one of the agent\'s own earlier conversations (see native_sessions_list) instead ' +
-        'of starting fresh; `prompt` is then the next message in it.',
+        'of starting fresh; `prompt` is then the next message in it. ' +
+        'agent_models lists the valid `model` and `effort` values per agent; `notes` in the result says when the helper runs something else than you asked for.',
       inputSchema: {
         agent: agentSchema.describe('claude, codex, opencode, agy or shell.'),
         prompt: z.string().min(1).describe('The task, self-contained.'),
@@ -168,9 +176,9 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
           .optional()
           .describe('Workspace id or path registered on the target machine (register a new folder with workspace_add first). Default: yours, or on another machine the one linked to yours (same repository).'),
         worktree: z.string().optional().describe('Branch name: run in a worktree of the workspace on this branch.'),
-        model: z.string().optional(),
+        model: z.string().optional().describe("A model id from agent_models. The agent's own form with the effort at the end (gemini-4-carbon-high) works too. An unknown name is refused, with the valid ones. Default: the agent's."),
         permissionMode: z.string().optional().describe("Agent permission mode; clamped to be no looser than yours. Omit it to use yours (same agent) or the agent's default."),
-        effort: z.string().optional(),
+        effort: z.string().optional().describe('An effort level the model takes (see agent_models); others are refused.'),
         scope: z.enum(['child', 'detached']).optional().describe('child (default): your helper. detached: a handoff, a session of its own.'),
         title: z.string().optional().describe('Shown in the session list. Default: the start of the prompt.'),
         resume: z
@@ -207,14 +215,16 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
         const r = await keepAlive(extra, 'waiting for the user', start);
         const s = r.session;
         const where = r.workspace.kind === 'worktree' ? `worktree ${r.workspace.path} (branch ${r.workspace.branch})` : r.workspace.path;
-        const lines = [`Started helper ${s.id} (${s.agent}, ${s.scope}) in ${where}${r.queued ? ' — queued until a helper slot frees up' : ''}.`];
+        const runs = [s.agent, ...(s.model ? [s.effort ? `${s.model} at ${s.effort} effort` : s.model] : []), s.scope].join(', ');
+        const lines = [`Started helper ${s.id} (${runs}) in ${where}${r.queued ? ' — queued until a helper slot frees up' : ''}.`];
         for (const n of r.notes) lines.push(`Note: ${n}`);
-        lines.push('Next: session_wait { sessionId, until: "done" }, then session_read.');
+        lines.push(nextStep(r, node.machine.id));
         return text(lines.join('\n'), {
           ...helperSummary(s),
           workspacePath: r.workspace.path,
           ...(r.workspace.branch ? { branch: r.workspace.branch } : {}),
           queued: r.queued,
+          notify: r.notify === true,
           notes: r.notes,
         });
       } catch (err) {
@@ -227,13 +237,22 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
     'session_send',
     {
       title: 'Send a helper a message',
-      description: 'Start a new turn in one of your helpers (it must not be mid-turn; check with session_wait first).',
+      description:
+        'Send one of your helpers a message, at any time. Between turns it starts a new one. Mid-turn it goes into the ' +
+        "running turn, so the helper takes it into account as it works (Claude, Codex, OpenCode and agy all do); when an " +
+        'agent can\'t take it then, it is queued and sent as soon as the turn ends. `delivery` says which: "started", ' +
+        '"steered" or "queued". To make it drop what it is doing, use session_interrupt first.',
       inputSchema: { sessionId: sessionIdSchema, text: z.string().min(1) },
     },
     async (args) => {
       try {
         const r = await orch.send(callerId, args.sessionId, [{ type: 'text', text: args.text }]);
-        return text(`Sent; turn ${r.turnId} started.`, { turnId: r.turnId });
+        const said = {
+          started: `Sent; turn ${r.turnId} started.`,
+          steered: `Sent into the running turn ${r.turnId}; the helper picks it up as it works.`,
+          queued: "Queued: the helper can't take a message mid-turn, so it gets this one as soon as its turn ends.",
+        }[r.delivery ?? 'started'];
+        return text(said, { ...r });
       } catch (err) {
         return errorResult(err);
       }
@@ -262,7 +281,9 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
     {
       title: 'Wait for a helper',
       description:
-        'Block until a helper reaches a state, then return only the state and a one-line reason. until: "done" = its ' +
+        'You rarely need this: bizzi messages you when a helper finishes, fails or needs the user (unless session_start ' +
+        'said `notify: false`, as for one on another machine). Use it when you cannot go on without the result, or are a ' +
+        'helper yourself. Block until a helper reaches a state, then return only the state and a one-line reason. until: "done" = its ' +
         'turn finished or it ended (keeps waiting while the user answers its approvals); "idle" = it stopped working ' +
         '(finished, or waiting on the user); "waiting" = it needs the user (approval, question, budget); "ended". ' +
         'When you may answer its approvals (parentAnswersApprovals), "done" also returns for a new one you may answer, ' +
@@ -283,6 +304,7 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
         for (const p of r.pending ?? []) {
           lines.push(`- ${p.type} ${p.id}: ${p.title} — you may ${p.parentMay.join(' or ')}${p.note ? ` (${p.note})` : ''}`);
         }
+        for (const n of r.notes ?? []) lines.push(`Note: ${n}`);
         return text(lines.join('\n'), { ...r });
       } catch (err) {
         return errorResult(err);
@@ -491,6 +513,28 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
     },
   );
 
+  server.registerTool(
+    'agent_models',
+    {
+      title: "List an agent's models",
+      description:
+        'The models an agent offers and the effort levels each one takes: the valid `model` and `effort` values for ' +
+        'session_start. Asks the installed agent on this machine, or on `machine` (its list can differ).',
+      inputSchema: {
+        agent: agentSchema,
+        machine: z.string().optional().describe('Machine name or id (see machines_list). Default: this machine.'),
+      },
+    },
+    async (args) => {
+      try {
+        const r = await orch.modelsOn(args.agent, args.machine);
+        return text(modelsText(r), { ...r });
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
   // ---- every session on this node, read-only (not just your helpers)
   server.registerTool(
     'sessions_overview',
@@ -565,6 +609,28 @@ export function createAgentsMcpServer(node: BizziNode, callerId: string, opts: A
   );
 
   return server;
+}
+
+/** What the caller does after session_start: carry on and be told, or wait. */
+function nextStep(r: HelperStartResult, self: string): string {
+  const s = r.session;
+  const wait = 'session_wait { sessionId, until: "done" }, then session_read.';
+  if (s.scope === 'detached' && !r.notify) return 'It carries on without you, and you are not told how it ends.';
+  if (!r.notify) return `Next: ${wait} bizzi can't message you about it${s.machineId !== self ? ' (it runs on another machine)' : ''}.`;
+  if ((s.depth ?? 1) > 1) return `Next: ${wait} You are a helper yourself, so don't end your turn before you have its result.`;
+  return 'bizzi messages you when it finishes, fails or needs the user: carry on, or end your turn. session_wait only if you need the result before you can go on.';
+}
+
+/** One line per model: its id, what an alias stands for, its name and its effort levels. */
+export function modelsText(r: HelperModels): string {
+  if (r.models.length === 0) return `${r.agent} did not list any models${r.efforts?.length ? `. Effort levels: ${r.efforts.join(', ')}` : ''}.`;
+  return r.models
+    .map((m) => {
+      const efforts = m.efforts ?? r.efforts ?? [];
+      const about = [m.resolvesTo && m.resolvesTo !== m.id ? `= ${m.resolvesTo}` : '', m.label ?? '', m.isDefault ? 'default' : ''].filter(Boolean).join(', ');
+      return `${m.id}${about ? ` (${about})` : ''}: ${efforts.length ? `effort ${efforts.join(', ')}` : 'no effort setting'}`;
+    })
+    .join('\n');
 }
 
 /** One block per session: the head line, then the prompt, reply and what it waits on. */

@@ -233,12 +233,13 @@ describe('AcpAdapter (agy preset, fake agent)', () => {
     assert.deepEqual(log.ofType('session.status'), [{ status: 'ended' }]);
   });
 
-  it('lists models from the config options, preferring a live session’s list', async () => {
+  it('lists models with the thinking levels of each one, whatever a live session runs', async () => {
     const a = fakeAdapter();
     const models = await a.listModels();
     assert.deepEqual(models, [
       { id: 'fast-1', label: 'Fast One', isDefault: true, efforts: ['low', 'high'] },
-      { id: 'smart-2', label: 'Smart Two', efforts: ['low', 'high'] },
+      { id: 'smart-2', label: 'Smart Two', efforts: ['low', 'high', 'xhigh'] },
+      { id: 'plain-3', label: 'Plain Three', efforts: [] },
     ]);
   });
 

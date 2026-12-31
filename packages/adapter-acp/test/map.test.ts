@@ -5,6 +5,7 @@ import {
   approvalOptions,
   formContent,
   formQuestions,
+  mergeModels,
   modelsFromConfig,
   optionFor,
   toAcpMcpServers,
@@ -75,6 +76,15 @@ describe('ACP mapping', () => {
     ]);
     assert.deepEqual(models, [{ id: 'a' }, { id: 'b', label: 'Bee', description: 'the bee', isDefault: true }]);
     assert.deepEqual(modelsFromConfig(undefined), []);
+  });
+
+  it('gives thinking levels only to the model they belong to, and keeps the listed default', () => {
+    const live = modelsFromConfig([
+      { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'b', options: [{ value: 'a', name: 'a' }, { value: 'b', name: 'b' }] },
+      { id: 'thought_level', name: 'Level', category: 'thought_level', type: 'select', currentValue: 'low', options: [{ value: 'low', name: 'Low' }] },
+    ]);
+    assert.deepEqual(live, [{ id: 'a' }, { id: 'b', isDefault: true, efforts: ['low'] }]);
+    assert.deepEqual(mergeModels([{ id: 'a', isDefault: true, efforts: ['low', 'xhigh'] }], live), [{ id: 'a', efforts: ['low', 'xhigh'], isDefault: true }, { id: 'b', efforts: ['low'] }]);
   });
 
   it('turns a form into questions and answers into typed content', () => {

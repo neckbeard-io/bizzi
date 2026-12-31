@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { BizziError, sessionChannel, type SessionInfo } from '@bizzi/protocol';
-import { createNode, hiveChange, type BizziNode } from '../src/index.ts';
+import { createNode, helperChange, type BizziNode } from '../src/index.ts';
 import { FakeAdapter } from '../src/testing/index.ts';
 import { tempDir, waitFor } from './helpers.ts';
 
-async function setup(t: import('node:test').TestContext, hiveWake: { batchMs?: number; maxWakes?: number } = { batchMs: 20 }) {
+async function setup(t: import('node:test').TestContext, helperWake: { batchMs?: number; maxWakes?: number } = { batchMs: 20 }) {
   const tmp = tempDir();
   const fake = new FakeAdapter();
   const node = await createNode({
@@ -15,7 +15,7 @@ async function setup(t: import('node:test').TestContext, hiveWake: { batchMs?: n
     version: '0.0.0-test',
     machineName: 'test-machine',
     interruptGraceMs: 200,
-    hiveWake,
+    helperWake,
   });
   t.after(async () => {
     await node.close();
@@ -48,14 +48,16 @@ function autoTurns(node: BizziNode, id: string): string[] {
     .flatMap((e) => (e.type === 'turn.started' && e.data.auto ? [e.data.input.map((b) => (b.type === 'text' ? b.text : '')).join('')] : []));
 }
 
-test('hiveChange: done after running, waiting, failed; nothing else', () => {
-  assert.equal(hiveChange('running', 'idle'), 'done');
-  assert.equal(hiveChange('starting', 'idle'), undefined, 'an agent coming up is not a finished turn');
-  assert.equal(hiveChange('running', 'waiting_approval'), 'waiting');
-  assert.equal(hiveChange('idle', 'waiting_input'), 'waiting');
-  assert.equal(hiveChange('running', 'failed'), 'failed');
-  assert.equal(hiveChange('idle', 'idle'), undefined);
-  assert.equal(hiveChange('running', 'ended'), undefined);
+test('helperChange: done after running, waiting, failed; nothing else', () => {
+  assert.equal(helperChange('running', 'idle'), 'done');
+  assert.equal(helperChange('starting', 'idle'), undefined, 'an agent coming up is not a finished turn');
+  assert.equal(helperChange('running', 'waiting_approval'), 'waiting');
+  assert.equal(helperChange('idle', 'waiting_input'), 'waiting');
+  assert.equal(helperChange('running', 'failed'), 'failed');
+  assert.equal(helperChange('idle', 'idle'), undefined);
+  assert.equal(helperChange('running', 'ended'), undefined);
+  assert.equal(helperChange('waiting_approval', 'idle', true), 'done', 'interrupted while it waited');
+  assert.equal(helperChange('waiting_input', 'idle'), undefined, 'a login, not a turn');
 });
 
 test('one hive per workspace; it gets the hive defaults; ended ones make room, reopening checks again', async (t) => {
@@ -142,14 +144,6 @@ test('the hive is woken when a helper finishes, with its reply, once, and not fo
   await orch.read(hive.id, h.session.id);
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(autoTurns(node, hive.id).length, 1, 'already read: no wake');
-
-  // An ordinary parent isn't woken.
-  const { session: plain } = await node.call('session.create', { workspaceId: workspace.id, agent: 'claude' });
-  await idle(node, plain.id);
-  const ph = await orch.startHelper(plain.id, { agent: 'claude', prompt: 'hi' });
-  await idle(node, ph.session.id);
-  await new Promise((r) => setTimeout(r, 150));
-  assert.deepEqual(autoTurns(node, plain.id), []);
 });
 
 test('changes that land while the hive works wait for its turn to end, batched into one message', async (t) => {
@@ -167,7 +161,7 @@ test('changes that land while the hive works wait for its turn to end, batched i
   assert.equal(turns.length, 1);
   assert.match(turns[0]!, /^\[bizzi\] 2 helpers changed:/);
   assert.match(turns[0]!, new RegExp(`\\(${a.session.id}\\) is done`));
-  assert.match(turns[0]!, new RegExp(`\\(${b.session.id}\\) is done`));
+  assert.match(turns[0]!, new RegExp(`\\(${b.session.id}\\) stopped with an error: broke it`));
 });
 
 test('bizzi stops waking the hive after maxWakes in a row, and a message from the user resets it', async (t) => {

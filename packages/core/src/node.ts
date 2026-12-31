@@ -112,7 +112,7 @@ export interface NodeOptions {
   /** Grace period for adapters to confirm an interrupt (default 15 s). */
   interruptGraceMs?: number;
   /** Waking a hive (spec §12.6): batch window and wakes in a row (tests shorten them). */
-  hiveWake?: { batchMs?: number; maxWakes?: number };
+  helperWake?: { batchMs?: number; maxWakes?: number };
   /** Service extensions (provisioning, knowledge, secrets…); started in order, stopped in reverse. */
   extensions?: NodeExtension[];
   /** Workspace picker (fs.browse / fs.complete / fs.suggest) overrides; tests set `home` and `caseInsensitive`. */
@@ -287,6 +287,7 @@ const MACHINE_TARGET_METHODS: ReadonlySet<string> = new Set([
   'helper.wait',
   'helper.read',
   'helper.workspace',
+  'helper.models',
   'fork.prepare',
   'fork.receive',
 ] satisfies DispatchMethod[]);
@@ -462,7 +463,7 @@ export async function createNode(opts: NodeOptions): Promise<BizziNode> {
       machine,
       hub,
       prefs: () => readPrefs(),
-      ...(opts.hiveWake ? { hiveWake: opts.hiveWake } : {}),
+      ...(opts.helperWake ? { helperWake: opts.helperWake } : {}),
     });
     const restarts = new Restarts({ sessions, registry, bus, logger });
     for (const ext of opts.extensions ?? []) if (ext.prepareStart) startHooks.push(ext.prepareStart);
@@ -1071,6 +1072,7 @@ class Node implements BizziNode {
         return this.orchestration.remoteRead(p.caller as NodeCaller, reqString(p, 'parentId'), reqString(p, 'sessionId'), opts);
       },
       'helper.workspace': (p) => this.orchestration.addWorkspaceForRemote(p.caller as NodeCaller, p.parent as HelperParent, p.request as HelperWorkspaceRequest),
+      'helper.models': (p) => this.orchestration.modelsForRemote(p.caller as NodeCaller, reqString(p, 'agent') as AgentKind),
       'fork.prepare': (p) => this.forks.prepare(p.caller as NodeCaller, p as unknown as MethodParams<'fork.prepare'>),
       'fork.receive': (p) => this.forks.receive(p.caller as NodeCaller, p as unknown as MethodParams<'fork.receive'>),
 

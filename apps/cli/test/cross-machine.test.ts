@@ -252,6 +252,12 @@ test('cross-machine helper: start on B, wait, read, send; guardrails, budget, ow
   const r = await orch.startHelper(parent.id, { machine: 'MINI', agent: 'codex', prompt: 'review a.ts', permissionMode: 'full-access' });
   const helper = r.session;
   assert.equal(helper.machineId, b.node.machine.id);
+
+  // The mini's own model list, and a name it doesn't have is refused there.
+  const offered = await orch.modelsOn('codex', 'mini');
+  assert.ok(offered.models.length > 0);
+  await rejectsWith(orch.modelsOn('codex', 'nowhere'), 'not_found');
+  await rejectsWith(orch.startHelper(parent.id, { machine: 'mini', agent: 'codex', prompt: 'x', model: 'no-such-model' }), 'bad_request', new RegExp(offered.models[0]!.id));
   assert.equal(helper.spawnedBy, parent.id);
   assert.equal(helper.spawnedByMachineId, a.node.machine.id);
   assert.equal(helper.depth, 1);

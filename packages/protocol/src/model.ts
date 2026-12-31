@@ -1431,6 +1431,24 @@ export interface HelperStartResult {
   workspace: WorkspaceInfo;
   queued: boolean;
   notes: string[];
+  /** bizzi messages the parent when the helper finishes, fails or needs the user; else it has to session_wait. */
+  notify?: boolean;
+}
+
+/** What `session_start` takes as `model` and `effort` for an agent on one machine (the `agent_models` tool). */
+export interface HelperModels {
+  agent: AgentKind;
+  models: ModelOption[];
+  /** Effort levels of models that don't list their own; null when the agent has none. */
+  efforts: string[] | null;
+}
+
+/** What became of a `session_send` message. */
+export interface HelperSendResult {
+  /** The turn it is in; absent while it is queued. */
+  turnId?: string;
+  /** started: a new turn · steered: added to the running turn · queued: sent when that turn ends. Absent from older machines (started). */
+  delivery?: 'started' | 'steered' | 'queued';
 }
 
 export type HelperWaitUntil = 'idle' | 'waiting' | 'done' | 'ended';
@@ -1464,6 +1482,8 @@ export interface HelperWaitResult {
   usage?: HelperSpent;
   /** With parentAnswersApprovals: what the helper waits on and what the parent may answer (session_answer). */
   pending?: HelperPendingItem[];
+  /** Something the parent should know, e.g. the agent reports another model than asked for. */
+  notes?: string[];
 }
 
 export interface HelperChangedFile {
@@ -1478,6 +1498,9 @@ export interface HelperReadResult {
   sessionId: string;
   agent: AgentKind;
   state: SessionStatus;
+  /** The model and effort it runs, as the agent reports them. */
+  model?: string;
+  effort?: string;
   /** Pass as `since` next time to read only what's new. */
   cursor: number;
   turns: number;

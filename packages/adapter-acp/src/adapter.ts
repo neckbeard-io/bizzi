@@ -22,7 +22,7 @@ import {
   type StartSessionOptions,
 } from '@bizzi/protocol';
 import { binaryVersion, findBinary } from './locate.ts';
-import { HistoryCollector, modelsFromConfig } from './map.ts';
+import { configOption, currentValue, HistoryCollector, mergeModels, modelsFromConfig } from './map.ts';
 import { ACP_BASE_CAPABILITIES, agyPreset, type AcpAgentPreset } from './presets.ts';
 import { AcpProcess, type SpawnSpec } from './process.ts';
 import { AcpSession } from './session.ts';
@@ -67,7 +67,7 @@ export class AcpAdapter implements AgentAdapter {
   readonly #caps: AgentCapabilities;
   readonly #sessions = new Set<AcpSession>();
   #resolvedPath: string | undefined;
-  /** The model list a live session last reported, so listing models rarely needs a session of its own. */
+  /** The model list once asked for, kept current by what live sessions report. */
   #seenModels: ModelOption[] | undefined;
 
   constructor(preset: AcpAgentPreset, opts: AcpAdapterOptions = {}) {
@@ -137,7 +137,7 @@ export class AcpAdapter implements AgentAdapter {
         interruptTimeoutMs: this.#opts.interruptTimeoutMs ?? 15_000,
         ...(this.#opts.agentTurnQuietMs !== undefined ? { agentTurnQuietMs: this.#opts.agentTurnQuietMs } : {}),
         onModels: (models) => {
-          if (models.length) this.#seenModels = models;
+          if (models.length && this.#seenModels) this.#seenModels = mergeModels(this.#seenModels, models);
         },
       },
       opts,
@@ -188,15 +188,31 @@ export class AcpAdapter implements AgentAdapter {
     }
   }
 
-  /** The agent's model picker (its `model` config option), with the thinking levels each takes. */
+  /**
+   * The agent's model picker (its `model` config option), with the thinking levels each model takes. The
+   * agent only says those for the current model, so a session that never gets a prompt goes through them all.
+   */
   async listModels(ctx?: { env?: Record<string, string> }): Promise<ModelOption[]> {
     if (this.#seenModels?.length) return this.#seenModels.map((m) => ({ ...m }));
     return this.#withProbe('list models', ctx?.env, async (agent, init, scratch, timeout) => {
       const res = await agent.request('session/new', { cwd: scratch, mcpServers: [] }, timeout());
-      if (init.agentCapabilities?.sessionCapabilities?.close) await agent.request('session/close', { sessionId: res.sessionId }, timeout()).catch(() => {});
       const models = modelsFromConfig(res.configOptions);
+      const configId = configOption(res.configOptions, 'model')?.id;
+      try {
+        for (const m of models) {
+          if (m.isDefault || !configId) continue;
+          const set = await agent.request('session/set_config_option', { sessionId: res.sessionId, configId, value: m.id }, timeout());
+          if (currentValue(set.configOptions, 'model') !== m.id) continue;
+          // No levels option while this model is on: it takes none.
+          m.efforts = modelsFromConfig(set.configOptions).find((x) => x.id === m.id)?.efforts ?? [];
+        }
+      } catch (err) {
+        // The names are what matters; a model without levels here is checked against the agent's.
+        this.#opts.logger?.log('debug', 'could not read every model\'s thinking levels', { err });
+      }
+      if (init.agentCapabilities?.sessionCapabilities?.close) await agent.request('session/close', { sessionId: res.sessionId }, timeout()).catch(() => {});
       if (models.length) this.#seenModels = models;
-      return models;
+      return models.map((m) => ({ ...m }));
     });
   }
 

@@ -79,6 +79,8 @@ export interface FakeAdapterOptions {
   /** Overrides merged into the capabilities of every mode. */
   capabilities?: Partial<AgentCapabilities>;
   probe?: Partial<AgentProbe>;
+  /** The model and effort sessions report whatever they were asked for, like an agent that falls back to its default. */
+  runs?: { model?: string; effort?: string };
   script?: FakeScript;
   /** Delay before start() resolves. */
   startDelayMs?: number;
@@ -226,7 +228,7 @@ export class FakeSession implements AdapterSession {
       this.#emit({ type: 'term.output', data: { dataBase64: b64(banner) } });
       return;
     }
-    this.#emit({ type: 'session.info', data: { agentSessionRef: this.#ref, model: this.#model } });
+    this.#emit({ type: 'session.info', data: { agentSessionRef: this.#ref, model: this.#model, ...this.#adapter.options.runs } });
   }
 
   /** Question ids waiting for an answer. */

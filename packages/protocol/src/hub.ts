@@ -194,6 +194,7 @@ export const NODE_RELAYED_METHODS = [
   'helper.wait',
   'helper.read',
   'helper.workspace',
+  'helper.models',
   'fork.prepare',
   'fork.receive',
 ] as const;

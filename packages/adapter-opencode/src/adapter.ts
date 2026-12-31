@@ -179,6 +179,8 @@ export class OpenCodeAdapter implements AgentAdapter {
   readonly sharedProcess: 'owned' | 'external';
   #mcp = new McpRegistry();
   #sessions = new Set<OpenCodeSession>();
+  /** Models in the last complete listing: the same number again needs no second look. */
+  #catalogSize: number | undefined;
   #idleTimer: NodeJS.Timeout | undefined;
 
   constructor(options: OpenCodeAdapterOptions = {}) {
@@ -356,14 +358,18 @@ export class OpenCodeAdapter implements AgentAdapter {
     clearTimeout(this.#idleTimer);
     try {
       const client = await this.server.ensure();
-      // A freshly started server loads its model catalog in the background and answers [] until then.
-      const waits = this.options.modelListRetryMs ?? [250, 500, 1000, 1500, 2000];
+      // A freshly started server loads its catalog in the background: [] first, then its built-in models, and
+      // the providers from the user's config a moment later. Two equal answers in a row mean it is complete.
+      const waits = this.options.modelListRetryMs ?? [250, 250, 500, 1000, 1500, 2000];
       let models = await client.models();
       for (const ms of waits) {
-        if (models.length) break;
+        if (models.length && models.length === this.#catalogSize) break;
         await new Promise((r) => setTimeout(r, ms));
+        const before = models.length;
         models = await client.models();
+        if (models.length && models.length === before) break;
       }
+      this.#catalogSize = models.length;
       // An older server can't say: then no row is marked.
       const def = await client.defaultModel().catch(() => undefined);
       return models

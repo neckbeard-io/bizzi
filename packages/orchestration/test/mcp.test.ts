@@ -11,7 +11,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { createNode, type BizziNode } from '@bizzi/core';
 import { FakeAdapter, defaultScript, type FakeScript } from '@bizzi/core/testing';
-import type { McpServerSpec, SessionInfo } from '@bizzi/protocol';
+import type { McpServerSpec, ModelOption, SessionInfo } from '@bizzi/protocol';
 import { createAgentsMcpServer, createOrchestrationExtension, HIVE_NOTE, MCP_SERVER_NAME, type OrchestrationExtension } from '../src/index.ts';
 
 function tempDir(): { path: string; cleanup: () => void } {
@@ -48,14 +48,14 @@ interface Harness {
   node: BizziNode;
   ext: OrchestrationExtension;
   claude: FakeAdapter;
-  codex: FakeAdapter;
+  codex: FakeAdapter & { listModels?: () => Promise<ModelOption[]> };
   repo: string;
 }
 
 async function harness(t: import('node:test').TestContext): Promise<Harness> {
   const tmp = tempDir();
   const claude = new FakeAdapter({ script });
-  const codex = new FakeAdapter({ agent: 'codex', script, capabilities: { permissionModes: ['read-only', 'untrusted', 'auto', 'full-access'] } });
+  const codex: Harness['codex'] = new FakeAdapter({ agent: 'codex', script, capabilities: { permissionModes: ['read-only', 'untrusted', 'auto', 'full-access'] } });
   const ext = createOrchestrationExtension();
   const node = await createNode({ dataDir: join(tmp.path, 'data'), adapters: [claude, codex], version: '0', interruptGraceMs: 200, extensions: [ext] });
   t.after(async () => {
@@ -106,7 +106,7 @@ test('bizzi-agents MCP: Claude asks Codex to review in a worktree, waits, reads 
   const { session: parent, workspace, client } = await parentWithClient(t, h, { permissionMode: 'acceptEdits' });
 
   const tools = (await client.listTools()).tools.map((x) => x.name).sort();
-  assert.deepEqual(tools, ['machines_list', 'native_sessions_list', 'session_answer', 'session_interrupt', 'session_peek', 'session_read', 'session_send', 'session_start', 'session_stop', 'session_wait', 'sessions_list', 'sessions_overview', 'workspace_add']);
+  assert.deepEqual(tools, ['agent_models', 'machines_list', 'native_sessions_list', 'session_answer', 'session_interrupt', 'session_peek', 'session_read', 'session_send', 'session_start', 'session_stop', 'session_wait', 'sessions_list', 'sessions_overview', 'workspace_add']);
 
   const started = await call(client, 'session_start', {
     agent: 'codex',
@@ -485,4 +485,55 @@ test("a hive's system prompt carries the hive instruction from its first start; 
   assert.ok(parts.some((p) => p.label === 'Hive instruction'));
   const plainStart = h.claude.starts.find((s) => s.sessionId === plain.id);
   assert.ok(!plainStart?.systemPromptAppend?.includes(HIVE_NOTE));
+});
+
+test('session_start checks model and effort, and agent_models lists what it takes', async (t) => {
+  const h = await harness(t);
+  h.codex.listModels = async () => [
+    { id: 'gemini-4-neon', label: 'Gemini Neon', isDefault: true, efforts: ['low', 'high', 'xhigh'] },
+    { id: 'gemini-4-carbon', label: 'Gemini Carbon', efforts: ['low', 'high'] },
+    { id: 'orchestrator', efforts: [] },
+  ];
+  const { client } = await parentWithClient(t, h);
+  const list = await call(client, 'agent_models', { agent: 'codex' });
+  assert.equal(textOf(list), 'gemini-4-neon (Gemini Neon, default): effort low, high, xhigh\ngemini-4-carbon (Gemini Carbon): effort low, high\norchestrator: no effort setting');
+  assert.equal((list.structuredContent!.models as unknown[]).length, 3);
+
+  const bad = await call(client, 'session_start', { agent: 'codex', prompt: 'hi', model: 'gemini-9' });
+  assert.equal(bad.isError, true);
+  assert.match(textOf(bad), /has no model "gemini-9".*Valid models: gemini-4-neon, gemini-4-carbon, orchestrator/);
+  const ok = await call(client, 'session_start', { agent: 'codex', prompt: 'hi', model: 'gemini-4-carbon-high' });
+  assert.equal(ok.isError, undefined, textOf(ok));
+  assert.equal(ok.structuredContent!.model, 'gemini-4-carbon');
+  assert.equal(ok.structuredContent!.effort, 'high');
+  const start = (await client.listTools()).tools.find((x) => x.name === 'session_start')!;
+  assert.match(start.description!, /agent_models/);
+});
+
+test('session_send says whether a mid-turn message was steered or queued', async (t) => {
+  const h = await harness(t);
+  const { client } = await parentWithClient(t, h);
+  const start = async () => (await call(client, 'session_start', { agent: 'codex', prompt: '/slow 250' })).structuredContent!.sessionId as string;
+  const steered = await call(client, 'session_send', { sessionId: await start(), text: 'wider' });
+  assert.equal(steered.structuredContent!.delivery, 'steered', textOf(steered));
+  assert.match(textOf(steered), /into the running turn/);
+  h.codex.options.capabilities = { ...h.codex.options.capabilities, steer: false };
+  const queued = await call(client, 'session_send', { sessionId: await start(), text: 'wider' });
+  assert.deepEqual(queued.structuredContent, { delivery: 'queued' });
+  assert.match(textOf(queued), /as soon as its turn ends/);
+});
+
+test('session_start says whether bizzi will message the caller or it has to wait', async (t) => {
+  const h = await harness(t);
+  const { client, workspace } = await parentWithClient(t, h);
+  const child = await call(client, 'session_start', { agent: 'claude', prompt: 'hi' });
+  assert.equal(child.structuredContent!.notify, true);
+  assert.match(textOf(child), /bizzi messages you when it finishes, fails or needs the user/);
+  const handed = await call(client, 'session_start', { agent: 'claude', prompt: 'hi', scope: 'detached' });
+  assert.equal(handed.structuredContent!.notify, false);
+  assert.match(textOf(handed), /not told how it ends/);
+  const stage = await parentWithClient(t, h, { group: 'pl_1', workspaceId: workspace.id });
+  const s = await call(stage.client, 'session_start', { agent: 'claude', prompt: 'hi' });
+  assert.equal(s.structuredContent!.notify, false);
+  assert.match(textOf(s), /Next: session_wait/);
 });

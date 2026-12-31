@@ -64,6 +64,8 @@ export class FakeOpenCode {
   readonly sessions = new Map<string, FakeSession>();
   /** Message history returned by GET /api/session/{id}/message (newest first when order=desc). */
   messages = new Map<string, unknown[]>();
+  /** How many models each GET /api/model answers with, in order; all of them once this runs out. */
+  catalogStages: number[] = [];
   #server: Server;
   #clients = new Set<ServerResponse>();
   #seq = 0;
@@ -277,7 +279,7 @@ export class FakeOpenCode {
         data: [
           { id: 'fake-model', modelID: 'fake-model', providerID: 'fake', name: 'Fake', variants: [{ id: 'low' }, { id: 'high' }], enabled: true, limit: { context: 128000, output: 8000 } },
           { id: 'other', modelID: 'other', providerID: 'fake', name: 'Other', variants: [], enabled: true, limit: { context: 32000, output: 4000 } },
-        ],
+        ].slice(0, this.catalogStages.shift()),
       });
     }
     if (m === 'GET' && p === '/api/agent') {
